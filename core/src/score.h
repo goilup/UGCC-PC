@@ -169,4 +169,8 @@ const char* score_rank_name(ScoreRank r);
  * start and end: max(0, (end - (s32)(t + 0.25f * (t - start))) / 100). */
 u32 score_ticks_for(s32 t_ms, s32 window_start_ms, s32 end_ms);
 
+/* UGCC: the all-GREAT theoretical max chain score_init computes (4.3), for
+ * the native chart readers' WchHeader.max_chain_ref.  Pure. */
+u32 score_theo_max_chain(const struct Chart* chart);
+
 #endif /* WWP_SCORE_H */

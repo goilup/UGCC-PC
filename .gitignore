@@ -44,3 +44,5 @@
 # python
 __pycache__/
 *.pyc
+/unity/*.slnx
+/unity/.vsconfig

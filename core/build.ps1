@@ -9,7 +9,8 @@ if (-not (Test-Path $clang)) { $clang = 'clang' }
 $out = Join-Path $root 'build'
 New-Item -ItemType Directory -Force $out | Out-Null
 $src = Join-Path $PSScriptRoot 'src'
-$files = 'chart.c', 'judge.c', 'score.c', 'render_project.c', 'config.c', 'input_sides.c', 'ugcc_api.c' |
+$files = 'chart.c', 'judge.c', 'score.c', 'render_project.c', 'config.c', 'input_sides.c',
+	'gz.c', 'ufile.c', 'src_chart.c', 'gamedir.c', 'media.c', 'ugcc_api.c' |
 	ForEach-Object { Join-Path $src $_ }
 [string[]]$opt = if ($Debug) { @('-O0', '-g') } else { @('-O2') }
 [string[]]$warn = @('-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-missing-field-initializers', '-Wno-sign-compare', '-D_CRT_SECURE_NO_WARNINGS', '-D_CRT_NONSTDC_NO_WARNINGS')

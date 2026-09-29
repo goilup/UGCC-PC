@@ -3,9 +3,10 @@
 UGCC-PC is a PC game built on the engine written for the 3DS clone
 (`wwp3ds`, "Untitled Groove Coaster Clone"). It is **not** a recompilation
 of any retail game: the game logic is our own C engine; the front end is
-Unity. For development and testing it plays the Groove Coaster **arcade**
-data (GC1EX) from the user's own copy, imported locally. No game data is
-ever committed.
+Unity. It plays GROOVE COASTER content from a folder the player points it
+at -- the **arcade** data (GC1EX) or a **Wai Wai Party** (Switch) romfs dump
+-- reading those files **as they ship**: no import step, nothing copied,
+no game data ever committed. Development and testing use the arcade data.
 
 ## 1. Architecture
 
@@ -18,99 +19,128 @@ ever committed.
                                           |  P/Invoke, flat C API (core/include/ugcc_core.h)
             +-----------------------------v------------------------------------------+
             |  ugcc_core (C11, a DLL / .so / .a per platform)                        |
-            |  chart (.wch)  judge  score  camera track (.wcam)  rail / projection   |
-            |  -- the same sources as the 3DS port: identical judgement and scores   |
+            |  game folder: detect arcade / WWP, song list, file paths               |
+            |  native readers: charts (.dat / .dat.gz), camera, music, pictures      |
+            |  chart  judge  score  camera track  rail / projection                  |
+            |  -- the engine's sources are the 3DS port's: identical judgement      |
             +------------------------------------------------------------------------+
-            tools/import_gc1ex.py: GC1EX (arcade) -> data/ in the engine's formats
+                        the player's game folder (read only, as it ships)
 ```
 
 * **core/** holds the engine's platform-free modules, taken from
-  `wwp3ds/src` (chart, judge, score, render_project, config). They compile
-  unchanged for Windows; the only additions are the exported C API
-  (`core/src/ugcc_api.c`) and acceptance of the arcade chart version
-  (section 4). The plan is for both repos to share one copy later (a
-  submodule); until then `core/SYNC.md` records the 3DS commit it came from.
+  `wwp3ds/src` (chart, judge, score, render_project, config), and the
+  native readers (section 4). They compile unchanged for Windows. The plan
+  is for both repos to share one copy later (a submodule); until then
+  `core/SYNC.md` records what came from where and what changed.
 * **unity/** is the Unity project. Scenes are built from code at start-up
-  (one bootstrap scene), so the project stays reviewable as plain C#.
-* **tools/** holds the importer. It reuses the 3DS repo's converters
-  (`wwp3ds/tools`, and through them `D:/WWP/tools`), configured by
-  `UGCC_WWP3DS` / `UGCC_WWPTOOLS` (defaults: `D:/WWP/3ds`, `D:/WWP/tools`).
+  (one empty boot scene), so the project stays reviewable as plain C#.
+* **tools/** holds the development checks. `import_gc1ex.py` converts the
+  arcade data with wwp3ds's Python converters; the game does not need it --
+  it is the **reference** the native readers are tested against
+  (`test_native_reader.py`).
+* **Interoperability with the 3DS port:** the core can write any chart it
+  reads as the 3DS formats (`ugcc_chart_image` = the `.wch`,
+  `ugcc_chart_camera_image` = the `.wcam`), byte-identical to wwp3ds's own
+  converters.
 
 ## 2. Timing: any frame rate, no desync
 
-* **The song clock is the audio.** Game time = the audio device's playback
-  position (Unity `AudioSettings.dspTime` against the scheduled start),
-  smoothed with the frame timer so it is continuous between audio buffer
-  updates and never runs backwards. The frame rate only decides how often
-  that time is sampled.
+* **The song clock is the audio.** Game time = the audio device's mixer
+  position (`AudioSettings.dspTime` against the scheduled start) carried by
+  the high-resolution timer between the device's buffer updates: the offset
+  is the upper envelope of `dspTime - realtime` over the last second (the
+  reported value can only lag), slewed a few ms per second once the song
+  runs, never backwards (`SongClock.cs`). The frame rate only decides how
+  often that time is sampled.
 * **Input is judged at the time it happened**, not at the frame it is seen:
-  the Unity Input System timestamps every event; each is converted to song
-  time and fed to the judge in order.
+  the Input System timestamps every event; each change goes to the judge at
+  its own song time (`PlayInput.cs`, `PlaySession.cs`).
 * **The judge runs on its own fixed timeline** (1 ms steps between input
   events and up to "now"), so a chart plays and scores the same at 30, 60,
-  144 or 540 fps. Rules the original counts in frames are converted to time.
-* **Rendering is uncapped** (VSync optional, frame cap optional): every frame
+  144 or 540 fps (`core/tests/core_test.c`, `tools/test_all_charts.py`).
+* **Rendering is uncapped** (VSync and a frame cap are options): every frame
   draws the state at the exact current song time; nothing advances per frame.
-* Replays store input events with song-time stamps and replay bit-exactly
-  at any frame rate.
+* Offsets: the device's output latency (its buffer queue) plus the player's
+  audio offset; a separate judge offset. Calibration screen: M5.
 
 ## 3. Screen: 9:16, 1:1, or any ratio
 
 The arcade renders a 9:16 portrait frame (GC1EX `system.cfg`:
-`WindowSize = (720, 1280)`); the engine already models that frame (the 3DS
-1:1 view is its middle band).
+`WindowSize = (720, 1280)`; the camera's 75-degree vertical field is over
+that frame). The modes keep the frame's **width** as the common measure
+(`ViewFraming.cs`):
 
 | mode | what you see |
 |---|---|
-| **1:1** (default) | the square middle band, centred, black bars; any window shape |
+| **1:1** (default) | the square middle band of the frame, centred, black bars; any window shape |
 | **9:16 (arcade)** | the full arcade frame, pillar-boxed in a landscape window |
-| **Free (no border)** | the play field fills the window at its own ratio: 16:9, 21:9, 32:9 ... |
+| **Free (no border)** | the window's own shape: wider windows see more to the sides (16:9, 21:9, 32:9 ...), taller ones more above and below (the whole frame at 9:16) |
 
 The window is freely resizable, fullscreen or windowed, at any resolution.
+F1 cycles the modes, also during play.
 
-## 4. The arcade data
+## 4. Reading the games' own files
 
-* Charts: `stage/ac_<song>_<difficulty>.dat` (+ `_ext.dat`, `_clip.dat`) are
-  the same big-endian sectioned chart as Wai Wai Party with a 44-byte legacy
-  header (`wwp3ds/tools/arcade_chart.py`). Measured over all 877 arcade
-  charts: they parse with header version **10702** (the extension area has
-  blocks 0-1 only; blocks 2-3 are gated at >= 10703), 673 of them fail as
-  10705. The importer writes 10702 and the core accepts 10702 and 10705.
-* Song list: `boot/stage_param.dat`; music `stage/sound/bgm_*_BGM.wav`;
-  jackets `stage/2d/<song>_menu.dds`; models `model/*.tumo`.
-* Known gap: arcade charts use **note type 6** ("multi-hit", never used by
-  Wai Wai Party, so its rule was never recovered). Its rule must come from
-  the arcade executable before those charts score correctly.
+`ugcc_game_open(folder)` accepts the folder itself or the one above it
+(the arcade's install folder holding `data/`, a dump holding `romfs/`) and
+tells the games apart by their layout (`core/src/gamedir.c`).
+
+| | GROOVE COASTER arcade (GC1EX) | Wai Wai Party (Switch romfs) |
+|---|---|---|
+| song list | `boot/stage_param.dat`, the arcade layout (measured, `gamedir.c`) | `boot/stage_param.dat`, the WWP layout (wwp3ds `tools/song_index.py`); DLC lists |
+| charts | `stage/<chart>.dat` + `_ext.dat`; 44-byte legacy header or the 52-byte one with versions 10201..10501 | `stage/data_gz/<chart>_<n>.dat.gz` + `_ext.dat.gz`, version 10705 |
+| camera | section 4 of the chart | the same |
+| music | `stage/sound/<bgm>_BGM.wav`, PCM16 stereo 44.1 kHz | `stage/sound/<bgm>_bgm.wav.opus`, Nintendo Opus |
+| jackets | `stage/2d/<short>_menu.dds`, 512 x 256 RGBA atlas (the jacket is its 160 x 160 top-left) | `stage/2d/<s2>_menu.bntx`, Switch-swizzled BCn |
+| status | **done** | detected; the song list, Opus and BNTX readers are next |
+
+* **Charts** (`core/src/src_chart.c`) are read into the engine's chart --
+  the image wwp3ds `tools/chart2wch.py` writes -- with that converter's
+  rules. Checked on all **740 arcade charts: byte-identical** to the Python
+  converters' `.wch` and `.wcam` (`tools/test_native_reader.py`), and the
+  gzip path through the same charts (`core/src/gz.c`, no zlib).
+* The one field computed differently is `max_chain_ref`, a cross-check the
+  converter takes from `gcrules.py`: the core fills it from its own
+  all-GREAT simulation. They differ on 6 arcade charts (tatsh easy /
+  normal, bstfz-den normal (a type-6 chart), aou2-fujin x3) -- open item.
+* Arcade charts use **note type 6** ("multi-hit"); the core expands it by
+  the rule wwp3ds resolved on 2026-09-21 (`chart_expand_type6`).
 * The arcade's own judgement settings are in `system.cfg` / `score.cfg`
-  (`JudgTimeOffset = -32`, `GameTimeOffset = 12`, `MarkMissTime`, ...); the
-  core reads them instead of the Wai Wai Party defaults.
+  (`JudgTimeOffset = -32`, `GameTimeOffset = 12`, `MarkMissTime`, ...);
+  whether PC should adopt them is an M5 calibration question.
 
 ## 5. Status (2026-09-29)
 
 * **M0 done.** `core/build.ps1` builds `ugcc_core.dll` warning-free with LLVM
   clang; `build/core_test.exe` autoplays a chart through the public API at
   30 / 60 / 144 / 540 fps and with random frame times.
-* **Importer (charts, camera, jackets) done.** `tools/import_gc1ex.py` reads the
-  arcade song list (`boot/stage_param.dat`, layout in its docstring) and
-  converts **237 songs / 740 charts, 0 errors**.
-* **Every chart agrees at every frame rate** (`tools/test_all_charts.py`:
-  740 / 740). 729 play PERFECT on autoplay; 11 dense HARD charts lose a few
-  points to the autoplay's provisional SCRATCH / BEAT cadence or side choice
-  (saso, uraomote, losstime, babiron, bbragna x2, gsshibuya x2, bstfz,
-  gs2akiba, aou-garakuta hard) -- an autoplay limit, not a judge one.
-* **The C# bindings** (`unity/Assets/Scripts/Core/UgccCore.cs`) are checked
+* **Native readers (arcade) done**: song list, charts, camera, WAV, DDS, gzip;
+  237 songs / 740 charts from `C:/.../GC1EX` directly. Every chart agrees at
+  every frame rate (`tools/test_all_charts.py`: 740 / 740); 729 play PERFECT
+  on autoplay, 11 dense HARD charts lose a few points to the autoplay's
+  provisional SCRATCH / BEAT cadence or side choice (an autoplay limit).
+* **C# bindings** (API 2, `unity/Assets/Scripts/Core/UgccCore.cs`) are checked
   against the real DLL outside Unity (`tools/bindings_test/run.ps1`: every
-  struct's size matches, a chart autoplays PERFECT through C# at 540 fps).
-* Waiting on: a Unity 6 LTS install (M2).
+  struct's size matches; opening the GC1EX folder, its music and jacket, and
+  a PERFECT autoplay at 540 fps through C#).
+* **M2 done** (the first playable build): `unity/Builds/Windows/UGCC-PC.exe`.
+  Folder prompt, song select (mouse / keys / pad), play, results; the play
+  field in M2 shapes (rail, marks, approach rings, holds, avatar, judgements).
+  The autotest (`-autotest`, a muted autoplay): Play merrily EXTRA start to
+  end at **736 fps** mean, uncapped; the clock stayed within **-1.5 .. +1.1 ms**
+  of the audio source for all 129 s (no drift); **PERFECT**, 2460 / 2460 -- the
+  same result as the core at any frame rate. Screenshots of the three modes
+  at 16:9, 21:9, 9:16 and 5:4 are written by the same run.
 
 ## 6. Milestones
 
 | | milestone | done when |
 |---|---|---|
-| M0 | repo, core DLL, C API v0, importer for charts | an arcade chart plays to a perfect autoplay score through the DLL |
-| M1 | importer: all songs, music, jackets, camera + stage sidecars, models | `data/` holds every playable arcade song |
+| M0 | repo, core DLL, C API, the arcade charts through the engine | an arcade chart plays to a perfect autoplay score through the DLL |
+| M1 | native readers: arcade (done), Wai Wai Party (song lists incl. DLC, Opus, BNTX) | both games' folders play without any conversion |
 | M2 | Unity bootstrap: native plugin, audio clock, timestamped input, rail + notes at uncapped fps, the three aspect modes | a song plays start to end at 540 fps with no drift |
-| M3 | the full play field look (rail, marks, rings, effects), arcade sprites | side by side with the arcade reference |
+| M3 | the full play field look (rail, marks, rings, effects), the games' own sprites and sounds | side by side with the arcade reference |
 | M4 | the 3D stage (models, camera, colours) | the stage matches the 3DS port's frame for frame |
-| M5 | PC menus: title, song select (mouse / wheel / keys / pad), options, results, key rebinding, save data | playable without a controller or a manual |
+| M5 | PC menus: title, song select (mouse / wheel / keys / pad), options, offset calibration, results, key rebinding, save data, a folder picker | playable without a controller or a manual |
 | M6 | packaging, settings persistence, Linux build, CI | a zip that runs on a clean PC |
+| later | **chart editor** (the user's plan: once the main game works) -- the native readers and the `.wch` writer are its foundation | -- |

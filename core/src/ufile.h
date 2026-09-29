@@ -1,0 +1,27 @@
+/*
+ * ufile.h -- file access for the native readers: UTF-8 paths on every
+ * platform (Windows goes through the wide API), whole-file reads, existence
+ * tests and path joining.
+ */
+#ifndef UGCC_UFILE_H
+#define UGCC_UFILE_H
+
+#include <stdio.h>
+#include "porttypes.h"
+
+FILE* u_fopen(const char* utf8_path, const char* mode);
+bool  u_is_file(const char* utf8_path);
+bool  u_is_dir(const char* utf8_path);
+
+/* The whole file in a new malloc block (+1 zero byte past the end, not
+ * counted), at most `max` bytes.  NULL on failure. */
+u8*   u_read_all(const char* utf8_path, size_t* size, size_t max);
+
+/* dst = a "/" b (either separator accepted in a; the result uses "/").
+ * False if it does not fit. */
+bool  u_join(char* dst, size_t n, const char* a, const char* b);
+
+/* The file name part of a path (after the last / or \). */
+const char* u_basename(const char* path);
+
+#endif /* UGCC_UFILE_H */

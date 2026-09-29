@@ -116,6 +116,48 @@ namespace Ugcc.Core
 		public int RankIdx, RankSS, Medal, ScoreSaved;
 	}
 
+	public static class GameKind
+	{
+		public const int None = 0, Arcade = 1, WaiWaiParty = 2;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	public struct GameInfo
+	{
+		public int Kind, SongCount, Skipped;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	public struct SongInfo
+	{
+		public int Id, Genre;
+		public int Level0, Level1, Level2, Level3;
+		public int HasChart0, HasChart1, HasChart2, HasChart3;
+		public int PreviewStartMs, PreviewEndMs, HasJacket;
+		public float CamDistScale;
+
+		public int Level(int d) { return d == 0 ? Level0 : d == 1 ? Level1 : d == 2 ? Level2 : Level3; }
+		public bool HasChart(int d) { return (d == 0 ? HasChart0 : d == 1 ? HasChart1 : d == 2 ? HasChart2 : HasChart3) != 0; }
+	}
+
+	public static class SongText
+	{
+		public const int Title = 0, Artist = 1, Sort = 2, Short = 3, Bpm = 4, Duration = 5, MusicPath = 6,
+			JacketPath = 7, ChartPath = 8, ChartStem = 12;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	public struct AudioInfo
+	{
+		public int Rate, Channels, Frames;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	public struct ImageInfo
+	{
+		public int Width, Height;
+	}
+
 	public static class Judgement
 	{
 		public const int Miss = 0, Good = 1, Cool = 2, Great = 3, None = 255;
@@ -131,11 +173,13 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_struct_size(int which);
 
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_config_reset();
-		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_config_line([MarshalAs(UnmanagedType.LPStr)] string line);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_config_line(byte[] utf8Line);
 
-		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_chart_load([MarshalAs(UnmanagedType.LPStr)] string path);
+		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_chart_load(byte[] utf8Path);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_chart_free(IntPtr c);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_chart_info(IntPtr c, out ChartInfo info);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_chart_image(IntPtr c, byte[] outBytes, int cap);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_chart_camera_image(IntPtr c, byte[] outBytes, int cap);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_chart_notes(IntPtr c, int first, int count, [Out] Note[] outNotes);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_chart_duals(IntPtr c, int first, int count, [Out] Note[] outNotes);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_chart_rail(IntPtr c, int first, int count, [Out] RailPoint[] outRail);
@@ -155,9 +199,48 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_play_finish(int judgeMs, out Result result);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_play_end();
 
-		public const int ApiVersion = 1;
+		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_open(byte[] utf8Folder);
+		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_game_close(IntPtr g);
+		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_game_info(IntPtr g, out GameInfo info);
+		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_root(IntPtr g);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_song(IntPtr g, int index, out SongInfo song);
+		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_song_text(IntPtr g, int index, int which);
+		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_chart_load(IntPtr g, int index, int difficulty);
 
-		public static string LastError { get { return Marshal.PtrToStringAnsi(ugcc_last_error()) ?? ""; } }
+		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_audio_open(byte[] utf8Path);
+		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_audio_info(IntPtr a, out AudioInfo info);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_audio_read(IntPtr a, [Out] float[] outFrames, int frames);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_audio_seek(IntPtr a, int frame);
+		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_audio_close(IntPtr a);
+
+		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_image_load(byte[] utf8Path);
+		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_image_info(IntPtr im, out ImageInfo info);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_image_pixels(IntPtr im, byte[] outRgba, int cap, int bottomUp);
+		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_image_free(IntPtr im);
+
+		public const int ApiVersion = 2;
+
+		public static string LastError { get { return Utf8(ugcc_last_error()); } }
+
+		/// <summary>A NUL-terminated UTF-8 copy of s (the core takes UTF-8 paths on every platform).</summary>
+		public static byte[] Utf8Z(string s)
+		{
+			byte[] b = System.Text.Encoding.UTF8.GetBytes(s ?? "");
+			byte[] z = new byte[b.Length + 1];
+			Buffer.BlockCopy(b, 0, z, 0, b.Length);
+			return z;
+		}
+
+		/// <summary>The core's UTF-8 text at p ("" for NULL).</summary>
+		public static string Utf8(IntPtr p)
+		{
+			if (p == IntPtr.Zero) return "";
+			int n = 0;
+			while (Marshal.ReadByte(p, n) != 0) n++;
+			byte[] b = new byte[n];
+			Marshal.Copy(p, b, 0, n);
+			return System.Text.Encoding.UTF8.GetString(b);
+		}
 
 		/// <summary>Null if the DLL is the one these bindings describe, else what differs.</summary>
 		public static string Check()
@@ -165,7 +248,8 @@ namespace Ugcc.Core
 			int v = ugcc_api_version();
 			if (v != ApiVersion) return "ugcc_core API " + v + ", the bindings are for " + ApiVersion;
 			Type[] types = { typeof(ChartInfo), typeof(Note), typeof(RailPoint), typeof(Camera), typeof(Input),
-			                 typeof(ReplayRecord), typeof(Event), typeof(MarkState), typeof(PlayState), typeof(Result) };
+			                 typeof(ReplayRecord), typeof(Event), typeof(MarkState), typeof(PlayState), typeof(Result),
+			                 typeof(GameInfo), typeof(SongInfo), typeof(AudioInfo), typeof(ImageInfo) };
 			for (int i = 0; i < types.Length; i++) {
 				int native = ugcc_struct_size(i), managed = Marshal.SizeOf(types[i]);
 				if (native != managed) return types[i].Name + ": " + managed + " bytes here, " + native + " in the core";
@@ -180,11 +264,11 @@ namespace Ugcc.Core
 		IntPtr h;
 		public ChartInfo Info;
 
-		Chart(IntPtr handle) { h = handle; Native.ugcc_chart_info(h, out Info); }
+		internal Chart(IntPtr handle) { h = handle; Native.ugcc_chart_info(h, out Info); }
 
 		public static Chart Load(string wchPath)
 		{
-			IntPtr p = Native.ugcc_chart_load(wchPath);
+			IntPtr p = Native.ugcc_chart_load(Native.Utf8Z(wchPath));
 			if (p == IntPtr.Zero) throw new InvalidOperationException("chart: " + Native.LastError);
 			return new Chart(p);
 		}
@@ -219,9 +303,130 @@ namespace Ugcc.Core
 			return c;
 		}
 
+		/// <summary>The chart as a .wch file (what the 3DS port loads).</summary>
+		public byte[] WchImage()
+		{
+			byte[] b = new byte[Native.ugcc_chart_image(h, null, 0)];
+			Native.ugcc_chart_image(h, b, b.Length);
+			return b;
+		}
+
 		public void Dispose()
 		{
 			if (h != IntPtr.Zero) { Native.ugcc_chart_free(h); h = IntPtr.Zero; }
+		}
+	}
+}
+
+namespace Ugcc.Core
+{
+	/// <summary>A song of a game folder: its list entry and its files.</summary>
+	public sealed class Song
+	{
+		public int Index;
+		public SongInfo Info;
+		public string Title, Artist, Sort, Short, Bpm, Duration, MusicPath, JacketPath;
+		public string[] ChartStem = new string[4];
+	}
+
+	/// <summary>A game's own data folder, read as it ships (arcade / Wai Wai Party). Dispose it.</summary>
+	public sealed class Game : IDisposable
+	{
+		IntPtr h;
+		public GameInfo Info;
+		public string Root;
+		public Song[] Songs;
+
+		Game(IntPtr handle)
+		{
+			h = handle;
+			Native.ugcc_game_info(h, out Info);
+			Root = Native.Utf8(Native.ugcc_game_root(h));
+			Songs = new Song[Info.SongCount];
+			for (int i = 0; i < Songs.Length; i++) {
+				Song s = new Song();
+				s.Index = i;
+				Native.ugcc_game_song(h, i, out s.Info);
+				s.Title = Text(i, SongText.Title);
+				s.Artist = Text(i, SongText.Artist);
+				s.Sort = Text(i, SongText.Sort);
+				s.Short = Text(i, SongText.Short);
+				s.Bpm = Text(i, SongText.Bpm);
+				s.Duration = Text(i, SongText.Duration);
+				s.MusicPath = Text(i, SongText.MusicPath);
+				s.JacketPath = Text(i, SongText.JacketPath);
+				for (int d = 0; d < 4; d++) s.ChartStem[d] = Text(i, SongText.ChartStem + d);
+				Songs[i] = s;
+			}
+		}
+
+		string Text(int i, int which) { return Native.Utf8(Native.ugcc_game_song_text(h, i, which)); }
+
+		public static Game Open(string folder)
+		{
+			IntPtr p = Native.ugcc_game_open(Native.Utf8Z(folder));
+			if (p == IntPtr.Zero) throw new InvalidOperationException(Native.LastError);
+			return new Game(p);
+		}
+
+		public string KindName
+		{
+			get { return Info.Kind == GameKind.Arcade ? "GROOVE COASTER (arcade)" : Info.Kind == GameKind.WaiWaiParty ? "Groove Coaster Wai Wai Party" : "?"; }
+		}
+
+		public Chart LoadChart(Song s, int difficulty)
+		{
+			IntPtr p = Native.ugcc_game_chart_load(h, s.Index, difficulty);
+			if (p == IntPtr.Zero) throw new InvalidOperationException("chart: " + Native.LastError);
+			return new Chart(p);
+		}
+
+		public void Dispose()
+		{
+			if (h != IntPtr.Zero) { Native.ugcc_game_close(h); h = IntPtr.Zero; }
+		}
+	}
+
+	/// <summary>A music file decoded to float PCM. Dispose it.</summary>
+	public sealed class AudioDecoder : IDisposable
+	{
+		IntPtr h;
+		public AudioInfo Info;
+
+		public AudioDecoder(string path)
+		{
+			h = Native.ugcc_audio_open(Native.Utf8Z(path));
+			if (h == IntPtr.Zero) throw new InvalidOperationException("audio: " + Native.LastError);
+			Native.ugcc_audio_info(h, out Info);
+		}
+
+		/// <summary>Up to `frames` frames, interleaved, into buf; returns the count.</summary>
+		public int Read(float[] buf, int frames) { return Native.ugcc_audio_read(h, buf, frames); }
+		public bool Seek(int frame) { return Native.ugcc_audio_seek(h, frame) != 0; }
+
+		public void Dispose()
+		{
+			if (h != IntPtr.Zero) { Native.ugcc_audio_close(h); h = IntPtr.Zero; }
+		}
+	}
+
+	/// <summary>A picture decoded to RGBA8.</summary>
+	public static class ImageDecoder
+	{
+		/// <summary>RGBA8 pixels (bottom row first when bottomUp), or null.</summary>
+		public static byte[] Load(string path, bool bottomUp, out int width, out int height)
+		{
+			width = height = 0;
+			IntPtr im = Native.ugcc_image_load(Native.Utf8Z(path));
+			if (im == IntPtr.Zero) return null;
+			ImageInfo info;
+			Native.ugcc_image_info(im, out info);
+			byte[] px = new byte[Native.ugcc_image_pixels(im, null, 0, 0)];
+			Native.ugcc_image_pixels(im, px, px.Length, bottomUp ? 1 : 0);
+			Native.ugcc_image_free(im);
+			width = info.Width;
+			height = info.Height;
+			return px;
 		}
 	}
 }

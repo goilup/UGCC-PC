@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define UGCC_API_VERSION 1
+#define UGCC_API_VERSION 2
 
 /* -------------------------------------------------------------------------
  * general
@@ -43,7 +43,8 @@ UGCC_API const char* ugcc_last_error(void);
 enum {
 	UGCC_STRUCT_CHART_INFO = 0, UGCC_STRUCT_NOTE, UGCC_STRUCT_RAIL_POINT, UGCC_STRUCT_CAMERA,
 	UGCC_STRUCT_INPUT, UGCC_STRUCT_REPLAY_RECORD, UGCC_STRUCT_EVENT, UGCC_STRUCT_MARK_STATE,
-	UGCC_STRUCT_PLAY_STATE, UGCC_STRUCT_RESULT, UGCC_STRUCT_COUNT
+	UGCC_STRUCT_PLAY_STATE, UGCC_STRUCT_RESULT, UGCC_STRUCT_GAME_INFO, UGCC_STRUCT_SONG,
+	UGCC_STRUCT_AUDIO_INFO, UGCC_STRUCT_IMAGE_INFO, UGCC_STRUCT_COUNT
 };
 UGCC_API int32_t     ugcc_struct_size(int32_t which);
 
@@ -100,10 +101,22 @@ typedef struct {
 	float   cum_len;         /* arc length from the rail's start */
 } UgccRailPoint;
 
-/* A chart and the .wcam camera track beside it (same stem). NULL on failure. */
-UGCC_API UgccChart* ugcc_chart_load(const char* wch_path);
+/* A chart file, NULL on failure:
+ *   <stem>.wch                the engine's own format (wwp3ds), with the .wcam
+ *                             camera track beside it (same stem)
+ *   <stem>.dat / <stem>.dat.gz a game's chart as it ships (the arcade's / Wai
+ *                             Wai Party's), with its _ext sibling; the camera
+ *                             track is read from the chart itself
+ * A chart of a song in a game folder is better loaded with
+ * ugcc_game_chart_load (it applies the song's camera settings). */
+UGCC_API UgccChart* ugcc_chart_load(const char* path);
 UGCC_API void       ugcc_chart_free(UgccChart* c);
 UGCC_API void       ugcc_chart_info(const UgccChart* c, UgccChartInfo* out);
+/* The chart as a .wch file / its camera track as a .wcam file (the wwp3ds
+ * formats: what the 3DS port loads).  Returns the size; the bytes are copied
+ * only if cap >= size. */
+UGCC_API int32_t    ugcc_chart_image(const UgccChart* c, uint8_t* out, int32_t cap);
+UGCC_API int32_t    ugcc_chart_camera_image(const UgccChart* c, uint8_t* out, int32_t cap);
 /* Copy `count` records from `first`; returns how many were written. */
 UGCC_API int32_t    ugcc_chart_notes(const UgccChart* c, int32_t first, int32_t count, UgccNote* out);
 UGCC_API int32_t    ugcc_chart_duals(const UgccChart* c, int32_t first, int32_t count, UgccNote* out);
@@ -227,6 +240,91 @@ UGCC_API int32_t ugcc_play_marks(int32_t first, int32_t count, UgccMarkState* ou
 /* Resolve every open mark, finalise the score. */
 UGCC_API void    ugcc_play_finish(int32_t judge_ms, UgccResult* out);
 UGCC_API void    ugcc_play_end(void);
+
+/* -------------------------------------------------------------------------
+ * game folders: a game's own data, read as it ships (no import step)
+ *
+ *   GROOVE COASTER arcade (GC1EX)  the install folder or its data/ folder
+ *   Wai Wai Party (Switch)         a romfs dump (recognised; reading: to come)
+ * ------------------------------------------------------------------------- */
+
+typedef struct UgccGame UgccGame;
+
+enum { UGCC_GAME_NONE = 0, UGCC_GAME_ARCADE = 1, UGCC_GAME_WWP = 2 };
+
+typedef struct {
+	int32_t kind;            /* UGCC_GAME_* */
+	int32_t song_count;      /* playable songs (music and at least one chart on disk) */
+	int32_t skipped;         /* list entries whose files are missing */
+} UgccGameInfo;
+
+typedef struct {
+	int32_t id;
+	int32_t genre;
+	int32_t level[4];        /* EASY NORMAL HARD EXTRA(arcade) / MASTER(WWP); 0 = none */
+	int32_t has_chart[4];
+	int32_t preview_start_ms;
+	int32_t preview_end_ms;
+	int32_t has_jacket;
+	float   cam_dist_scale;
+} UgccSong;
+
+enum {
+	UGCC_TEXT_TITLE = 0, UGCC_TEXT_ARTIST, UGCC_TEXT_SORT, UGCC_TEXT_SHORT, UGCC_TEXT_BPM,
+	UGCC_TEXT_DURATION, UGCC_TEXT_MUSIC_PATH, UGCC_TEXT_JACKET_PATH,
+	UGCC_TEXT_CHART_PATH = 8,    /* + difficulty */
+	UGCC_TEXT_CHART_STEM = 12,   /* + difficulty */
+	UGCC_TEXT_COUNT = 16
+};
+
+/* `folder` in UTF-8.  NULL on failure (ugcc_last_error says why). */
+UGCC_API UgccGame*   ugcc_game_open(const char* folder);
+UGCC_API void        ugcc_game_close(UgccGame* g);
+UGCC_API void        ugcc_game_info(const UgccGame* g, UgccGameInfo* out);
+/* The data root found (UTF-8, "/" separators). */
+UGCC_API const char* ugcc_game_root(const UgccGame* g);
+UGCC_API int32_t     ugcc_game_song(const UgccGame* g, int32_t index, UgccSong* out);
+/* UTF-8, "" when none; owned by the game (valid until ugcc_game_close). */
+UGCC_API const char* ugcc_game_song_text(const UgccGame* g, int32_t index, int32_t which);
+UGCC_API UgccChart*  ugcc_game_chart_load(const UgccGame* g, int32_t index, int32_t difficulty);
+
+/* -------------------------------------------------------------------------
+ * music: decoded to float PCM (WAV now; the Switch's Opus: to come)
+ * ------------------------------------------------------------------------- */
+
+typedef struct UgccAudio UgccAudio;
+
+typedef struct {
+	int32_t rate;
+	int32_t channels;
+	int32_t frames;
+} UgccAudioInfo;
+
+UGCC_API UgccAudio* ugcc_audio_open(const char* path);
+UGCC_API void       ugcc_audio_info(const UgccAudio* a, UgccAudioInfo* out);
+/* Up to `frames` frames, interleaved, from the read position; returns the
+ * count (0 at the end, -1 on an error). */
+UGCC_API int32_t    ugcc_audio_read(UgccAudio* a, float* out, int32_t frames);
+UGCC_API int32_t    ugcc_audio_seek(UgccAudio* a, int32_t frame);
+UGCC_API void       ugcc_audio_close(UgccAudio* a);
+
+/* -------------------------------------------------------------------------
+ * pictures: decoded to RGBA8 (DDS now; the Switch's BNTX: to come)
+ * ------------------------------------------------------------------------- */
+
+typedef struct UgccImage UgccImage;
+
+typedef struct {
+	int32_t width;
+	int32_t height;
+} UgccImageInfo;
+
+UGCC_API UgccImage* ugcc_image_load(const char* path);
+UGCC_API void       ugcc_image_info(const UgccImage* im, UgccImageInfo* out);
+/* RGBA8, width*height*4 bytes; bottom_up = 1 puts the last row first (the
+ * order Unity's textures use).  Returns the size; copies only if cap >= size. */
+UGCC_API int32_t    ugcc_image_pixels(const UgccImage* im, uint8_t* out, int32_t cap, int32_t bottom_up);
+UGCC_API void       ugcc_image_free(UgccImage* im);
 
 #ifdef __cplusplus
 }

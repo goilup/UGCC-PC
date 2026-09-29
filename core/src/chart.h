@@ -44,6 +44,10 @@ typedef struct Chart {
  * goes to dbg_str("chart", ...) / stderr on the PC.  Returns true on success. */
 bool chart_load(const char* path, Chart* c);
 
+/* UGCC: the same checks on a .wch image in memory.  Takes ownership of `blob`
+ * (a malloc block): kept on success, freed on failure. */
+bool chart_load_blob(u8* blob, u32 size, Chart* c);
+
 /* Free the blob; c is zeroed. */
 void chart_free(Chart* c);
 

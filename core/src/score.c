@@ -263,6 +263,11 @@ static u32 simulate_max_chain(const Chart* c)
 	return chain;
 }
 
+u32 score_theo_max_chain(const struct Chart* chart)
+{
+	return simulate_max_chain(chart);
+}
+
 bool score_init(const struct Chart* chart, u8 difficulty)
 {
 	ScoreInformation* s = &S.s;

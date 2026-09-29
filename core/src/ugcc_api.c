@@ -19,10 +19,13 @@
 
 #include "chart.h"
 #include "config.h"
+#include "gamedir.h"
 #include "input_sides.h"
 #include "judge.h"
+#include "media.h"
 #include "render_project.h"
 #include "score.h"
+#include "src_chart.h"
 
 extern const char* chart_last_reason;   /* chart.c */
 
@@ -79,6 +82,10 @@ int32_t ugcc_struct_size(int32_t which)
 	case UGCC_STRUCT_MARK_STATE:    return (int32_t)sizeof(UgccMarkState);
 	case UGCC_STRUCT_PLAY_STATE:    return (int32_t)sizeof(UgccPlayState);
 	case UGCC_STRUCT_RESULT:        return (int32_t)sizeof(UgccResult);
+	case UGCC_STRUCT_GAME_INFO:     return (int32_t)sizeof(UgccGameInfo);
+	case UGCC_STRUCT_SONG:          return (int32_t)sizeof(UgccSong);
+	case UGCC_STRUCT_AUDIO_INFO:    return (int32_t)sizeof(UgccAudioInfo);
+	case UGCC_STRUCT_IMAGE_INFO:    return (int32_t)sizeof(UgccImageInfo);
 	default:                        return -1;
 	}
 }
@@ -97,6 +104,35 @@ int32_t ugcc_config_line(const char* line)
 
 /* ---- charts ------------------------------------------------------------ */
 
+/* A game's own chart file (.dat / .dat.gz), read natively (src_chart.h). */
+static UgccChart* chart_from_source(const char* path, const char* stem, float dist_scale)
+{
+	UgccChart* c;
+	SrcChart s;
+	char why[256];
+	const char* e = src_chart_read(path, stem, &s, why, sizeof why);
+	if (e) { set_err(path, e); return NULL; }
+	c = (UgccChart*)calloc(1, sizeof *c);
+	if (!c) { src_chart_free(&s); set_err("chart", "out of memory"); return NULL; }
+	chart_last_reason = "";
+	if (!chart_load_blob(s.blob, s.size, &c->chart)) {        /* takes the blob */
+		s.blob = NULL;
+		src_chart_free(&s);
+		set_err(path, chart_last_reason);
+		free(c);
+		return NULL;
+	}
+	/* max_chain_ref: the converter's gcrules.py max chain = the core's own
+	 * all-GREAT simulation (score.h; M3 acceptance 1 of wwp3ds) */
+	((WchHeader*)c->chart.blob)->max_chain_ref = score_theo_max_chain(&c->chart);
+	c->keys = s.keys;
+	c->key_count = s.key_count;
+	c->dist_scale = dist_scale > 0.0f ? dist_scale : 1.0f;
+	memcpy(c->stem, c->chart.hdr->stem, sizeof c->stem);
+	c->stem[sizeof c->stem - 1] = '\0';
+	return c;
+}
+
 UgccChart* ugcc_chart_load(const char* wch_path)
 {
 	UgccChart* c;
@@ -105,6 +141,7 @@ UgccChart* ugcc_chart_load(const char* wch_path)
 	size_t n;
 	g_err[0] = '\0';
 	if (!wch_path) { set_err("chart", "no path"); return NULL; }
+	if (src_chart_is_source_name(wch_path)) return chart_from_source(wch_path, NULL, 1.0f);
 	c = (UgccChart*)calloc(1, sizeof *c);
 	if (!c) { set_err("chart", "out of memory"); return NULL; }
 	chart_last_reason = "";
@@ -139,6 +176,29 @@ void ugcc_chart_free(UgccChart* c)
 	chart_free(&c->chart);
 	free(c->keys);
 	free(c);
+}
+
+int32_t ugcc_chart_image(const UgccChart* c, uint8_t* out, int32_t cap)
+{
+	if (!c || !c->chart.blob) return 0;
+	if (out && cap >= (int32_t)c->chart.blob_size) memcpy(out, c->chart.blob, c->chart.blob_size);
+	return (int32_t)c->chart.blob_size;
+}
+
+int32_t ugcc_chart_camera_image(const UgccChart* c, uint8_t* out, int32_t cap)
+{
+	int32_t size;
+	if (!c) return 0;
+	size = 16 + (int32_t)(c->key_count * sizeof(RenderCamKey));
+	if (out && cap >= size) {
+		u32 v = RENDER_WCAM_VERSION, cnt = c->key_count;
+		memcpy(out, RENDER_WCAM_MAGIC, 4);
+		memcpy(out + 4, &v, 4);                     /* little-endian hosts, as the .wch */
+		memcpy(out + 8, &cnt, 4);
+		memcpy(out + 12, &c->dist_scale, 4);
+		if (cnt) memcpy(out + 16, c->keys, cnt * sizeof(RenderCamKey));
+	}
+	return size;
 }
 
 void ugcc_chart_info(const UgccChart* c, UgccChartInfo* out)
@@ -448,4 +508,180 @@ void ugcc_play_end(void)
 	judge_free();
 	P.active = false;
 	P.c = NULL;
+}
+
+/* ---- game folders -------------------------------------------------------- */
+
+struct UgccGame {
+	GameDir d;
+};
+
+UgccGame* ugcc_game_open(const char* folder)
+{
+	UgccGame* g;
+	const char* e;
+	g_err[0] = '\0';
+	g = (UgccGame*)calloc(1, sizeof *g);
+	if (!g) { set_err("game", "out of memory"); return NULL; }
+	e = gamedir_open(folder, &g->d);
+	if (e) {
+		set_err(folder ? folder : "game", e);
+		free(g);
+		return NULL;
+	}
+	return g;
+}
+
+void ugcc_game_close(UgccGame* g)
+{
+	if (!g) return;
+	gamedir_close(&g->d);
+	free(g);
+}
+
+void ugcc_game_info(const UgccGame* g, UgccGameInfo* out)
+{
+	if (!out) return;
+	memset(out, 0, sizeof *out);
+	if (!g) return;
+	out->kind = g->d.kind;
+	out->song_count = (int32_t)g->d.count;
+	out->skipped = (int32_t)g->d.skipped;
+}
+
+const char* ugcc_game_root(const UgccGame* g) { return g ? g->d.root : ""; }
+
+int32_t ugcc_game_song(const UgccGame* g, int32_t index, UgccSong* out)
+{
+	const GdSong* s;
+	int k;
+	if (!out) return 0;
+	memset(out, 0, sizeof *out);
+	if (!g || index < 0 || index >= (int32_t)g->d.count) return 0;
+	s = &g->d.songs[index];
+	out->id = (int32_t)s->id;
+	out->genre = (int32_t)s->genre;
+	for (k = 0; k < 4; k++) {
+		out->level[k] = (int32_t)s->level[k];
+		out->has_chart[k] = s->has_chart[k] ? 1 : 0;
+	}
+	out->preview_start_ms = (int32_t)s->preview_start_ms;
+	out->preview_end_ms = (int32_t)s->preview_end_ms;
+	out->has_jacket = s->has_jacket ? 1 : 0;
+	out->cam_dist_scale = s->cam_dist_scale;
+	return 1;
+}
+
+const char* ugcc_game_song_text(const UgccGame* g, int32_t index, int32_t which)
+{
+	if (!g || index < 0 || index >= (int32_t)g->d.count || which < 0 || which >= GD_TEXT_COUNT) return "";
+	return g->d.songs[index].text[which];
+}
+
+UgccChart* ugcc_game_chart_load(const UgccGame* g, int32_t index, int32_t difficulty)
+{
+	const GdSong* s;
+	g_err[0] = '\0';
+	if (!g || index < 0 || index >= (int32_t)g->d.count || difficulty < 0 || difficulty > 3) {
+		set_err("game", "no such song / difficulty");
+		return NULL;
+	}
+	s = &g->d.songs[index];
+	if (!s->has_chart[difficulty]) { set_err(s->text[GD_TEXT_TITLE], "no chart at this difficulty"); return NULL; }
+	return chart_from_source(s->text[GD_TEXT_CHART_PATH + difficulty], s->text[GD_TEXT_CHART_STEM + difficulty],
+	                         s->cam_dist_scale);
+}
+
+/* ---- music ----------------------------------------------------------------- */
+
+struct UgccAudio {
+	MediaAudio a;
+};
+
+UgccAudio* ugcc_audio_open(const char* path)
+{
+	UgccAudio* a;
+	const char* e;
+	g_err[0] = '\0';
+	if (!path) { set_err("audio", "no path"); return NULL; }
+	a = (UgccAudio*)calloc(1, sizeof *a);
+	if (!a) { set_err("audio", "out of memory"); return NULL; }
+	e = media_audio_open(path, &a->a);
+	if (e) { set_err(path, e); free(a); return NULL; }
+	return a;
+}
+
+void ugcc_audio_info(const UgccAudio* a, UgccAudioInfo* out)
+{
+	if (!out) return;
+	memset(out, 0, sizeof *out);
+	if (!a) return;
+	out->rate = (int32_t)a->a.rate;
+	out->channels = (int32_t)a->a.channels;
+	out->frames = (int32_t)a->a.frames;
+}
+
+int32_t ugcc_audio_read(UgccAudio* a, float* out, int32_t frames)
+{
+	return (a && out) ? media_audio_read(&a->a, out, frames) : 0;
+}
+
+int32_t ugcc_audio_seek(UgccAudio* a, int32_t frame)
+{
+	return (a && frame >= 0 && media_audio_seek(&a->a, (u64)frame)) ? 1 : 0;
+}
+
+void ugcc_audio_close(UgccAudio* a)
+{
+	if (!a) return;
+	media_audio_close(&a->a);
+	free(a);
+}
+
+/* ---- pictures ---------------------------------------------------------------- */
+
+struct UgccImage {
+	MediaImage m;
+};
+
+UgccImage* ugcc_image_load(const char* path)
+{
+	UgccImage* im;
+	const char* e;
+	g_err[0] = '\0';
+	if (!path) { set_err("image", "no path"); return NULL; }
+	im = (UgccImage*)calloc(1, sizeof *im);
+	if (!im) { set_err("image", "out of memory"); return NULL; }
+	e = media_image_load(path, &im->m);
+	if (e) { set_err(path, e); free(im); return NULL; }
+	return im;
+}
+
+void ugcc_image_info(const UgccImage* im, UgccImageInfo* out)
+{
+	if (!out) return;
+	memset(out, 0, sizeof *out);
+	if (!im) return;
+	out->width = (int32_t)im->m.w;
+	out->height = (int32_t)im->m.h;
+}
+
+int32_t ugcc_image_pixels(const UgccImage* im, uint8_t* out, int32_t cap, int32_t bottom_up)
+{
+	size_t row, y;
+	int32_t size;
+	if (!im || !im->m.rgba) return 0;
+	row = (size_t)im->m.w * 4;
+	size = (int32_t)(row * im->m.h);
+	if (!out || cap < size) return size;
+	for (y = 0; y < im->m.h; y++)
+		memcpy(out + y * row, im->m.rgba + (bottom_up ? (im->m.h - 1 - y) : y) * row, row);
+	return size;
+}
+
+void ugcc_image_free(UgccImage* im)
+{
+	if (!im) return;
+	media_image_free(&im->m);
+	free(im);
 }

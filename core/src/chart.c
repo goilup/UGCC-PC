@@ -108,7 +108,15 @@ bool chart_load(const char* path, Chart* c)
 	u32 size = 0;
 	u8* blob = chart_read_whole(path, &size, &why);
 	if (!blob) { chart_report(why); return false; }
+	return chart_load_blob(blob, size, c);
+}
 
+/* UGCC: the validation and fix-up of chart_load on a .wch image already in
+ * memory (the native readers build one from the game's own chart files). */
+bool chart_load_blob(u8* blob, u32 size, Chart* c)
+{
+	memset(c, 0, sizeof(*c));
+	if (!blob) { chart_report("no image"); return false; }
 	if (size < sizeof(WchHeader)) { free(blob); chart_report("shorter than the header"); return false; }
 	const WchHeader* h = (const WchHeader*)blob;
 
