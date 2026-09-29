@@ -1,0 +1,234 @@
+#ifndef UGCC_CORE_H
+#define UGCC_CORE_H
+/*
+ * ugcc_core.h -- the C API of the shared game core (ugcc_core.dll / .so / .a).
+ *
+ * The core is the platform-free engine of the wwp3ds port: charts (.wch),
+ * the camera track (.wcam), judgement and scoring. The front end (Unity)
+ * calls it through P/Invoke, so the API is flat C: opaque chart handles,
+ * plain structs of 32-bit fields, no callbacks, no allocation by the caller
+ * beyond the arrays it passes in.
+ *
+ * Time: every *_ms is JUDGE time in milliseconds (the song's time plus the
+ * judgement offsets, docs/PLAN.md 2). One play is active at a time.
+ */
+#include <stdint.h>
+
+#if defined(_WIN32)
+#  if defined(UGCC_CORE_BUILD)
+#    define UGCC_API __declspec(dllexport)
+#  else
+#    define UGCC_API __declspec(dllimport)
+#  endif
+#else
+#  define UGCC_API __attribute__((visibility("default")))
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define UGCC_API_VERSION 1
+
+/* -------------------------------------------------------------------------
+ * general
+ * ------------------------------------------------------------------------- */
+
+UGCC_API int32_t     ugcc_api_version(void);
+/* The last failure's text ("" when none); owned by the core. */
+UGCC_API const char* ugcc_last_error(void);
+
+/* sizeof of each struct below, for the front end to check its own copies
+ * against (a layout mismatch is caught at start-up, not as corrupt data). */
+enum {
+	UGCC_STRUCT_CHART_INFO = 0, UGCC_STRUCT_NOTE, UGCC_STRUCT_RAIL_POINT, UGCC_STRUCT_CAMERA,
+	UGCC_STRUCT_INPUT, UGCC_STRUCT_REPLAY_RECORD, UGCC_STRUCT_EVENT, UGCC_STRUCT_MARK_STATE,
+	UGCC_STRUCT_PLAY_STATE, UGCC_STRUCT_RESULT, UGCC_STRUCT_COUNT
+};
+UGCC_API int32_t     ugcc_struct_size(int32_t which);
+
+/* -------------------------------------------------------------------------
+ * rules: the engine's Config ("Key = value" lines, the wwp.cfg grammar)
+ * ------------------------------------------------------------------------- */
+
+/* Back to the defaults (the retail rule constants). */
+UGCC_API void    ugcc_config_reset(void);
+/* One "Key = value" line; 1 if the key was known and applied. */
+UGCC_API int32_t ugcc_config_line(const char* line);
+
+/* -------------------------------------------------------------------------
+ * charts
+ * ------------------------------------------------------------------------- */
+
+typedef struct UgccChart UgccChart;
+
+typedef struct {
+	int32_t note_count;      /* main notes */
+	int32_t dual_count;      /* DUAL SLIDE partner records */
+	int32_t rail_count;
+	int32_t bpm_count;
+	int32_t last_note_ms;
+	int32_t rail_end_ms;
+	int32_t end_ms;          /* the chart's song end (section 0) */
+	int32_t src_version;     /* 10705 Wai Wai Party, 10702 arcade */
+	int32_t max_chain_ref;   /* the converter's theoretical max chain (a cross-check) */
+	int32_t cam_key_count;   /* .wcam keyframes found beside the chart (0 = the default camera) */
+	float   cam_dist_scale;  /* the song's camera distance multiplier */
+	char    stem[32];
+} UgccChartInfo;
+
+enum {
+	UGCC_NOTE_HIT = 1, UGCC_NOTE_SLIDE = 2, UGCC_NOTE_HOLD = 3, UGCC_NOTE_SCRATCH = 4,
+	UGCC_NOTE_BEAT = 5, UGCC_NOTE_MULTI = 6, UGCC_NOTE_CRITICAL = 9, UGCC_NOTE_SLIDE_HOLD = 10,
+	UGCC_NOTE_DUAL_HOLD = 15
+};
+
+typedef struct {
+	int32_t time_ms;
+	int32_t end_ms;          /* == time_ms for a one-shot mark */
+	int32_t type;            /* UGCC_NOTE_* */
+	int32_t flags;           /* bit 1 = AD-LIB */
+	int32_t dual;            /* DUAL SLIDE partner index (ugcc_chart_duals), -1 none */
+	float   dir_deg;         /* the chart's direction (fB) */
+	float   theta_deg;       /* the arrow's screen angle, 0 = up, clockwise; valid while a play is bound, else NAN */
+	float   pos[3];          /* the rail at time_ms, world units */
+} UgccNote;
+
+typedef struct {
+	int32_t time_ms;
+	float   pos[3];
+	float   cum_len;         /* arc length from the rail's start */
+} UgccRailPoint;
+
+/* A chart and the .wcam camera track beside it (same stem). NULL on failure. */
+UGCC_API UgccChart* ugcc_chart_load(const char* wch_path);
+UGCC_API void       ugcc_chart_free(UgccChart* c);
+UGCC_API void       ugcc_chart_info(const UgccChart* c, UgccChartInfo* out);
+/* Copy `count` records from `first`; returns how many were written. */
+UGCC_API int32_t    ugcc_chart_notes(const UgccChart* c, int32_t first, int32_t count, UgccNote* out);
+UGCC_API int32_t    ugcc_chart_duals(const UgccChart* c, int32_t first, int32_t count, UgccNote* out);
+UGCC_API int32_t    ugcc_chart_rail(const UgccChart* c, int32_t first, int32_t count, UgccRailPoint* out);
+UGCC_API void       ugcc_chart_rail_at(const UgccChart* c, int32_t t_ms, float out_xyz[3]);
+UGCC_API int32_t    ugcc_chart_bpm_at(const UgccChart* c, int32_t t_ms);
+/* Beats since the chart's start at t (fractional). */
+UGCC_API float      ugcc_chart_beat_at(const UgccChart* c, int32_t t_ms);
+
+/* -------------------------------------------------------------------------
+ * camera: the game camera at a time (the chart's .wcam track, the song's
+ * distance multiplier applied). The projection is the game's portrait one
+ * (vertical fovy over a frame_aspect = 9/16 frame); the front end builds its
+ * own projection from it for any window shape.
+ * ------------------------------------------------------------------------- */
+
+typedef struct {
+	float eye[3];
+	float target[3];
+	float up[3];
+	float persp;             /* 1 perspective, 0 orthographic, between = blend */
+	float fovy_deg;          /* over the 9:16 frame */
+	float near_z;
+	float far_z;
+	float frame_aspect;      /* 9/16 */
+} UgccCamera;
+
+UGCC_API void ugcc_camera_at(const UgccChart* c, int32_t t_ms, UgccCamera* out);
+
+/* -------------------------------------------------------------------------
+ * play: judgement + score of one chart
+ * ------------------------------------------------------------------------- */
+
+/* The player's input at one instant: per side (0 = left, 1 = right) whether
+ * a press is held and whether a direction is held (0 = up, clockwise). The
+ * core derives the press / release / new-direction edges from the previous
+ * call. */
+typedef struct {
+	uint8_t held[2];
+	uint8_t dir_valid[2];
+	float   dir_deg[2];
+} UgccInput;
+
+/* The 3DS replay record (wwp3ds src/input.h ReplayRecord): 3DS HID bits and
+ * the two sticks / 2 -- a replay recorded on the console plays here. */
+typedef struct {
+	int32_t  judge_time_ms;
+	uint32_t held_mask;
+	int8_t   lx, ly, rx, ry;
+} UgccReplayRecord;
+
+typedef struct {
+	int32_t note;            /* index into the chart's notes */
+	int32_t result;          /* 0 MISS, 1 GOOD, 2 COOL, 3 GREAT */
+	int32_t kind;            /* 0 judgement, 1 hold tick, 2 timeout miss */
+	int32_t delta_ms;        /* + late (SLOW), - early (FAST) */
+	int32_t side;            /* 0, 1, or 2 = both / none */
+	int32_t adlib;
+} UgccEvent;
+
+typedef struct {
+	uint8_t result;          /* 0..3, or 255 = not judged yet */
+	uint8_t kind;
+	int16_t delta_ms;
+	int32_t time_ms;         /* judge time of the last event on the mark */
+	uint8_t ticks_done;
+	uint8_t ticks_total;
+	uint8_t open;            /* in its window now */
+	uint8_t held;            /* a sustained mark is being held */
+} UgccMarkState;
+
+typedef struct {
+	int32_t judge_ms;        /* the latest time the judge has run to */
+	float   score;           /* the live base score (the final adds chain + clear) */
+	int32_t chain;
+	int32_t max_chain;
+	float   gauge;           /* % */
+	int32_t counts[4];       /* MISS, GOOD, COOL, GREAT */
+	int32_t next_unjudged;
+	int32_t open;
+	int32_t sustain_active;  /* a hold / scratch / beat is being played (its sound) */
+	int32_t sustain_type;
+	int32_t item_left;
+	int32_t events_dropped;  /* events that did not fit the queue (should stay 0) */
+} UgccPlayState;
+
+typedef struct {
+	float   total;           /* 0 .. 1,000,000 */
+	float   base;
+	float   chain_score;
+	float   clear_bonus;
+	float   gauge;
+	int32_t cleared, no_miss, full_chain, perfect;
+	int32_t counts[4];       /* MISS, GOOD, COOL, GREAT */
+	int32_t max_chain, max_chain_pct, theo_max_chain;
+	int32_t adlib_hit, adlib_total, adlib_pct;
+	int32_t rank_idx;        /* 0 S .. 5 E */
+	int32_t rank_ss;         /* 1 SS, 2 SSS */
+	int32_t medal;
+	int32_t score_saved;
+} UgccResult;
+
+/* Start judging `c` at `difficulty` (0 EASY, 1 NORMAL, 2 HARD, 3 EXTRA/MASTER).
+ * autoplay = 1: the core plays every mark itself (the input is ignored).
+ * Returns 1 on success. */
+UGCC_API int32_t ugcc_play_begin(UgccChart* c, int32_t difficulty, int32_t autoplay);
+
+/* Run the judge to judge_ms with this input (NULL = nothing held). Call it
+ * once per input change at the change's own time, and at the frame's time;
+ * the judge advances in steps of at most 1 ms in between, so the result does
+ * not depend on the frame rate. Time never goes backwards (clamped). */
+UGCC_API void    ugcc_play_update(int32_t judge_ms, const UgccInput* in);
+/* The same with a 3DS replay record (its own time). */
+UGCC_API void    ugcc_play_update_replay(const UgccReplayRecord* rec);
+
+/* Drain up to `max` judgement events (they are also applied to the score). */
+UGCC_API int32_t ugcc_play_events(UgccEvent* out, int32_t max);
+UGCC_API void    ugcc_play_state(UgccPlayState* out);
+/* Per-mark states for drawing: `count` from `first`. */
+UGCC_API int32_t ugcc_play_marks(int32_t first, int32_t count, UgccMarkState* out);
+/* Resolve every open mark, finalise the score. */
+UGCC_API void    ugcc_play_finish(int32_t judge_ms, UgccResult* out);
+UGCC_API void    ugcc_play_end(void);
+
+#ifdef __cplusplus
+}
+#endif
+#endif /* UGCC_CORE_H */

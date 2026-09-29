@@ -1,0 +1,46 @@
+# Imported game data: made from YOUR copy of the arcade data by tools/import_gc1ex.py.
+# It is copyrighted material and is never committed.
+/data/
+*.wch
+*.wcam
+*.wstg
+*.wstg2
+*.wmdl
+*.dat.gz
+
+# native builds
+/build/
+/core/build*/
+*.dll
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.obj
+*.o
+*.so
+*.a
+*.dylib
+
+# Unity (the project lives in unity/)
+/unity/[Ll]ibrary/
+/unity/[Tt]emp/
+/unity/[Oo]bj/
+/unity/[Bb]uild/
+/unity/[Bb]uilds/
+/unity/[Ll]ogs/
+/unity/[Uu]ser[Ss]ettings/
+/unity/[Mm]emoryCaptures/
+/unity/*.csproj
+/unity/*.sln
+/unity/*.suo
+/unity/*.user
+/unity/.vs/
+/unity/.idea/
+# the native plugin is built from core/ and copied in by core/build.ps1
+/unity/Assets/Plugins/x86_64/ugcc_core.dll
+/unity/Assets/Plugins/x86_64/ugcc_core.dll.meta
+
+# python
+__pycache__/
+*.pyc
