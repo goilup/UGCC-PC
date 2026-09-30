@@ -9,6 +9,7 @@
 // The game dims its stage target by 0.92 before the play layer: the colours
 // are scaled by that here.
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Ugcc.Core;
@@ -23,8 +24,9 @@ namespace Ugcc
 		readonly Stage stage;
 		readonly UCamera cam;
 		readonly Mesh[] meshes;
+		readonly Mesh[] lineMeshes, edgeMeshes;               // the line layers and edge lists, widened on screen
 		readonly bool[] hasTri, hasLine, hasEdge;
-		readonly Material objMat, bgMat;
+		readonly Material objMat, bgMat, lineMat;
 		readonly Mesh bgQuad;
 		readonly CommandBuffer cb;
 		readonly MaterialPropertyBlock mpb = new MaterialPropertyBlock();
@@ -35,6 +37,8 @@ namespace Ugcc
 		static readonly int ColorId = Shader.PropertyToID("_Color");
 		static readonly int FogColorId = Shader.PropertyToID("_UgccFogColor");
 		static readonly int FogDensityId = Shader.PropertyToID("_UgccFogDensity");
+		static readonly int LineWidthId = Shader.PropertyToID("_UgccLineWidth");
+		static readonly int ViewportId = Shader.PropertyToID("_UgccViewportPx");
 		public int Drawn;
 		public int ParticlesPlanned { get { return particles != null ? particles.Count : 0; } }
 		public int ParticlesDrawn { get { return particles != null ? particles.Drawn : 0; } }
@@ -47,6 +51,8 @@ namespace Ugcc
 			cam = camera;
 			int n = Math.Max(0, s.Info.ModelCount);
 			meshes = new Mesh[n];
+			lineMeshes = new Mesh[n];
+			edgeMeshes = new Mesh[n];
 			hasTri = new bool[n];
 			hasLine = new bool[n];
 			hasEdge = new bool[n];
@@ -66,11 +72,14 @@ namespace Ugcc
 				m.SetIndices(edge, MeshTopology.Lines, 2, false);
 				m.bounds = new Bounds(Vector3.zero, Vector3.one * 1.0e6f);
 				meshes[i] = m;
+				lineMeshes[i] = ThickLines(pos, line, "stage lines " + i);
+				edgeMeshes[i] = ThickLines(pos, edge, "stage edges " + i);
 				hasTri[i] = tri.Length > 0;
 				hasLine[i] = line.Length > 0;
 				hasEdge[i] = edge.Length > 0;
 			}
 			objMat = new Material(Resources.Load<Shader>("UgccStage"));
+			lineMat = new Material(Resources.Load<Shader>("UgccStageLine"));
 			bgMat = new Material(Resources.Load<Shader>("UgccStageBg"));
 			bgQuad = new Mesh { name = "stage background" };
 			bgQuad.vertices = new[] { new Vector3(-1, 1, 0), new Vector3(1, 1, 0), new Vector3(-1, -1, 0), new Vector3(1, -1, 0) };
@@ -81,6 +90,35 @@ namespace Ugcc
 			items = new StageItem[Math.Max(1, s.Info.ObjectCount)];
 			cb = new CommandBuffer { name = "UGCC stage" };
 			cam.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, cb);
+		}
+
+		/// <summary>A line list as screen-widened quads (UgccStageLine.shader): four vertices per
+		/// segment, each carrying the segment's other end and its side.</summary>
+		static Mesh ThickLines(Vector3[] pos, int[] idx, string name)
+		{
+			int segs = idx.Length / 2;
+			if (segs == 0) return null;
+			Vector3[] v = new Vector3[segs * 4], other = new Vector3[segs * 4];
+			Vector2[] side = new Vector2[segs * 4];
+			int[] tri = new int[segs * 6];
+			for (int s = 0; s < segs; s++) {
+				Vector3 p = pos[idx[2 * s]], q = pos[idx[2 * s + 1]];
+				int b = s * 4;
+				// at q the screen direction runs the other way, so its sides are swapped
+				v[b] = p; other[b] = q; side[b] = new Vector2(-1f, 0f);
+				v[b + 1] = p; other[b + 1] = q; side[b + 1] = new Vector2(1f, 0f);
+				v[b + 2] = q; other[b + 2] = p; side[b + 2] = new Vector2(-1f, 0f);
+				v[b + 3] = q; other[b + 3] = p; side[b + 3] = new Vector2(1f, 0f);
+				tri[s * 6] = b; tri[s * 6 + 1] = b + 1; tri[s * 6 + 2] = b + 2;
+				tri[s * 6 + 3] = b; tri[s * 6 + 4] = b + 2; tri[s * 6 + 5] = b + 3;
+			}
+			Mesh m = new Mesh { name = name, indexFormat = IndexFormat.UInt32 };
+			m.vertices = v;
+			m.SetUVs(0, new List<Vector2>(side));
+			m.SetUVs(1, new List<Vector3>(other));
+			m.triangles = tri;
+			m.bounds = new Bounds(Vector3.zero, Vector3.one * 1.0e6f);
+			return m;
 		}
 
 		/// <summary>Record the stage at tMs (the env from the same instant).</summary>
@@ -97,6 +135,9 @@ namespace Ugcc
 			}
 			fx.Record(cb, env, view);                                // section 6, after the background (0x6d4d0)
 			cb.SetGlobalFloat(FogDensityId, env.FogOn != 0 ? env.FogDensity : 0f);
+			// lines 1.5 frame pixels wide (the arcade's 720-wide frame), never under one of ours
+			cb.SetGlobalFloat(LineWidthId, Mathf.Max(1f, 1.5f * Mathf.Min(view.W, view.H) / 720f));
+			cb.SetGlobalVector(ViewportId, new Vector4(view.W, view.H, 0f, 0f));
 			cb.SetGlobalColor(FogColorId, new Color(env.FogR * Brightness, env.FogG * Brightness, env.FogB * Brightness, 1f));
 			int n = stage.Eval(tMs, items);
 			Drawn = n;
@@ -111,10 +152,10 @@ namespace Ugcc
 				mpb.SetColor(ColorId, new Color(it.R * Brightness, it.G * Brightness, it.B * Brightness, it.A));
 				Mesh mesh = meshes[it.Model];
 				if (it.Wire != 0) {
-					if (hasEdge[it.Model]) cb.DrawMesh(mesh, m, objMat, 2, 0, mpb);
+					if (edgeMeshes[it.Model] != null) cb.DrawMesh(edgeMeshes[it.Model], m, lineMat, 0, 0, mpb);
 				} else {
 					if (hasTri[it.Model]) cb.DrawMesh(mesh, m, objMat, 0, 0, mpb);
-					if (hasLine[it.Model]) cb.DrawMesh(mesh, m, objMat, 1, 0, mpb);
+					if (lineMeshes[it.Model] != null) cb.DrawMesh(lineMeshes[it.Model], m, lineMat, 0, 0, mpb);
 				}
 			}
 			if (particles != null) particles.Record(cb, tMs, viewMatrix);        // section 5, after the scene objects (0x6e404)
@@ -127,6 +168,9 @@ namespace Ugcc
 			if (cam != null) cam.RemoveCommandBuffer(CameraEvent.BeforeForwardOpaque, cb);
 			cb.Release();
 			foreach (Mesh m in meshes) if (m != null) UnityEngine.Object.Destroy(m);
+			foreach (Mesh m in lineMeshes) if (m != null) UnityEngine.Object.Destroy(m);
+			foreach (Mesh m in edgeMeshes) if (m != null) UnityEngine.Object.Destroy(m);
+			UnityEngine.Object.Destroy(lineMat);
 			UnityEngine.Object.Destroy(bgQuad);
 			UnityEngine.Object.Destroy(objMat);
 			UnityEngine.Object.Destroy(bgMat);

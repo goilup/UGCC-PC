@@ -19,14 +19,6 @@ namespace Ugcc
 {
 	public sealed class PlaySession : IDisposable
 	{
-		public struct Popup
-		{
-			public double Born;            // song seconds
-			public int Result, DeltaMs, Type;
-			public bool Adlib;
-			public Vector3 World;
-		}
-
 		/// <summary>Something the HUD shows for a while from Born: the judgement (its fixed place),
 		/// the timing hint and AD-LIB (at the rider), the chain tier (FEVER / TRANCE), the
 		/// chain's hundreds, and the end (every mark judged).</summary>
@@ -53,7 +45,6 @@ namespace Ugcc
 		public double NowSeconds;          // the frame's song time
 		public int NowMs;                  // its whole milliseconds (drawing)
 		public int JudgeOffsetMs;
-		public readonly List<Popup> Popups = new List<Popup>();
 		public Shown Judge = new Shown { Born = double.NaN };
 		public Shown Timing = new Shown { Born = double.NaN };
 		public Shown Adlib = new Shown { Born = double.NaN };
@@ -70,6 +61,7 @@ namespace Ugcc
 		public double DriftMs;
 		public double DriftSecMs = double.NaN;
 		public double DriftFirstMs = double.NaN, DriftLoMs = double.MaxValue, DriftHiMs = double.MinValue;
+		public double DriftLoAt, DriftHiAt;  // the song seconds those were measured at
 		public int DriftSeconds;
 		double driftWinStart = double.NaN, driftWinMin = double.MaxValue;
 		public int Frames;
@@ -109,7 +101,7 @@ namespace Ugcc
 			source.clip = clip;
 			source.volume = st.musicVolume;
 			source.loop = false;
-			Hits = new HitSounds(host, game, song, slot, st.hitVolume);
+			Hits = new HitSounds(host, game, song, slot, st.hitVolume, st.hitSounds == 1, Notes, Duals, endMs, Chart.BpmAt);
 			Clock.LatencySeconds = SongClock.DeviceLatency() + st.audioOffsetMs / 1000.0;
 			Clock.Begin(source, LeadSeconds);
 			Hits.Schedule(Clock.StartDsp, 0.0);
@@ -161,17 +153,14 @@ namespace Ugcc
 					if (NowSeconds - driftWinStart >= 1.0) {
 						DriftSecMs = driftWinMin;
 						if (double.IsNaN(DriftFirstMs)) DriftFirstMs = driftWinMin;
-						if (driftWinMin < DriftLoMs) DriftLoMs = driftWinMin;
-						if (driftWinMin > DriftHiMs) DriftHiMs = driftWinMin;
+						if (driftWinMin < DriftLoMs) { DriftLoMs = driftWinMin; DriftLoAt = NowSeconds; }
+						if (driftWinMin > DriftHiMs) { DriftHiMs = driftWinMin; DriftHiAt = NowSeconds; }
 						DriftSeconds++;
 						driftWinStart = NowSeconds;
 						driftWinMin = double.MaxValue;
 					}
 				}
 			}
-			for (int i = Popups.Count - 1; i >= 0; i--)
-				if (NowSeconds - Popups[i].Born > 0.6) Popups.RemoveAt(i);
-
 			if (NowMs > endMs + 1500 || (NowMs > endMs && !source.isPlaying)) Finish();
 		}
 
@@ -187,19 +176,11 @@ namespace Ugcc
 					if (e.Kind == 1) continue;                                          // hold ticks
 					bool miss = e.Result == Judgement.Miss || e.Kind == 2;
 					if (e.Adlib != 0 && miss) continue;                                 // an AD-LIB let pass: nothing to show
-					Popup p;
-					p.Born = NowSeconds;
-					p.Result = miss ? Judgement.Miss : e.Result;
-					p.DeltaMs = e.DeltaMs;
-					p.Type = note.Type;
-					p.Adlib = e.Adlib != 0;
-					p.World = new Vector3(note.X, note.Y, note.Z);
-					Popups.Add(p);
 					Judge.Born = NowSeconds;                                            // an AD-LIB hit's grade too: AD-LIB is its own field
-					Judge.Result = p.Result;
-					Judge.Adlib = p.Adlib;
-					if (p.Adlib) Adlib.Born = NowSeconds;
-					if (!miss && !p.Adlib && e.Result != Judgement.Great) {
+					Judge.Result = miss ? Judgement.Miss : e.Result;
+					Judge.Adlib = e.Adlib != 0;
+					if (Judge.Adlib) Adlib.Born = NowSeconds;
+					if (!miss && !Judge.Adlib && e.Result != Judgement.Great) {
 						Timing.Born = NowSeconds;
 						Timing.Result = e.Result;
 						Timing.Fast = e.DeltaMs < 0;

@@ -391,6 +391,30 @@ static const char* bntx_load(const u8* d, size_t n, MediaImage* img)
 	return NULL;
 }
 
+/* A skin's img.dat: u32 size (big-endian), u16 n, (n + 1) u32 offsets, the
+ * entries; the sheet is the last non-empty one (entry 2 in every skin).  It is
+ * moved to the buffer's start (aligned); false if `d` is not such a file. */
+static bool container_unwrap(u8* d, size_t* n)
+{
+	u32 size, count, i, from = 0, to = 0, prev;
+	if (*n < 10) return false;
+	size = ((u32)d[0] << 24) | ((u32)d[1] << 16) | ((u32)d[2] << 8) | d[3];
+	count = ((u32)d[4] << 8) | d[5];
+	if (size != *n || count < 1 || count > 16 || 6 + 4 * (count + 1) > *n) return false;
+	prev = 6 + 4 * (count + 1);
+	for (i = 0; i <= count; i++) {
+		const u8* q = d + 6 + 4 * i;
+		u32 o = ((u32)q[0] << 24) | ((u32)q[1] << 16) | ((u32)q[2] << 8) | q[3];
+		if (o < prev || o > size) return false;
+		if (i > 0 && o > prev) { from = prev; to = o; }
+		prev = o;
+	}
+	if (to <= from) return false;
+	memmove(d, d + from, to - from);
+	*n = to - from;
+	return true;
+}
+
 const char* media_image_load(const char* path, MediaImage* img)
 {
 	size_t n = 0;
@@ -398,6 +422,10 @@ const char* media_image_load(const char* path, MediaImage* img)
 	const char* e;
 	memset(img, 0, sizeof *img);
 	if (!d) return "cannot read the image";
+	if (n >= 4 && memcmp(d, "DDS ", 4) && memcmp(d, "BNTX", 4) && container_unwrap(d, &n) && n >= 4 && !memcmp(d, "\x89PNG", 4)) {
+		free(d);
+		return "a PNG (the host reads those)";
+	}
 	if (n >= 4 && !memcmp(d, "DDS ", 4)) e = dds_load(d, n, img);
 	else if (n >= 4 && !memcmp(d, "BNTX", 4)) e = bntx_load(d, n, img);
 	else e = "not a DDS or BNTX file";

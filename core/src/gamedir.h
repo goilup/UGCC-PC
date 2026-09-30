@@ -47,10 +47,12 @@ typedef struct {
 	bool  has_jacket;
 	float cam_dist_scale;       /* the song's camera distance multiplier (1 in the arcade) */
 	u32   se_set;               /* Wai Wai Party's judgement sound set 1..8 (game drum perc synth japan china invader darius), 0 in the arcade */
+	u32   fx_skin;              /* the song's effect skin: a boot/skin.dat id (0 none) */
 	char* text[GD_TEXT_COUNT];  /* UTF-8, never NULL ("" when none) */
 } GdSong;
 
 #define GD_MAX_ROOTS 256
+#define GD_MAX_SKINS 64
 
 typedef struct {
 	int     kind;
@@ -60,6 +62,9 @@ typedef struct {
 	GdSong* songs;              /* by id */
 	u32     count;
 	u32     skipped;            /* list entries without music or any chart on disk */
+	u32     skin_count;         /* boot/skin.dat: the effect skins by id */
+	char*   skin_name[GD_MAX_SKINS];   /* NULL for an id the file does not have */
+	char*   skin_sheet[GD_MAX_SKINS];  /* skin/<dir>/img.dat's path, "" when it is not there */
 } GameDir;
 
 /* Detect and read.  NULL on success, else a reason; `g` is then empty. */

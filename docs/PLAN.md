@@ -132,7 +132,7 @@ others.
   older chart versions. Revisit with an arcade recording of a SIMPLE or
   NORMAL play of a chart with holds.
 
-## 5. Status (2026-09-29)
+## 5. Status (2026-09-30)
 
 * **M0 done.** `core/build.ps1` builds `ugcc_core.dll` warning-free with LLVM
   clang; `build/core_test.exe` autoplays a chart through the public API at
@@ -144,7 +144,7 @@ others.
   autoplay 729 / 740 and 4,208 / 4,214 play PERFECT, the rest lose a few
   points to the autoplay's provisional SCRATCH / BEAT cadence or side choice
   (an autoplay limit, not a judge one).
-* **C# bindings** (API 6, `unity/Assets/Scripts/Core/UgccCore.cs`) are checked
+* **C# bindings** (API 7, `unity/Assets/Scripts/Core/UgccCore.cs`) are checked
   against the real DLL outside Unity (`tools/bindings_test/run.ps1 <folder>`:
   every struct's size matches; a folder's first song, its music and jacket,
   and a PERFECT autoplay at 540 fps through C#, on both games).
@@ -242,6 +242,42 @@ others.
     `ugcc_stage_spawners`, `UgccStageEnv.fx_*`). Kind 3 checked frame by
     frame on the arcade recording (its rail window centred on t, see there).
 
+* **Round 6 (2026-09-30).**
+  * **UGCC's own hit sounds** (`SynthHits.cs`, Options -> Audio -> Hit sounds):
+    synthesized, free to ship, modelled on the arcade's hit tracks measured
+    on Play merrily's (a kick-like thump for a HIT, a tom and snare for a
+    CRITICAL, a tom for a DUAL SLIDE, a quiet high tick for a SLIDE, a bell
+    for an AD-LIB, voices for the sustained runs); a chart's sounds are
+    rendered into one track that plays and mutes like the arcade's.
+  * **Marks at 87.5 %** of the 3DS port's measure (closer to the recording),
+    each with a dark rim; sustained bands and slide chevrons outlined.
+  * **Stage lines** as screen-widened quads (`UgccStageLine.shader`), 1.5
+    frame pixels of the 720-wide frame at any resolution.
+  * **M6**: `core/build.sh` (Linux / macOS; gcc and clang, tested in WSL),
+    case-insensitive file lookups on POSIX (the arcade data has 67 names in a
+    different case than its song list writes them), the Linux player
+    (`BuildLinux`, runs under WSL), `tools/package.ps1` (the release zip),
+    CI building the core on Linux and Windows (`.github/workflows/core.yml`;
+    run by hand or on a `v*` tag only, to spare the Actions quota).
+  * **Skins** (`Skin.cs`, `Theme.cs`; [skins.md](skins.md)): every colour,
+    size and font of the menus, HUD and play field is a named key of a
+    plain-text `skin.ini`; pictures (`notes/*.png`, `effects/*.png`,
+    `menu/background.png`, `menu/logo.png`) and hit sounds (`sounds/*.wav`)
+    replace the built-in ones by name. Options -> Display picks a skin from
+    the Skins folders and writes the built-in look out as a template;
+    autotest `-skin <name>` / `-exportskin <name>`.
+  * **The chart's own hit effects** ([hit-effects.md](hit-effects.md),
+    `HitEffects.cs`, `FxArt.cs`), read from the game's code: a hit plays
+    the effect its mark names (a burst, a ring or line of copies, or
+    nothing), until 4 beats after the mark; a hit SLIDE's head flies off
+    first; a miss shows the grey puff; held marks throw sparks. Drawn with
+    the game's pictures of the song's effect skin (the core now reads
+    `boot/skin.dat`, each song's skin byte and the skins' `img.dat`: API 7,
+    `UgccNote.fx_*`, `UgccSong.fx_skin`, `ugcc_game_fx_skin`) or UGCC's own
+    (a skin's `effects/*.png`). The old burst on every hit is gone.
+  * **Particle fog** (M4's open item) settled: the games never fog effects
+    or particles (the fog is switched off before those layers, 0x6f654).
+
 ## 6. Milestones
 
 | | milestone | done when |
@@ -249,9 +285,9 @@ others.
 | M0 | repo, core DLL, C API, the arcade charts through the engine | an arcade chart plays to a perfect autoplay score through the DLL |
 | M1 | native readers: arcade and Wai Wai Party (song lists incl. update and DLC, charts, Opus, BNTX) -- **done** | both games' folders play without any conversion |
 | M2 | Unity bootstrap: native plugin, audio clock, timestamped input, rail + notes at uncapped fps, the three aspect modes -- **done** | a song plays start to end at 540 fps with no drift |
-| M3 | the full play field look: UGCC's own marks in the games' style, HUD, effects, hit sounds -- **first version** | side by side with the arcade reference |
-| M4 | the 3D stage (models, camera, colours, fog, section 6 screen effects, section 5 particles) -- **first version**; open: line width, fog on the particles | the stage matches the 3DS port's frame for frame |
-| M5 | PC menus: pause, options, key / pad rebinding, the arcade's select music / mode / how to play / result with sorts, folders, search, favourites and records -- **first version**; open: title, song preview audio, offset calibration, a folder picker | playable without a controller or a manual |
-| M6 | packaging, settings persistence, Linux build, CI | a zip that runs on a clean PC |
+| M3 | the full play field look: UGCC's own marks in the games' style, HUD, the charts' own hit effects, hit sounds, skins -- **first version**; open: the hit effects against a recording | side by side with the arcade reference |
+| M4 | the 3D stage (models, camera, colours, fog, section 6 screen effects, section 5 particles) -- **first version** | the stage matches the 3DS port's frame for frame |
+| M5 | PC menus: title, pause, options, key / pad rebinding, the arcade's select music / mode / how to play / result with sorts, folders, search, favourites and records, song previews, calibration, a folder picker -- **first version** | playable without a controller or a manual |
+| M6 | packaging, settings persistence, Linux build, CI -- **first version** (tools/package.ps1, core/build.sh, BuildLinux, core CI); open: a macOS build, the player in CI | a zip that runs on a clean PC |
 | later | **bundled songs**: the game ships free songs with their own charts (the user's plan, like osu!), and reads any supported game's folder beside them; several folders at once | -- |
 | later | **chart editor** (once the main game works) -- the native readers and the `.wch` writer are its foundation | -- |

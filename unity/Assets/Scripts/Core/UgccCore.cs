@@ -45,6 +45,10 @@ namespace Ugcc.Core
 		public float DirDeg, ThetaDeg;
 		public float X, Y, Z;
 		public int AppearMs, VanishMs;   // the mark's time on screen (its approach length in beats; its window + 4 beats)
+		// the hit effect the chart asks for (docs/hit-effects.md): a GOOD / COOL / GREAT plays clip FxClip
+		// over sprite list FxList, tinted FxRgba; a held mark throws SparkClip / SparkList sparks
+		public short FxList, FxClip, FxDir, SparkList, SparkClip, Reserved;
+		public uint Rgba, FxRgba;        // 0xRRGGBBAA
 		public bool IsAdlib { get { return (Flags & 2) != 0; } }
 	}
 
@@ -126,6 +130,7 @@ namespace Ugcc.Core
 	public struct GameInfo
 	{
 		public int Kind, SongCount, Skipped, Layers;
+		public int FxSkinCount;    // the effect skins of boot/skin.dat (ids 0 .. count-1)
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
@@ -138,6 +143,7 @@ namespace Ugcc.Core
 		public int PreviewStartMs, PreviewEndMs, HasJacket;
 		public float CamDistScale;
 		public int SeSet;          // Wai Wai Party's judgement sound set 1..8, 0 in the arcade
+		public int FxSkin;         // the song's effect skin (boot/skin.dat id: 1 BASIC ...; 0 none)
 
 		public const int Slots = 8;
 
@@ -283,6 +289,7 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_song_text(IntPtr g, int index, int which);
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_chart_load(IntPtr g, int index, int slot);
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_find(IntPtr g, byte[] utf8Rel);
+		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_fx_skin(IntPtr g, int id, int which);
 
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_audio_open(byte[] utf8Path);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_audio_info(IntPtr a, out AudioInfo info);
@@ -304,7 +311,7 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_image_pixels(IntPtr im, byte[] outRgba, int cap, int bottomUp);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_image_free(IntPtr im);
 
-		public const int ApiVersion = 6;
+		public const int ApiVersion = 7;
 
 		public static string LastError { get { return Utf8(ugcc_last_error()); } }
 
@@ -475,10 +482,15 @@ namespace Ugcc.Core
 			get { return Info.Kind == GameKind.Arcade ? "GROOVE COASTER (arcade)" : Info.Kind == GameKind.WaiWaiParty ? "Groove Coaster Wai Wai Party" : "?"; }
 		}
 
-		/// <summary>The chart in `slot` (style * 4 + difficulty); play it at difficulty slot &amp; 3.</summary>
 		/// <summary>A file of the game by its path under a data root, or "".</summary>
 		public string Find(string rel) { return Native.Utf8(Native.ugcc_game_find(h, Native.Utf8Z(rel))); }
 
+		/// <summary>An effect skin's name (BASIC ...), or "".</summary>
+		public string FxSkinName(int id) { return Native.Utf8(Native.ugcc_game_fx_skin(h, id, 0)); }
+		/// <summary>An effect skin's sprite sheet (skin/&lt;dir&gt;/img.dat), or "".</summary>
+		public string FxSkinSheet(int id) { return Native.Utf8(Native.ugcc_game_fx_skin(h, id, 1)); }
+
+		/// <summary>The chart in `slot` (style * 4 + difficulty); play it at difficulty slot &amp; 3.</summary>
 		public Chart LoadChart(Song s, int slot)
 		{
 			IntPtr p = Native.ugcc_game_chart_load(h, s.Index, slot);

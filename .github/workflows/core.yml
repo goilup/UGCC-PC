@@ -1,0 +1,29 @@
+# The core on Linux and Windows: it must build (and link libopus) on both.
+# The tests need game data, which is never in the repository, so CI builds only;
+# run tools/test_*.py and core_test locally against your own data.
+# It does NOT run on every push (the Actions quota): start it by hand from the
+# repository's Actions tab (Run workflow), or it runs when a release tag v* is pushed.
+name: core
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: build (gcc)
+        run: sh core/build.sh
+      - name: build (clang)
+        run: rm -f build/libopus.a && CC=clang sh core/build.sh
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: build (clang, MSVC ABI)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File core/build.ps1

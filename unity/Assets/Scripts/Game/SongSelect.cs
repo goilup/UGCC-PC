@@ -397,22 +397,22 @@ namespace Ugcc
 			for (int i = 0; i < (int)Sort.Count; i++) {
 				Rect r = new Rect(20 * u + i * tw, ty, tw - 6 * u, th);
 				bool on = i == (int)Mode;
-				if (on) Ui.Hex(r, 16 * u, new Color(1f, 0.86f, 0.45f), new Color(1f, 0.62f, 0.2f));
-				else Ui.Hex(r, 16 * u, new Color(0.86f, 0.83f, 0.82f), new Color(0.74f, 0.71f, 0.71f));
+				if (on) Ui.Hex(r, 16 * u, Theme.TabOnTop, Theme.TabOnBottom);
+				else Ui.Hex(r, 16 * u, Theme.TabOffTop, Theme.TabOffBottom);
 				Ui.Fit(new Rect(r.x + 14 * u, r.y, r.width - 28 * u, r.height), (on ? "« " : "") + SortNames[i] + (on ? " »" : ""), 20 * u,
-				       on ? new Color(0.45f, 0.2f, 0f) : new Color(0.3f, 0.28f, 0.3f), TextAnchor.MiddleCenter, true);
+				       on ? Theme.TabOnText : Theme.TabOffText, TextAnchor.MiddleCenter, true);
 				if (GUI.Button(r, GUIContent.none, GUIStyle.none)) { st.sortMode = i; Rebuild(); }
 			}
 			Rect sr = tall ? new Rect(30 * u, ty + th + 12 * u, searchW, 46 * u) : new Rect(W - searchW - 30 * u, ty, searchW, th);
-			if (searching) Ui.Fill(new Rect(sr.x - 3 * u, sr.y - 3 * u, sr.width + 6 * u, sr.height + 6 * u), new Color(1f, 0.62f, 0.2f, 0.35f));
-			Ui.Fill(sr, new Color(1f, 1f, 1f, 0.95f));
-			Ui.Frame(sr, searching || query.Length > 0 ? Ui.Orange : new Color(0.85f, 0.6f, 0.7f), (searching ? 3f : 2f) * u);
+			if (searching) Ui.Fill(new Rect(sr.x - 3 * u, sr.y - 3 * u, sr.width + 6 * u, sr.height + 6 * u), Theme.A(Theme.Accent, 0.35f));
+			Ui.Fill(sr, Theme.SearchBack);
+			Ui.Frame(sr, searching || query.Length > 0 ? Ui.Orange : Theme.SearchFrame, (searching ? 3f : 2f) * u);
 			bool blink = (t % 1.0f) < 0.55f;
 			string shown = searching ? query + (blink ? "|" : "") : query.Length > 0 ? query : "search  (click, Ctrl+F or /)";
-			Ui.Fit(new Rect(sr.x + 44 * u, sr.y, sr.width - 56 * u, sr.height), shown, 22 * u, searching || query.Length > 0 ? Ui.Ink : new Color(0.6f, 0.55f, 0.58f), TextAnchor.MiddleLeft);
+			Ui.Fit(new Rect(sr.x + 44 * u, sr.y, sr.width - 56 * u, sr.height), shown, 22 * u, searching || query.Length > 0 ? Ui.Ink : Theme.SearchIcon, TextAnchor.MiddleLeft);
 			if (GUI.Button(sr, GUIContent.none, GUIStyle.none)) Search(true);
-			Ui.Ring(new Vector2(sr.x + 22 * u, sr.center.y - 2 * u), 8 * u, 2.5f * u, new Color(0.7f, 0.45f, 0.55f));
-			Ui.Line(new Vector2(sr.x + 28 * u, sr.center.y + 4 * u), new Vector2(sr.x + 34 * u, sr.center.y + 10 * u), new Color(0.7f, 0.45f, 0.55f), 3f * u);
+			Ui.Ring(new Vector2(sr.x + 22 * u, sr.center.y - 2 * u), 8 * u, 2.5f * u, Theme.SearchIcon);
+			Ui.Line(new Vector2(sr.x + 28 * u, sr.center.y + 4 * u), new Vector2(sr.x + 34 * u, sr.center.y + 10 * u), Theme.SearchIcon, 3f * u);
 			float top = (tall ? sr.yMax : ty + th) + 18 * u, bottom = H - 132 * u;
 
 			// the list and the card
@@ -476,19 +476,19 @@ namespace Ugcc
 		{
 			Rect g = r;
 			Rect b = new Rect(g.x, g.y + 8 * u, g.width * 0.8f, g.height - 16 * u);
-			Ui.HGrad(b, new Color(0.55f, 0.8f, 0.98f, 0.95f), new Color(0.75f, 0.9f, 1f, 0.35f));
+			Ui.HGrad(b, Theme.FolderLeft, Theme.FolderRight);
 			if (on) Ui.Frame(b, Ui.Orange, 3f * u);
 			bool isFolded = folded.Contains(Mode + "/" + e.Folder);
-			Ui.Text(new Rect(r.x + 18 * u, r.y, r.width, r.height), (isFolded ? "▶ " : "▼ ") + e.Folder + "   (" + e.Count + ")", 26 * u, Color.white,
-			        TextAnchor.MiddleLeft, true, 1.5f * u, new Color(0.2f, 0.45f, 0.75f, 0.8f));
+			Ui.Text(new Rect(r.x + 18 * u, r.y, r.width, r.height), (isFolded ? "▶ " : "▼ ") + e.Folder + "   (" + e.Count + ")", 26 * u, Theme.FolderText,
+			        TextAnchor.MiddleLeft, true, 1.5f * u, Theme.FolderTextRim);
 		}
 
 		void RandomRow(Rect r, bool on, float u)
 		{
 			Rect g = r;
-			Ui.HGrad(g, new Color(0.7f, 0.45f, 0.95f), new Color(0.95f, 0.75f, 1f));
-			Ui.Frame(g, on ? Ui.Orange : new Color(0.55f, 0.3f, 0.8f), (on ? 3f : 2f) * u);
-			Ui.Shadowed(new Rect(r.x + 24 * u, r.y, r.width, r.height), "?   RANDOM SELECT", 30 * u, Color.white, TextAnchor.MiddleLeft, true);
+			Ui.HGrad(g, Theme.RandomLeft, Theme.RandomRight);
+			Ui.Frame(g, on ? Ui.Orange : Theme.RandomFrame, (on ? 3f : 2f) * u);
+			Ui.Shadowed(new Rect(r.x + 24 * u, r.y, r.width, r.height), "?   RANDOM SELECT", 30 * u, Theme.RowText, TextAnchor.MiddleLeft, true);
 		}
 
 		void SongRow(Rect r, Entry e, bool on, float u)
@@ -496,12 +496,12 @@ namespace Ugcc
 			Song s = game.Songs[e.Song];
 			Rect g = r;
 			if (on) {
-				Ui.HGrad(new Rect(g.x - 4 * u, g.y - 4 * u, g.width + 8 * u, g.height + 8 * u), new Color(1f, 0.75f, 0.2f, 0.55f), new Color(1f, 0.85f, 0.4f, 0.2f));
-				Ui.HGrad(g, new Color(1f, 0.66f, 0.2f), new Color(1f, 0.86f, 0.5f));
+				Ui.HGrad(new Rect(g.x - 4 * u, g.y - 4 * u, g.width + 8 * u, g.height + 8 * u), Theme.RowGlow, Theme.A(Theme.RowGlow, 0.35f));
+				Ui.HGrad(g, Theme.RowOnLeft, Theme.RowOnRight);
 			} else {
-				Ui.HGrad(g, new Color(0.96f, 0.5f, 0.58f), new Color(0.99f, 0.8f, 0.83f));
+				Ui.HGrad(g, Theme.RowLeft, Theme.RowRight);
 			}
-			Ui.Frame(g, on ? new Color(0.95f, 0.4f, 0.1f) : new Color(0.9f, 0.25f, 0.4f), 2f * u);
+			Ui.Frame(g, on ? Theme.RowOnFrame : Theme.RowFrame, 2f * u);
 			float js = r.height - 10 * u;
 			Jackets.Draw(new Rect(g.x + 5 * u, g.y + 5 * u, js, js), s);
 
@@ -526,14 +526,14 @@ namespace Ugcc
 			}
 			if (rec.IsFavorite(game, s)) {
 				bx -= 34 * u;
-				Ui.Text(new Rect(bx, r.y, 30 * u, r.height), "★", 28 * u, new Color(1f, 0.85f, 0.1f), TextAnchor.MiddleCenter, true, 1.5f * u, new Color(0.6f, 0.3f, 0f));
+				Ui.Text(new Rect(bx, r.y, 30 * u, r.height), "★", 28 * u, Theme.Favourite, TextAnchor.MiddleCenter, true, 1.5f * u, Theme.RankRim);
 			}
 			Rect tr = new Rect(r.x + js + 20 * u, r.y, bx - (r.x + js + 28 * u), r.height);
-			Ui.Fit(tr, OneLine(s.Title), 28 * u, Color.white, TextAnchor.MiddleLeft, false, 1.6f * u, new Color(0.45f, 0.1f, 0.18f, 0.9f));
+			Ui.Fit(tr, OneLine(s.Title), 28 * u, Theme.RowText, TextAnchor.MiddleLeft, false, 1.6f * u, Theme.RowTextRim);
 			if (e.Slot < 0 && s.Info.HasChart(style * 4 + 3)) {
 				Rect xr = new Rect(r.x + js + 18 * u, r.y - 9 * u, 64 * u, 16 * u);
-				Ui.Fill(xr, new Color(0.35f, 0.33f, 0.36f));
-				Ui.Text(xr, style == 0 && game.Info.Kind == GameKind.WaiWaiParty ? "MASTER" : "EXTRA", 12 * u, Color.white, TextAnchor.MiddleCenter, true);
+				Ui.Fill(xr, Theme.BadgeTop);
+				Ui.Text(xr, style == 0 && game.Info.Kind == GameKind.WaiWaiParty ? "MASTER" : "EXTRA", 12 * u, Theme.BadgeText, TextAnchor.MiddleCenter, true);
 			}
 		}
 
@@ -550,16 +550,16 @@ namespace Ugcc
 			bool random = sel >= 0 && sel < entries.Count && entries[sel].Kind == 2;
 			bool folder = sel >= 0 && sel < entries.Count && entries[sel].Kind == 1;
 			// the orange card
-			Ui.HGrad(new Rect(c.x - 6 * u, c.y - 6 * u, c.width + 12 * u, c.height + 12 * u), new Color(1f, 0.6f, 0.2f, 0.25f), new Color(1f, 0.8f, 0.3f, 0.1f));
-			Ui.VGrad(c, new Color(1f, 0.72f, 0.3f, 0.96f), new Color(1f, 0.88f, 0.55f, 0.96f));
-			Ui.Frame(c, new Color(0.95f, 0.4f, 0.2f), 3f * u);
+			Ui.HGrad(new Rect(c.x - 6 * u, c.y - 6 * u, c.width + 12 * u, c.height + 12 * u), Theme.A(Theme.CardFrame, 0.25f), Theme.A(Theme.CardTop, 0.1f));
+			Ui.VGrad(c, Theme.CardTop, Theme.CardBottom);
+			Ui.Frame(c, Theme.CardFrame, 3f * u);
 			if (random) {
-				Ui.Shadowed(c, "?  RANDOM", 70 * u, Color.white, TextAnchor.MiddleCenter, true);
+				Ui.Shadowed(c, "?  RANDOM", 70 * u, Theme.RowText, TextAnchor.MiddleCenter, true);
 				return;
 			}
 			if (folder) {
 				Entry e = entries[sel];
-				Ui.Shadowed(new Rect(c.x, c.y, c.width, c.height * 0.5f), e.Folder, 56 * u, Color.white, TextAnchor.LowerCenter, true);
+				Ui.Shadowed(new Rect(c.x, c.y, c.width, c.height * 0.5f), e.Folder, 56 * u, Theme.RowText, TextAnchor.LowerCenter, true);
 				Ui.Text(new Rect(c.x, c.y + c.height * 0.5f, c.width, 60 * u), e.Count + " songs   ·   Enter " + (folded.Contains(Mode + "/" + e.Folder) ? "opens" : "folds") + " it",
 				        26 * u, Ui.Ink, TextAnchor.MiddleCenter);
 				return;
@@ -569,16 +569,16 @@ namespace Ugcc
 			bool wide = c.width > c.height * 1.3f;           // the tall screen's card: the charts beside the jacket
 			float js = wide ? Mathf.Min(c.height - 2 * pad - 40 * u, c.width * 0.3f) : Mathf.Min(c.width * 0.42f, c.height * 0.4f);
 			Rect jr = new Rect(c.x + pad, c.y + pad, js, js);
-			Ui.Fill(new Rect(jr.x - 4 * u, jr.y - 4 * u, jr.width + 8 * u, jr.height + 8 * u), new Color(0.2f, 0.15f, 0.15f, 0.8f));
+			Ui.Fill(new Rect(jr.x - 4 * u, jr.y - 4 * u, jr.width + 8 * u, jr.height + 8 * u), Theme.A(Theme.JacketBack, 0.8f));
 			Jackets.Draw(jr, s, true);
 			float tx = jr.xMax + 24 * u, tw = c.xMax - tx - pad;
-			Ui.Fit(new Rect(tx, c.y + pad, tw, 56 * u), OneLine(s.Title), 42 * u, Color.white, TextAnchor.MiddleLeft, true, 2f * u, new Color(0.55f, 0.25f, 0.05f, 0.9f));
-			Ui.Fill(new Rect(tx, c.y + pad + 60 * u, tw, 2 * u), new Color(1f, 1f, 1f, 0.8f));
-			Ui.Fit(new Rect(tx, c.y + pad + 66 * u, tw, 40 * u), OneLine(s.Artist), 26 * u, new Color(0.3f, 0.18f, 0.1f), TextAnchor.MiddleLeft);
+			Ui.Fit(new Rect(tx, c.y + pad, tw, 56 * u), OneLine(s.Title), 42 * u, Theme.RowText, TextAnchor.MiddleLeft, true, 2f * u, Theme.CardTitleRim);
+			Ui.Fill(new Rect(tx, c.y + pad + 60 * u, tw, 2 * u), Theme.A(Theme.RowText, 0.8f));
+			Ui.Fit(new Rect(tx, c.y + pad + 66 * u, tw, 40 * u), OneLine(s.Artist), 26 * u, Theme.CardText, TextAnchor.MiddleLeft);
 			string info = GenreName(s.Info.Genre) + "   ·   plays " + rec.Plays(game, s) + (rec.IsFavorite(game, s) ? "   ·   ★ favourite" : "");
-			Ui.Fit(new Rect(tx, c.y + pad + 108 * u, tw, 30 * u), info, 20 * u, new Color(0.45f, 0.28f, 0.15f), TextAnchor.MiddleLeft);
+			Ui.Fit(new Rect(tx, c.y + pad + 108 * u, tw, 30 * u), info, 20 * u, Theme.CardTextDim, TextAnchor.MiddleLeft);
 			Ui.Text(new Rect(tx, c.y + pad + 140 * u, tw, 30 * u), "BPM " + s.Bpm + (string.IsNullOrEmpty(s.Duration) ? "" : "      " + s.Duration), 22 * u,
-			        new Color(0.35f, 0.2f, 0.1f), TextAnchor.MiddleLeft, true);
+			        Theme.CardText, TextAnchor.MiddleLeft, true);
 
 			// the charts
 			int style = s.Info.HasStyle(Style) ? Style : (s.Info.HasStyle(0) ? 0 : 1);
@@ -586,7 +586,7 @@ namespace Ugcc
 			float rw = c.xMax - pad - rx, rh = Mathf.Min(84 * u, (c.yMax - pad - ry) / 4f - 8 * u);
 			if (s.Info.HasStyle(1)) {
 				Ui.Text(new Rect(rx, ry - 34 * u, rw, 30 * u), (style == 0 ? "STANDARD" : "ACTIVE") + (s.Info.HasStyle(1 - style) ? "   (F2: " + (style == 0 ? "ACTIVE" : "STANDARD") + ")" : ""),
-				        20 * u, new Color(0.35f, 0.2f, 0.1f), TextAnchor.MiddleLeft, true);
+				        20 * u, Theme.CardText, TextAnchor.MiddleLeft, true);
 			}
 			for (int d = 0; d < 4; d++) {
 				Rect r = new Rect(rx, ry + d * (rh + 8 * u), rw, rh);
@@ -600,16 +600,16 @@ namespace Ugcc
 			Color dc = Ui.DiffColor(slot & 3);
 			float nameW = r.width * 0.34f;
 			Rect nr = new Rect(r.x, r.y, nameW + 20 * u, r.height);
-			Ui.Slant(nr, 14 * u, has ? dc : new Color(0.7f, 0.7f, 0.7f, 0.5f), has ? Color.Lerp(dc, Color.white, 0.55f) : new Color(0.8f, 0.8f, 0.8f, 0.4f));
+			Ui.Slant(nr, 14 * u, has ? dc : Theme.A(Theme.TabOffTop, 0.5f), has ? Color.Lerp(dc, Color.white, 0.55f) : Theme.A(Theme.TabOffTop, 0.4f));
 			Rect dark = new Rect(r.x + nameW, r.y, r.width - nameW, r.height);
-			Ui.Slant(dark, 14 * u, new Color(0.3f, 0.27f, 0.3f, has ? 0.92f : 0.4f), new Color(0.2f, 0.18f, 0.2f, has ? 0.92f : 0.4f));
-			Ui.Shadowed(new Rect(r.x + 16 * u, r.y, nameW * 0.62f, r.height), DiffName(slot), r.height * 0.34f, Color.white, TextAnchor.MiddleLeft, true);
+			Ui.Slant(dark, 14 * u, Theme.A(Theme.PanelTop, has ? 1f : 0.45f), Theme.A(Theme.PanelBottom, has ? 1f : 0.45f));
+			Ui.Shadowed(new Rect(r.x + 16 * u, r.y, nameW * 0.62f, r.height), DiffName(slot), r.height * 0.34f, Theme.RowText, TextAnchor.MiddleLeft, true);
 			if (!has) return;
 			ModeSelect.Level(r.x + nameW - 6 * u, r.center.y, r.height * 0.6f, s.Info.Level(slot));
 			ChartRecord cr = rec.Get(game, s, slot);
 			float x = dark.x + 30 * u;
-			Ui.Text(new Rect(x, r.y + r.height * 0.08f, 200 * u, r.height * 0.32f), "HIGH SCORE", r.height * 0.2f, new Color(0.85f, 0.85f, 0.9f), TextAnchor.MiddleLeft, true);
-			DotFont.Draw(x, r.y + r.height * 0.64f, r.height * 0.36f, Ui.Grouped(cr != null ? cr.score : 0), Color.white, DotFont.Style.Blocks, TextAnchor.MiddleLeft);
+			Ui.Text(new Rect(x, r.y + r.height * 0.08f, 200 * u, r.height * 0.32f), "HIGH SCORE", r.height * 0.2f, Theme.PanelLabel, TextAnchor.MiddleLeft, true);
+			DotFont.Draw(x, r.y + r.height * 0.64f, r.height * 0.36f, Ui.Grouped(cr != null ? cr.score : 0), Theme.RowText, DotFont.Style.Blocks, TextAnchor.MiddleLeft);
 			float bw = Mathf.Min(150 * u, dark.width * 0.3f), rs = r.height - 16 * u;
 			Rect rb = new Rect(r.xMax - rs - 10 * u, r.y + 8 * u, rs, rs);
 			Ui.RankBadge(rb, cr != null ? Records.Rank(cr.score) : "", u);

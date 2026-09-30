@@ -32,6 +32,7 @@ namespace Ugcc
 
 		readonly AudioSource track, oneShot, sustain;
 		readonly AudioClip trackClip;
+		readonly AudioClip bellClip;                           // UGCC's sounds: the ad-lib one-shot
 		readonly AudioClip[] se = new AudioClip[(int)Se.Count];
 		readonly float[] seVol = new float[(int)Se.Count];
 		float volume;
@@ -41,14 +42,29 @@ namespace Ugcc
 
 		public bool HasTrack { get { return trackClip != null; } }
 		public bool HasSet { get { return se[(int)Se.TapGreat] != null; } }
+		public bool Synth { get; private set; }
+		public AudioClip TrackClip { get { return trackClip; } }
 
-		public HitSounds(GameObject host, Game game, Song song, int slot, float vol)
+		/// <summary>`synth`: UGCC's own sounds (SynthHits) instead of the game's -- a track rendered from
+		/// the chart's marks, played and muted like the arcade's.</summary>
+		public HitSounds(GameObject host, Game game, Song song, int slot, float vol, bool synth, Note[] notes, Note[] duals, int endMs, Func<int, int> bpmAt)
 		{
 			volume = vol;
 			track = host.AddComponent<AudioSource>();
 			oneShot = host.AddComponent<AudioSource>();
 			sustain = host.AddComponent<AudioSource>();
 			foreach (AudioSource a in new[] { track, oneShot, sustain }) { a.playOnAwake = false; a.loop = false; }
+			if (synth) {
+				int rate = AudioSettings.outputSampleRate > 0 ? AudioSettings.outputSampleRate : 48000;
+				trackClip = SynthHits.RenderTrack(notes, duals, endMs, rate, bpmAt);
+				track.clip = trackClip;
+				track.volume = volume;
+				float[] bell = SynthHits.Get(SynthHits.Voice.Adlib, rate);
+				bellClip = AudioClip.Create("UGCC ad-lib", bell.Length, 1, rate, false);
+				bellClip.SetData(bell, 0);
+				Synth = true;
+				return;
+			}
 			string path = song.HitTrack[slot];
 			if (!string.IsNullOrEmpty(path)) {
 				try { trackClip = AudioLoad.Clip(path, "hit track"); } catch (Exception e) { Debug.LogWarning("hit track: " + e.Message); }
@@ -127,6 +143,7 @@ namespace Ugcc
 				if (miss && e.Adlib == 0) trackOn = false;                 // a missed ad-lib costs nothing
 				else if (!miss) trackOn = true;
 				track.volume = trackOn ? volume : 0f;
+				if (bellClip != null && e.Kind == 0 && e.Adlib != 0 && !miss) oneShot.PlayOneShot(bellClip, volume);
 				return;
 			}
 			if (!HasSet || e.Kind != 0 || miss) return;
@@ -192,6 +209,7 @@ namespace Ugcc
 			UnityEngine.Object.Destroy(oneShot);
 			UnityEngine.Object.Destroy(sustain);
 			if (trackClip != null) UnityEngine.Object.Destroy(trackClip);
+			if (bellClip != null) UnityEngine.Object.Destroy(bellClip);
 			foreach (AudioClip c in se) if (c != null) UnityEngine.Object.Destroy(c);
 		}
 	}

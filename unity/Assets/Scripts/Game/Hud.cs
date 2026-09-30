@@ -23,9 +23,14 @@ namespace Ugcc
 		static GUIStyle text;
 		static Texture2D white;
 
-		public static readonly Color CGreat = new Color(0.86f, 1f, 0.22f), CCool = new Color(1f, 0.3f, 0.92f);
-		public static readonly Color CGood = new Color(0.3f, 0.88f, 1f), CMiss = new Color(0.38f, 0.42f, 1f);
-		public static readonly Color CAdlib = new Color(1f, 0.55f, 0.15f), CFast = new Color(0.3f, 0.9f, 1f), CSlow = new Color(1f, 0.35f, 0.75f);
+		// the judgement words' colours: the skin's (Theme [Hud])
+		public static Color CGreat { get { return Theme.Great; } }
+		public static Color CCool { get { return Theme.Cool; } }
+		public static Color CGood { get { return Theme.Good; } }
+		public static Color CMiss { get { return Theme.Miss; } }
+		public static Color CAdlib { get { return Theme.Adlib; } }
+		public static Color CFast { get { return Theme.Fast; } }
+		public static Color CSlow { get { return Theme.Slow; } }
 
 		static void Init()
 		{
@@ -112,27 +117,27 @@ namespace Ugcc
 					if (UnityEngine.Event.current.type == EventType.Repaint)
 						GUI.DrawTexture(new Rect(x0 + 40 * u + ox, cy - card.height * 0.5f * u + oy, card.width * u, card.height * u), card, ScaleMode.StretchToFill, true);
 				} else {
-					Ui.Text(new Rect(x0 + ox, cy - 90 * u + oy, w, 100 * u), title, 84 * u, Color.white, TextAnchor.MiddleCenter, false, 1.5f * u, new Color(0f, 0f, 0f, 0.6f), true);
-					Ui.Text(new Rect(x0 + ox, cy + 4 * u + oy, w - 46 * u, 50 * u), artist, 38 * u, Color.white, TextAnchor.MiddleRight, false, 1.2f * u, new Color(0f, 0f, 0f, 0.6f), true);
+					Ui.Text(new Rect(x0 + ox, cy - 90 * u + oy, w, 100 * u), title, 84 * u, Theme.HudText, TextAnchor.MiddleCenter, false, 1.5f * u, new Color(0f, 0f, 0f, 0.6f), true);
+					Ui.Text(new Rect(x0 + ox, cy + 4 * u + oy, w - 46 * u, 50 * u), artist, 38 * u, Theme.HudText, TextAnchor.MiddleRight, false, 1.2f * u, new Color(0f, 0f, 0f, 0.6f), true);
 				}
-				Ui.Text(new Rect(x0 + 34 * u + ox, py - 16 * u + oy, 400 * u, 32 * u), "Player   " + player, 24 * u, Color.white, TextAnchor.MiddleLeft,
+				Ui.Text(new Rect(x0 + 34 * u + ox, py - 16 * u + oy, 400 * u, 32 * u), "Player   " + player, 24 * u, Theme.HudText, TextAnchor.MiddleLeft,
 				        false, 1f * u, new Color(0f, 0f, 0f, 0.6f));
 				GUI.EndClip();
 				// the text version's rule under the title, from the left edge (a card has its own)
 				float ruleEnd = x0 + w * 0.62f;
 				if (card == null && ruleEnd > from)
-					Ui.Fill(new Rect(Mathf.Max(from, x0 + 24 * u), cy + 20 * u, Mathf.Min(to, ruleEnd) - Mathf.Max(from, x0 + 24 * u), 2 * u), Color.white);
+					Ui.Fill(new Rect(Mathf.Max(from, x0 + 24 * u), cy + 20 * u, Mathf.Min(to, ruleEnd) - Mathf.Max(from, x0 + 24 * u), 2 * u), Theme.HudText);
 			}
 			// the white bar at the reveal's edge (over the title's rows and the artist's), and the block that sweeps it away
 			if (pin < 1f) {
-				Ui.Fill(new Rect(to - bar, cy - 100 * u, bar, 130 * u), Color.white);
-				Ui.Fill(new Rect(to - bar, cy + 40 * u, bar, 56 * u), Color.white);
+				Ui.Fill(new Rect(to - bar, cy - 100 * u, bar, 130 * u), Theme.HudText);
+				Ui.Fill(new Rect(to - bar, cy + 40 * u, bar, 56 * u), Theme.HudText);
 			}
 			if (pout > 0f) {
 				float bx = Mathf.Max(x0, from - 160 * u * (1f - pout));
-				Ui.Fill(new Rect(bx, cy - 100 * u, from - bx, 130 * u), Color.white);
-				Ui.Fill(new Rect(bx, cy + 40 * u, from - bx, 56 * u), Color.white);
-				Ui.Fill(new Rect(x0, py - 12 * u, from - x0, 24 * u), new Color(1f, 1f, 1f, 0.9f * (1f - pout)));
+				Ui.Fill(new Rect(bx, cy - 100 * u, from - bx, 130 * u), Theme.HudText);
+				Ui.Fill(new Rect(bx, cy + 40 * u, from - bx, 56 * u), Theme.HudText);
+				Ui.Fill(new Rect(x0, py - 12 * u, from - x0, 24 * u), Theme.A(Theme.HudText, 0.9f * (1f - pout)));
 			}
 		}
 
@@ -150,25 +155,25 @@ namespace Ugcc
 			float u = b.width / 720f;
 			PlayState ps = play.State;
 			double t = play.NowSeconds;
-			Color dim = new Color(0.78f, 0.8f, 0.84f);
+			Color dim = Theme.HudDim, fg = Theme.HudText;
 
 			// ---- the top band ----
 			DotFont.Draw(b.x + 250 * u, b.y + 44 * u, 14 * u, "PLAYER", dim, DotFont.Style.Dots, TextAnchor.MiddleLeft);
-			Text(new Rect(b.x + 262 * u, b.y + 52 * u, 300 * u, 26 * u), player, (int)(22 * u), Color.white, TextAnchor.MiddleLeft, FontStyle.Normal, 1f);
-			Box(new Rect(b.x, b.y + 80 * u, b.width, Mathf.Max(1f, u)), new Color(1f, 1f, 1f, 0.35f));
-			Text(new Rect(b.x + 150 * u, b.y + 80 * u, b.width - 300 * u, 34 * u), title, (int)(28 * u), Color.white, TextAnchor.MiddleCenter, FontStyle.Normal, 1.5f);
+			Text(new Rect(b.x + 262 * u, b.y + 52 * u, 300 * u, 26 * u), player, (int)(22 * u), fg, TextAnchor.MiddleLeft, FontStyle.Normal, 1f);
+			Box(new Rect(b.x, b.y + 80 * u, b.width, Mathf.Max(1f, u)), Theme.A(fg, 0.35f));
+			Text(new Rect(b.x + 150 * u, b.y + 80 * u, b.width - 300 * u, 34 * u), title, (int)(28 * u), fg, TextAnchor.MiddleCenter, FontStyle.Normal, 1.5f);
 			DotFont.Draw(b.xMax - 18 * u, b.y + 97 * u, 20 * u, chart, chartColor, DotFont.Style.Dots, TextAnchor.MiddleRight);
-			DotFont.Draw(b.xMax - 32 * u, b.y + 131 * u, 17 * u, "SCORE:" + Score(ps.Score), Color.white, DotFont.Style.Dots, TextAnchor.MiddleRight);
-			DotFont.Draw(b.x + 30 * u, b.y + 153 * u, 17 * u, "GROOVE", Color.white, DotFont.Style.Dots, TextAnchor.MiddleLeft);
+			DotFont.Draw(b.xMax - 32 * u, b.y + 131 * u, 17 * u, "SCORE:" + Score(ps.Score), fg, DotFont.Style.Dots, TextAnchor.MiddleRight);
+			DotFont.Draw(b.x + 30 * u, b.y + 153 * u, 17 * u, "GROOVE", fg, DotFont.Style.Dots, TextAnchor.MiddleLeft);
 			Rect g = new Rect(b.x + 130 * u, b.y + 145 * u, b.width - 162 * u, 15 * u);
 			Box(new Rect(g.x - u, g.y - u, g.width + 2 * u, g.height + 2 * u), new Color(0f, 0f, 0f, 0.5f));
-			Box(g, new Color(0.45f, 0.47f, 0.5f, 0.55f));
+			Box(g, Theme.GaugeBack);
 			float gauge = Mathf.Clamp01(ps.Gauge / 100f);
 			bool clear = ps.Gauge >= 70f;
-			Box(new Rect(g.x, g.y, g.width * gauge, g.height), clear ? new Color(0.72f, 1f, 0.35f) : new Color(0.45f, 0.9f, 1f));
+			Box(new Rect(g.x, g.y, g.width * gauge, g.height), clear ? Theme.GaugeClear : Theme.Gauge);
 			for (int k = 1; k < 5; k++)                                    // the gauge's segments
 				Box(new Rect(g.x + g.width * k / 5f - u * 0.5f, g.y, Mathf.Max(1f, u), g.height), new Color(0.15f, 0.16f, 0.2f, 0.7f));
-			Box(new Rect(g.x + g.width * 0.7f - u, g.y - 3 * u, 2 * u, g.height + 6 * u), Color.white);
+			Box(new Rect(g.x + g.width * 0.7f - u, g.y - 3 * u, 2 * u, g.height + 6 * u), fg);
 
 			// ---- the song's title over the lead-in: wiped in and out by a white bar ----
 			if (t < IntroOut + 0.45) Intro(b, u, t, player, title, artist, card);
@@ -184,12 +189,12 @@ namespace Ugcc
 			}
 			if (ps.Chain > 0) {
 				float y = b.y + b.height * 0.379f;
-				DotFont.Draw(b.xMax - 128 * u, y, 42 * u, ps.Chain.ToString(), Color.white, DotFont.Style.Blocks, TextAnchor.MiddleRight);
-				DotFont.Draw(b.xMax - 112 * u, y + 5 * u, 17 * u, "CHAIN", Color.white, DotFont.Style.Dots, TextAnchor.MiddleLeft);
+				DotFont.Draw(b.xMax - 128 * u, y, 42 * u, ps.Chain.ToString(), fg, DotFont.Style.Blocks, TextAnchor.MiddleRight);
+				DotFont.Draw(b.xMax - 112 * u, y + 5 * u, 17 * u, "CHAIN", fg, DotFont.Style.Dots, TextAnchor.MiddleLeft);
 				// every hundred: the number large over it, shrinking away
 				if (!double.IsNaN(play.Hundred.Born) && t - play.Hundred.Born < 0.45) {
 					float k = 1f - (float)(t - play.Hundred.Born) / 0.45f;
-					DotFont.Draw(b.xMax - 128 * u + 40 * u * k, y, 42 * u * (1f + 1.8f * k), play.Hundred.Result.ToString(), new Color(1f, 1f, 1f, 0.75f * k),
+					DotFont.Draw(b.xMax - 128 * u + 40 * u * k, y, 42 * u * (1f + 1.8f * k), play.Hundred.Result.ToString(), Theme.A(fg, 0.75f * k),
 					             DotFont.Style.Blocks, TextAnchor.MiddleRight);
 				}
 			}
@@ -203,9 +208,9 @@ namespace Ugcc
 				float tt = (float)t;
 				Func<int, Color> col = null;
 				if (trance) col = i => Rainbow(i, tt, 0.6f);
-				DotFont.Draw(b.x + b.width * 0.5f, y, 70 * u, trance ? "TRANCE" : "FEVER", new Color(0.85f, 0.87f, 0.9f, a * 0.85f),
+				DotFont.Draw(b.x + b.width * 0.5f, y, 70 * u, trance ? "TRANCE" : "FEVER", Theme.A(Theme.Fever, a * 0.85f),
 				             DotFont.Style.Dots, TextAnchor.MiddleCenter, col, 0.25f);
-				DotFont.Draw(b.x + b.width * 0.5f, y + 72 * u, 32 * u, trance ? "CHAIN x4" : "CHAIN x2", new Color(0.8f, 0.82f, 0.86f, a * 0.8f),
+				DotFont.Draw(b.x + b.width * 0.5f, y + 72 * u, 32 * u, trance ? "CHAIN x4" : "CHAIN x2", Theme.A(Theme.Fever * 0.95f, a * 0.8f),
 				             DotFont.Style.Dots, TextAnchor.MiddleCenter);
 			}
 
@@ -236,7 +241,7 @@ namespace Ugcc
 				Func<int, Color> col = null;
 				if (play.Done.Result >= 2) col = i => Rainbow(i, tt, play.Done.Result == 3 ? 0.55f : 0.35f);
 				DotFont.Draw(b.x + b.width * 0.5f, b.y + b.height * 0.5f, 62 * u, word,
-				             play.Done.Result == 0 ? new Color(0.6f, 0.62f, 0.7f, a) : new Color(1f, 1f, 1f, a), DotFont.Style.Dots,
+				             play.Done.Result == 0 ? Theme.A(Theme.EndFailed, a) : Theme.A(fg, a), DotFont.Style.Dots,
 				             TextAnchor.MiddleCenter, col, 0.3f);
 			}
 		}

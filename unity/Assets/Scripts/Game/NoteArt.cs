@@ -113,11 +113,67 @@ namespace Ugcc
 			// a line across the cell: a soft-edged band for ribbons (u along, v across)
 			Draw(px, Art.Line, (float x, float y, float p, out float w, out float d) => { w = Cov(Mathf.Abs(y) - 0.55f, 0.4f); d = 0f; });
 
-			atlas = new Texture2D(Size, Size, TextureFormat.RGBA32, true, true) {
-				name = "UGCC note art", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, anisoLevel = 2
-			};
+			basePx = px;
+			Compose();
+		}
+
+		// ---- skins: a skin's notes/<name>.png in place of a cell; the built-in cells as a template --------
+
+		static Color32[] basePx;                    // the built-in cells (premultiplied)
+
+		/// <summary>The file name of each sprite in a skin (notes/<name>.png); null: not skinnable.</summary>
+		public static readonly string[] FileNames = {
+			"hit", "critical", "slide", "slide_hold", "hold", "scratch", "beat", "dual_hold", "multi",
+			"chevron", "glow", "ring", null, null, "disc", "rider", "scratch_ring", "crosshair", null     // (flash, burst: unused since the hit effects are the chart's)
+		};
+
+		/// <summary>The atlas: the built-in cells with the current skin's pictures laid over them.</summary>
+		static void Compose()
+		{
+			Color32[] px = (Color32[])basePx.Clone();
+			for (int i = 0; i < (int)Art.Count; i++) {
+				if (FileNames[i] == null) continue;
+				Texture2D t = Skin.Current.Image("notes/" + FileNames[i] + ".png");
+				if (t == null) continue;
+				int cx = (i % Cols) * Cell, cy = (i / Cols) * Cell;
+				for (int y = 0; y < Cell; y++)
+					for (int x = 0; x < Cell; x++) {
+						Color c = t.GetPixelBilinear((x + 0.5f) / Cell, (y + 0.5f) / Cell);
+						px[(cy + y) * Size + cx + x] = new Color32((byte)(c.r * c.a * 255f + 0.5f), (byte)(c.g * c.a * 255f + 0.5f), (byte)(c.b * c.a * 255f + 0.5f), (byte)(c.a * 255f + 0.5f));
+					}
+			}
+			if (atlas == null)
+				atlas = new Texture2D(Size, Size, TextureFormat.RGBA32, true, true) {
+					name = "UGCC note art", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, anisoLevel = 2
+				};
 			atlas.SetPixels32(px);
-			atlas.Apply(true, true);
+			atlas.Apply(true, false);                 // kept readable: a skin change writes it again (the materials keep it)
+		}
+
+		/// <summary>After a skin change: the same texture, its pixels from the new skin.</summary>
+		public static void Refresh() { if (atlas != null) Compose(); }
+
+		/// <summary>The built-in sprites as PNGs (straight alpha), a skin's starting point.</summary>
+		public static void Export(string dir)
+		{
+			if (atlas == null) Build();
+			System.IO.Directory.CreateDirectory(dir);
+			for (int i = 0; i < (int)Art.Count; i++) {
+				if (FileNames[i] == null) continue;
+				int cx = (i % Cols) * Cell, cy = (i / Cols) * Cell;
+				Color32[] cell = new Color32[Cell * Cell];
+				for (int y = 0; y < Cell; y++)
+					for (int x = 0; x < Cell; x++) {
+						Color32 p = basePx[(cy + y) * Size + cx + x];
+						float a = p.a / 255f;
+						cell[y * Cell + x] = a > 0f ? new Color32((byte)Mathf.Min(255f, p.r / a), (byte)Mathf.Min(255f, p.g / a), (byte)Mathf.Min(255f, p.b / a), p.a) : new Color32(0, 0, 0, 0);
+					}
+				Texture2D t = new Texture2D(Cell, Cell, TextureFormat.RGBA32, false);
+				t.SetPixels32(cell);
+				t.Apply();
+				System.IO.File.WriteAllBytes(System.IO.Path.Combine(dir, FileNames[i] + ".png"), t.EncodeToPNG());
+				UnityEngine.Object.Destroy(t);
+			}
 		}
 
 		static void Draw(Color32[] px, Art s, Shape f)

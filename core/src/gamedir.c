@@ -113,6 +113,7 @@ static char* find_file(const GameDir* g, const u32* order, u32 n, const char* re
  *               u8 level[4]; str bpm; u8 vol[5]; u32 u0, preview_start_ms,
  *               preview_end_ms; u8 u1[2]; str bgm; str bgm_alt[3]; str variant;
  *               str chart[4]; str region; u32 u2; u8 u3[3] }
+ *     (u1[0] is the song's effect skin, as Wai Wai Party's StageParam+0xe4)
  *     142 bytes of trailer
  * RANDOM entries have no BGM and no charts.
  */
@@ -154,7 +155,7 @@ static const char* arcade_read(GameDir* g)
 		rd_u32(&r);                                       /* u0 */
 		s->preview_start_ms = rd_u32(&r);
 		s->preview_end_ms = rd_u32(&r);
-		rd_u8(&r);
+		s->fx_skin = rd_u8(&r);                           /* the effect skin, 1..12 (Play merrily 1 = BASIC) */
 		rd_u8(&r);
 		bgm = rd_str(&r);
 		for (k = 0; k < 3; k++) alt[k] = rd_str(&r);       /* bgm_alt[3]: the hit track suffix of EASY NORMAL HARD */
@@ -237,7 +238,7 @@ static const char* arcade_read(GameDir* g)
  * camera.md 2.5).
  */
 typedef struct {
-	u32   id, genre, kind, se_set;
+	u32   id, genre, kind, se_set, fx_skin;
 	u8    lv[8];
 	u32   preview[2];
 	char* title_jp, *title_en, *asset, *artist_jp, *artist_en, *sort, *duration, *bpm, *bgm, *ver;
@@ -304,7 +305,7 @@ static bool wwp_parse(const u8* b, size_t n, bool detail, WwpList* out)
 		rd_u32(&r);
 		w->preview[0] = rd_u32(&r);
 		w->preview[1] = rd_u32(&r);
-		rd_u8(&r);
+		w->fx_skin = rd_u8(&r);                           /* StageParam+0xe4: the effect skin (boot/skin.dat id) */
 		w->se_set = rd_u8(&r);                            /* StageParam+0xe8, 1..8 (wwp3ds audio.md 5.3) */
 		w->kind = rd_u8(&r);
 		w->bgm = rd_str(&r);
@@ -481,6 +482,7 @@ static const char* wwp_read(GameDir* g)
 			s->id = w->id;
 			s->genre = w->genre;
 			s->se_set = w->se_set;
+			s->fx_skin = w->fx_skin;
 			s->preview_start_ms = w->preview[0];
 			s->preview_end_ms = w->preview[1];
 			s->cam_dist_scale = (float)atof(w->ver);
@@ -596,6 +598,72 @@ static void scan(Scan* sc, const char* dir, int depth)
 	sc->nsubs = first;
 }
 
+/* ---- the effect skins ----------------------------------------------------------------------
+ *
+ * boot/skin.dat, the same ids and folders in both games (1 BASIC skin1, 2 FLOWER
+ * skin2, 3 FIREWORKS skin4 ...):
+ *     s16 count
+ *     count x { u32 id; str key, NAME; [WWP: str name]; str dir; u8;
+ *               [WWP: u16]; str desc_jp, desc_en }
+ * A skin's sprite sheet (the hit effects' lists) is skin/<dir>/img.dat.
+ */
+static void skins_free(GameDir* g)
+{
+	u32 i;
+	for (i = 0; i < GD_MAX_SKINS; i++) {
+		free(g->skin_name[i]);
+		free(g->skin_sheet[i]);
+		g->skin_name[i] = g->skin_sheet[i] = NULL;
+	}
+	g->skin_count = 0;
+}
+
+static bool skins_parse(GameDir* g, const u8* b, size_t n, bool wwp)
+{
+	Rd r;
+	u32 count, i;
+	r.b = b;
+	r.n = n;
+	r.p = 0;
+	r.bad = false;
+	count = rd_u16(&r);
+	for (i = 0; i < count; i++) {
+		u32 id = rd_u32(&r);
+		char *name, *dir, rel[300], path[1400];
+		free(rd_str(&r));                                 /* key */
+		name = rd_str(&r);
+		if (wwp) free(rd_str(&r));                        /* the name again */
+		dir = rd_str(&r);
+		rd_u8(&r);
+		if (wwp) rd_u16(&r);
+		free(rd_str(&r));
+		free(rd_str(&r));
+		if (r.bad || id >= GD_MAX_SKINS || g->skin_name[id]) { free(name); free(dir); skins_free(g); return false; }
+		g->skin_name[id] = name;
+		path[0] = '\0';
+		if (dir[0] && strlen(dir) < 200) {
+			snprintf(rel, sizeof rel, "skin/%s/img.dat", dir);
+			gamedir_find(g, rel, path, sizeof path);
+		}
+		g->skin_sheet[id] = dup_s(path);
+		free(dir);
+		if (id + 1 > g->skin_count) g->skin_count = id + 1;
+	}
+	return true;
+}
+
+static void skins_read(GameDir* g)
+{
+	char path[1400];
+	size_t n = 0;
+	u8* b;
+	if (!gamedir_find(g, "boot/skin.dat", path, sizeof path)) return;
+	b = u_read_all(path, &n, 1u << 20);
+	if (!b) return;
+	if (!skins_parse(g, b, n, g->kind == GD_WWP)) skins_parse(g, b, n, g->kind != GD_WWP);
+	free(b);
+}
+
 static void norm_path(char* p)
 {
 	size_t l = strlen(p), i;
@@ -634,6 +702,7 @@ const char* gamedir_open(const char* folder, GameDir* g)
 	why = kind == GD_ARCADE ? arcade_read(g) : wwp_read(g);
 	if (!why && g->count == 0) why = "the song list names no song whose files are here";
 	if (why) gamedir_close(g);
+	else skins_read(g);
 	return why;
 }
 
@@ -644,6 +713,7 @@ void gamedir_close(GameDir* g)
 	for (i = 0; i < g->count; i++) song_free(&g->songs[i]);
 	free(g->songs);
 	for (i = 0; i < g->root_count; i++) free(g->roots[i]);
+	skins_free(g);
 	memset(g, 0, sizeof *g);
 }
 

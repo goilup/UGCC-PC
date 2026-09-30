@@ -38,6 +38,104 @@ static DWORD attrs(const char* path)
 }
 #endif
 
+#ifndef _WIN32
+/* The game data was made on Windows and names its files in whatever case
+ * (the arcade's song list asks for ac_hello31337_easy.dat, the file is
+ * ac_HELLO31337_easy.dat).  On a case-sensitive file system a path that does
+ * not exist as written is resolved component by component against each
+ * directory's entries, ignoring ASCII case; the listings are cached (the data
+ * does not change while the game runs). */
+#include <ctype.h>
+#include <stdio.h>
+#include <strings.h>
+
+typedef struct { char* dir; char** lower; char** name; u32 n; } CiDir;
+#define CI_CACHE 64
+static CiDir ci_cache[CI_CACHE];
+static u32 ci_next;
+
+static void lower_copy(char* d, const char* s) { while ((*d++ = (char)tolower((unsigned char)*s++)) != 0) {} }
+
+static int ci_cmp(const void* a, const void* b) { return strcmp(*(char* const*)a, *(char* const*)b); }
+
+static const CiDir* ci_list(const char* dir)
+{
+	u32 i, cap = 0;
+	DIR* d;
+	struct dirent* e;
+	CiDir* c;
+	char** tmp;
+	for (i = 0; i < CI_CACHE; i++) if (ci_cache[i].dir && !strcmp(ci_cache[i].dir, dir)) return &ci_cache[i];
+	d = opendir(dir);
+	if (!d) return NULL;
+	c = &ci_cache[ci_next++ % CI_CACHE];
+	for (i = 0; i < c->n; i++) free(c->lower[i]);          /* the entry this one replaces */
+	free(c->lower); free(c->name); free(c->dir);
+	memset(c, 0, sizeof *c);
+	c->dir = (char*)malloc(strlen(dir) + 1);
+	if (c->dir) strcpy(c->dir, dir);
+	while ((e = readdir(d)) != NULL) {
+		size_t l = strlen(e->d_name);
+		char* s;
+		if (c->n == cap) {
+			cap = cap ? cap * 2 : 64;
+			tmp = (char**)realloc(c->lower, cap * sizeof *tmp);
+			if (!tmp) break;
+			c->lower = tmp;
+		}
+		/* one block per entry: the lowercased name, then the name itself */
+		s = (char*)malloc(2 * l + 2);
+		if (!s) break;
+		lower_copy(s, e->d_name);
+		strcpy(s + l + 1, e->d_name);
+		c->lower[c->n++] = s;
+	}
+	closedir(d);
+	if (c->n) qsort(c->lower, c->n, sizeof *c->lower, ci_cmp);
+	return c;
+}
+
+/* `path` as it is on disk (into out), or false */
+static bool ci_resolve(const char* path, char* out, size_t n)
+{
+	char cur[1100], comp[512], key[512];
+	const char* p = path;
+	size_t len = 0;
+	struct stat st;
+	if (stat(path, &st) == 0) {
+		if (strlen(path) + 1 > n) return false;
+		strcpy(out, path);
+		return true;
+	}
+	if (*p == '/') { cur[len++] = '/'; p++; }
+	cur[len] = 0;
+	while (*p) {
+		const char* s = strchr(p, '/');
+		size_t cl = s ? (size_t)(s - p) : strlen(p);
+		const CiDir* d;
+		char* k = key;
+		char** hit;
+		if (cl == 0) { p++; continue; }
+		if (cl >= sizeof comp || len + cl + 2 > sizeof cur) return false;
+		memcpy(comp, p, cl);
+		comp[cl] = 0;
+		lower_copy(key, comp);
+		d = ci_list(len ? cur : ".");
+		if (!d) return false;
+		hit = d->n ? (char**)bsearch(&k, d->lower, d->n, sizeof *d->lower, ci_cmp) : NULL;
+		if (!hit) return false;
+		if (len && cur[len - 1] != '/') cur[len++] = '/';
+		strcpy(cur + len, *hit + cl + 1);                        /* the entry's own spelling */
+		len = strlen(cur);
+		p += cl;
+		if (*p == '/') p++;
+	}
+	if (len + 1 > n) return false;
+	strcpy(out, cur);
+	return true;
+}
+#endif
+
 FILE* u_fopen(const char* path, const char* mode)
 {
 #ifdef _WIN32
@@ -51,7 +149,10 @@ FILE* u_fopen(const char* path, const char* mode)
 	free(w);
 	return f;
 #else
-	return fopen(path, mode);
+	char real[1100];
+	FILE* f = fopen(path, mode);
+	if (!f && ci_resolve(path, real, sizeof real)) f = fopen(real, mode);
+	return f;
 #endif
 }
 
@@ -62,7 +163,8 @@ bool u_is_file(const char* path)
 	return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 #else
 	struct stat st;
-	return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+	char real[1100];
+	return ci_resolve(path, real, sizeof real) && stat(real, &st) == 0 && S_ISREG(st.st_mode);
 #endif
 }
 
@@ -73,7 +175,8 @@ bool u_is_dir(const char* path)
 	return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 #else
 	struct stat st;
-	return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+	char real[1100];
+	return ci_resolve(path, real, sizeof real) && stat(real, &st) == 0 && S_ISDIR(st.st_mode);
 #endif
 }
 
@@ -138,7 +241,9 @@ bool u_dir_each(const char* dir, void (*fn)(const char* name, bool is_dir, void*
 	FindClose(h);
 	return true;
 #else
+	char real[1100];
 	DIR* d = opendir(dir);
+	if (!d && ci_resolve(dir, real, sizeof real)) d = opendir(real);
 	struct dirent* e;
 	if (!d) return false;
 	while ((e = readdir(d)) != NULL) {

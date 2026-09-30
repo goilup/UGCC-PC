@@ -58,13 +58,13 @@ namespace Ugcc
 		{
 			float u = Ui.Unit, W = Screen.width, H = Screen.height;
 			// the page: cream, its edges pink
-			Ui.Fill(new Rect(0, 0, W, H), new Color(0.99f, 0.96f, 0.92f));
+			Ui.Fill(new Rect(0, 0, W, H), Theme.HowToPage);
 			float edge = Mathf.Min(W * 0.18f, 260 * u);
-			Ui.HGrad(new Rect(0, 0, edge, H), new Color(0.95f, 0.45f, 0.52f), new Color(0.99f, 0.9f, 0.88f, 0f));
-			Ui.HGrad(new Rect(W - edge, 0, edge, H), new Color(0.99f, 0.9f, 0.88f, 0f), new Color(0.95f, 0.45f, 0.52f));
+			Ui.HGrad(new Rect(0, 0, edge, H), Theme.HowToEdge, Theme.A(Theme.HowToPage, 0f));
+			Ui.HGrad(new Rect(W - edge, 0, edge, H), Theme.A(Theme.HowToPage, 0f), Theme.HowToEdge);
 			for (int k = 0; k < 2; k++) {
-				Ui.Fill(new Rect((14 + k * 14) * u, 0, 2 * u, H), new Color(0.9f, 0.2f, 0.35f, 0.6f));
-				Ui.Fill(new Rect(W - (16 + k * 14) * u, 0, 2 * u, H), new Color(0.9f, 0.2f, 0.35f, 0.6f));
+				Ui.Fill(new Rect((14 + k * 14) * u, 0, 2 * u, H), Theme.A(Theme.HowToBanner, 0.6f));
+				Ui.Fill(new Rect(W - (16 + k * 14) * u, 0, 2 * u, H), Theme.A(Theme.HowToBanner, 0.6f));
 			}
 			float a = Mathf.Clamp01(t / 0.25f) * Mathf.Clamp01((Seconds - t) / 0.3f);
 
@@ -78,11 +78,11 @@ namespace Ugcc
 			// the banner
 			float bw = Mathf.Min(W * 0.62f, 760 * u), bh = 84 * u;
 			Rect br = new Rect((W - bw) * 0.5f, y, bw, bh);
-			Ui.HGrad(new Rect(br.x, br.y, br.width * 0.5f, br.height), new Color(1f, 0.85f, 0.6f, 0f), new Color(0.93f, 0.2f, 0.36f, a));
-			Ui.HGrad(new Rect(br.center.x, br.y, br.width * 0.5f, br.height), new Color(0.93f, 0.2f, 0.36f, a), new Color(1f, 0.85f, 0.6f, 0f));
-			Ui.Fill(new Rect(br.x, br.y + 6 * u, br.width, 1.5f * u), new Color(1f, 0.9f, 0.7f, a));
-			Ui.Fill(new Rect(br.x, br.yMax - 7 * u, br.width, 1.5f * u), new Color(1f, 0.9f, 0.7f, a));
-			Ui.Text(br, "HOW TO PLAY", 54 * u, new Color(1f, 1f, 1f, a), TextAnchor.MiddleCenter, false, 2f * u, new Color(0.75f, 0.1f, 0.25f, 0.9f));
+			Ui.HGrad(new Rect(br.x, br.y, br.width * 0.5f, br.height), Theme.A(Theme.HowToBanner, 0f), Theme.A(Theme.HowToBanner, a));
+			Ui.HGrad(new Rect(br.center.x, br.y, br.width * 0.5f, br.height), Theme.A(Theme.HowToBanner, a), Theme.A(Theme.HowToBanner, 0f));
+			Ui.Fill(new Rect(br.x, br.y + 6 * u, br.width, 1.5f * u), Theme.A(Theme.HowToPage, a));
+			Ui.Fill(new Rect(br.x, br.yMax - 7 * u, br.width, 1.5f * u), Theme.A(Theme.HowToPage, a));
+			Ui.Text(br, "HOW TO PLAY", 54 * u, Theme.A(Theme.HeaderText, a), TextAnchor.MiddleCenter, false, 2f * u, Theme.TitleRim);
 			y += bh + 36 * u;
 
 			// the tiles
@@ -97,32 +97,32 @@ namespace Ugcc
 			// the controls banner
 			float cw = Mathf.Min(W - 2 * edge + 80 * u, 1100 * u);
 			Rect cr = new Rect((W - cw) * 0.5f, y, cw, 96 * u);
-			Ui.HGrad(cr, new Color(0.12f, 0.25f, 0.5f, 0.95f * a), new Color(0.35f, 0.35f, 0.42f, 0.95f * a));
-			Ui.Frame(cr, new Color(0.9f, 0.25f, 0.4f, a), 2f * u);
-			Ui.Fit(new Rect(cr.x + 24 * u, cr.y + 8 * u, cr.width - 48 * u, 42 * u), controls, 26 * u, new Color(1f, 1f, 1f, a), TextAnchor.MiddleCenter, true);
+			Ui.HGrad(cr, Theme.A(Theme.HowToTipLeft, a), Theme.A(Theme.HowToTipRight, a));
+			Ui.Frame(cr, Theme.A(Theme.HowToTileFrame, a), 2f * u);
+			Ui.Fit(new Rect(cr.x + 24 * u, cr.y + 8 * u, cr.width - 48 * u, 42 * u), controls, 26 * u, Theme.A(Theme.PanelText, a), TextAnchor.MiddleCenter, true);
 			Ui.Fit(new Rect(cr.x + 24 * u, cr.y + 50 * u, cr.width - 48 * u, 36 * u), "Each hand has a button and a direction; a slide wants the direction, a critical both buttons.",
-			       20 * u, new Color(0.85f, 0.9f, 1f, a), TextAnchor.MiddleCenter);
+			       20 * u, Theme.A(Theme.PanelLabel, a), TextAnchor.MiddleCenter);
 
 			// skip
 			Rect sk = new Rect((W - 300 * u) * 0.5f, H - 90 * u, 300 * u, 56 * u);
-			Ui.VGrad(sk, new Color(1f, 1f, 1f, 0.9f * a), new Color(1f, 0.9f, 0.93f, 0.9f * a));
-			Ui.Frame(sk, new Color(0.9f, 0.6f, 0.75f, a), 2f * u);
-			Ui.Text(sk, "SKIP  (Enter)", 24 * u, new Color(0.45f, 0.35f, 0.4f, a), TextAnchor.MiddleCenter, true);
+			Ui.VGrad(sk, Theme.A(Theme.HelpTop, a), Theme.A(Theme.HelpBottom, a));
+			Ui.Frame(sk, Theme.A(Theme.HelpFrame, a), 2f * u);
+			Ui.Text(sk, "SKIP  (Enter)", 24 * u, Theme.A(Theme.PillText, a), TextAnchor.MiddleCenter, true);
 			float left = Mathf.Clamp01(1f - t / Seconds);
-			Ui.Fill(new Rect(sk.x + 6 * u, sk.yMax - 6 * u, (sk.width - 12 * u) * left, 3 * u), new Color(0.93f, 0.3f, 0.45f, a));
+			Ui.Fill(new Rect(sk.x + 6 * u, sk.yMax - 6 * u, (sk.width - 12 * u) * left, 3 * u), Theme.A(Theme.HowToBanner, a));
 		}
 
 		void Tile(Rect r, Kind k, float u, float t, float a)
 		{
-			Ui.VGrad(r, new Color(0.25f, 0.2f, 0.23f, a), new Color(0.19f, 0.15f, 0.17f, a));
-			Ui.Frame(r, new Color(0.93f, 0.25f, 0.42f, a), 2.5f * u);
+			Ui.VGrad(r, Theme.A(Theme.HowToTileTop, a), Theme.A(Theme.HowToTileBottom, a));
+			Ui.Frame(r, Theme.A(Theme.HowToTileFrame, a), 2.5f * u);
 			float s = r.width;
-			DotFont.Draw(r.center.x, r.y + s * 0.13f, s * 0.085f, Names[(int)k], new Color(1f, 1f, 1f, a), DotFont.Style.Dots, TextAnchor.MiddleCenter);
+			DotFont.Draw(r.center.x, r.y + s * 0.13f, s * 0.085f, Names[(int)k], Theme.A(Theme.PanelText, a), DotFont.Style.Dots, TextAnchor.MiddleCenter);
 			Vector2 c = new Vector2(r.center.x, r.y + s * 0.6f);
 			float m = s * 0.13f;                                   // the mark's half-size
 			// the rail through the mark
-			Ui.Fill(new Rect(c.x - 1.5f * u, r.y + s * 0.26f, 3 * u, s * 0.66f), new Color(0.2f, 0.65f, 0.95f, a));
-			Ui.Sprite(c, m * 2.1f, 0f, Art.RingThin, new Color(1f, 1f, 1f, 0.55f * a));
+			Ui.Fill(new Rect(c.x - 1.5f * u, r.y + s * 0.26f, 3 * u, s * 0.66f), Theme.A(Theme.HowToRail, a));
+			Ui.Sprite(c, m * 2.1f, 0f, Art.RingThin, Theme.A(Theme.ApproachRing, 0.9f * a));
 			float pulse = 1f + 0.06f * Mathf.Sin(t * 6f);
 			Color hit = PlayfieldRenderer.CHit, slide = PlayfieldRenderer.CSlide;
 			switch (k) {
@@ -166,11 +166,11 @@ namespace Ugcc
 				Ui.Sprite(c, m * (1f + 0.12f * Mathf.Abs(Mathf.Sin(t * 12f))), 0f, Art.Beat, Tint(PlayfieldRenderer.CBeat, a));
 				break;
 			case Kind.Adlib:
-				Ui.Sprite(c, m * 1.2f, 0f, Art.RingThin, new Color(1f, 0.6f, 0.2f, a * (0.35f + 0.35f * Mathf.Abs(Mathf.Sin(t * 3f)))));
-				Ui.Text(new Rect(c.x - m, c.y - m, 2 * m, 2 * m), "?", m * 1.3f, new Color(1f, 0.65f, 0.25f, a), TextAnchor.MiddleCenter, true);
+				Ui.Sprite(c, m * 1.2f, 0f, Art.RingThin, Theme.A(Theme.Adlib, a * (0.35f + 0.35f * Mathf.Abs(Mathf.Sin(t * 3f)))));
+				Ui.Text(new Rect(c.x - m, c.y - m, 2 * m, 2 * m), "?", m * 1.3f, Theme.A(Theme.Adlib, a), TextAnchor.MiddleCenter, true);
 				break;
 			}
-			Ui.Fit(new Rect(r.x - 20 * u, r.yMax + 8 * u, r.width + 40 * u, 60 * u), Captions[(int)k], 21 * u, new Color(0.2f, 0.15f, 0.17f, a), TextAnchor.UpperCenter);
+			Ui.Fit(new Rect(r.x - 20 * u, r.yMax + 8 * u, r.width + 40 * u, 60 * u), Captions[(int)k], 21 * u, Theme.A(Theme.Text, a), TextAnchor.UpperCenter);
 		}
 
 		static Color Tint(Color32 c, float a) { Color k = c; k.a = a; return k; }

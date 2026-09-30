@@ -127,8 +127,8 @@ namespace Ugcc
 			if (t != null) {
 				if (UnityEngine.Event.current.type == EventType.Repaint) GUI.DrawTexture(r, t, ScaleMode.StretchToFill, false);
 			} else {
-				Ui.VGrad(r, new Color(0.3f, 0.28f, 0.32f), new Color(0.15f, 0.14f, 0.17f));
-				Ui.Text(r, "?", r.height * 0.5f, new Color(1f, 1f, 1f, 0.35f), TextAnchor.MiddleCenter, true);
+				Ui.VGrad(r, Theme.JacketBack, Theme.JacketBack * 0.5f);
+				Ui.Text(r, "?", r.height * 0.5f, Theme.A(Theme.PanelText, 0.35f), TextAnchor.MiddleCenter, true);
 			}
 		}
 	}

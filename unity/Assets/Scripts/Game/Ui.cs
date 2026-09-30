@@ -17,25 +17,20 @@ namespace Ugcc
 		static Material colorMat, spriteMat, spriteAdd;
 		static readonly GUIContent content = new GUIContent();
 
-		// the arcade's menu colours
-		public static readonly Color Cream = new Color(0.985f, 0.962f, 0.93f);
-		public static readonly Color Pink = new Color(0.96f, 0.45f, 0.55f);
-		public static readonly Color Red = new Color(0.93f, 0.2f, 0.36f);
-		public static readonly Color Ink = new Color(0.22f, 0.17f, 0.19f);
-		public static readonly Color Panel = new Color(0.25f, 0.23f, 0.25f, 0.92f);
-		public static readonly Color Orange = new Color(1f, 0.62f, 0.2f);
+		// the look's text and accent (Theme: the skin's)
+		public static Color Ink { get { return Theme.Text; } }
+		public static Color Orange { get { return Theme.Accent; } }
 
-		static readonly string[] SansNames = { "Segoe UI", "Yu Gothic UI", "Meiryo UI", "Meiryo", "Microsoft YaHei UI", "Malgun Gothic", "Arial Unicode MS", "Arial" };
-		static readonly string[] CondNames = { "Bahnschrift", "Segoe UI", "Yu Gothic UI", "Meiryo UI", "Meiryo", "Arial" };
 		const float CondSqueeze = 0.8f;       // the narrow face: the font drawn 80 % wide
 
 		static void Init()
 		{
 			if (style != null) return;
-			sans = OsFont(SansNames);
-			cond = OsFont(CondNames);
+			sans = OsFont(Theme.FontText.Split(','));
+			cond = OsFont(Theme.FontNarrow.Split(','));
 			style = new GUIStyle(GUI.skin.label) { richText = false, wordWrap = false, clipping = TextClipping.Overflow, padding = new RectOffset(0, 0, 0, 0), margin = new RectOffset(0, 0, 0, 0) };
 			style.normal.textColor = Color.white;
+			if (colorMat != null) return;                  // a skin change: only the fonts again
 			colorMat = new Material(Resources.Load<Shader>("UgccUiColor")) { hideFlags = HideFlags.HideAndDontSave };
 			Shader sh = Resources.Load<Shader>("UgccSprite");
 			spriteMat = new Material(sh) { mainTexture = NoteArt.Atlas, hideFlags = HideFlags.HideAndDontSave };
@@ -53,11 +48,18 @@ namespace Ugcc
 			try {
 				HashSet<string> have = new HashSet<string>(Font.GetOSInstalledFontNames(), StringComparer.OrdinalIgnoreCase);
 				List<string> use = new List<string>();
-				foreach (string n in names) if (have.Contains(n)) use.Add(n);
+				foreach (string raw in names) { string n = raw.Trim(); if (n.Length > 0 && have.Contains(n)) use.Add(n); }
 				return use.Count > 0 ? Font.CreateDynamicFontFromOSFont(use.ToArray(), 32) : null;
 			} catch (Exception) {
 				return null;
 			}
+		}
+
+		/// <summary>After a skin change: the fonts are made again on the next draw.</summary>
+		public static void Reset()
+		{
+			style = null;
+			sans = cond = null;
 		}
 
 		static bool Repaint { get { return UnityEngine.Event.current != null && UnityEngine.Event.current.type == EventType.Repaint; } }
@@ -114,7 +116,7 @@ namespace Ugcc
 		/// <summary>Text with a soft drop shadow (the arcade's white-on-colour labels).</summary>
 		public static void Shadowed(Rect r, string s, float size, Color c, TextAnchor anchor, bool bold = false, bool condensed = false, float d = 2f)
 		{
-			Text(new Rect(r.x + d, r.y + d, r.width, r.height), s, size, new Color(0.25f, 0.1f, 0.12f, 0.55f * c.a), anchor, bold, 0f, default(Color), condensed);
+			Text(new Rect(r.x + d, r.y + d, r.width, r.height), s, size, Theme.A(Theme.TextShadow, c.a), anchor, bold, 0f, default(Color), condensed);
 			Text(r, s, size, c, anchor, bold, 0f, default(Color), condensed);
 		}
 
@@ -286,19 +288,30 @@ namespace Ugcc
 		public static void Page(float t)
 		{
 			float W = Screen.width, H = Screen.height, u = Unit;
-			VGrad(new Rect(0, 0, W, H), new Color(0.99f, 0.97f, 0.95f), new Color(0.99f, 0.93f, 0.9f));
+			// a skin's picture in place of the page (cover: filled, the picture's shape kept)
+			Texture2D bg = Skin.Current.Image("menu/background.png");
+			if (bg != null) {
+				if (Repaint) {
+					float s = Mathf.Max(W / bg.width, H / bg.height);
+					float w = bg.width * s, h = bg.height * s;
+					GUI.DrawTexture(new Rect((W - w) * 0.5f, (H - h) * 0.5f, w, h), bg, ScaleMode.StretchToFill, true);
+				}
+				return;
+			}
+			VGrad(new Rect(0, 0, W, H), Theme.PageTop, Theme.PageBottom);
 			// the faint panes drifting across
 			for (int k = 0; k < 6; k++) {
 				float x = Mathf.Repeat(k * 0.23f + t * 0.012f, 1.3f) * W - 0.15f * W;
 				float y = H * (0.18f + 0.12f * k);
 				Rect r = new Rect(x, y, W * 0.18f, H * 0.3f);
-				Slant(r, -60 * u, new Color(1f, 0.75f, 0.8f, 0.10f), new Color(1f, 0.85f, 0.88f, 0.03f));
-				SlantFrame(r, -60 * u, new Color(0.95f, 0.55f, 0.62f, 0.10f), 1.5f * u);
+				Slant(r, -60 * u, Theme.PagePanes, Theme.A(Theme.PagePanes, 0.3f));
+				SlantFrame(r, -60 * u, Theme.PagePaneEdges, 1.5f * u);
 			}
 			// the stripes
 			for (int k = 0; k < 3; k++) {
-				Fill(new Rect(0, (4 + k * 9) * u, W, 4 * u), new Color(0.97f, 0.62f, 0.66f, 0.18f + 0.1f * k));
-				Fill(new Rect(0, H - (8 + k * 9) * u, W, 4 * u), new Color(0.97f, 0.62f, 0.66f, 0.18f + 0.1f * k));
+				Color c = Theme.A(Theme.PageStripes, 0.6f + 0.33f * k);
+				Fill(new Rect(0, (4 + k * 9) * u, W, 4 * u), c);
+				Fill(new Rect(0, H - (8 + k * 9) * u, W, 4 * u), c);
 			}
 		}
 
@@ -309,16 +322,16 @@ namespace Ugcc
 		public static float Header(string title, string pill, float u)
 		{
 			float W = Screen.width, y = 44 * u, h = 72 * u;
-			HGrad(new Rect(0, y, W * 0.62f, h), new Color(0.93f, 0.16f, 0.33f), new Color(0.97f, 0.55f, 0.62f));
-			HGrad(new Rect(W * 0.62f, y, W * 0.38f, h), new Color(0.97f, 0.55f, 0.62f), new Color(0.99f, 0.86f, 0.88f));
-			Fill(new Rect(0, y - 3 * u, W, 2 * u), new Color(0.93f, 0.25f, 0.4f, 0.8f));
-			Fill(new Rect(0, y + h + 2 * u, W, 2 * u), new Color(0.93f, 0.25f, 0.4f, 0.6f));
-			Shadowed(new Rect(28 * u, y, W, h), title, 50 * u, Color.white, TextAnchor.MiddleLeft, false, false, 2f * u);
+			HGrad(new Rect(0, y, W * 0.62f, h), Theme.HeaderLeft, Theme.HeaderMiddle);
+			HGrad(new Rect(W * 0.62f, y, W * 0.38f, h), Theme.HeaderMiddle, Theme.HeaderRight);
+			Fill(new Rect(0, y - 3 * u, W, 2 * u), Theme.HeaderLines);
+			Fill(new Rect(0, y + h + 2 * u, W, 2 * u), Theme.A(Theme.HeaderLines, 0.75f));
+			Shadowed(new Rect(28 * u, y, W, h), title, 50 * u, Theme.HeaderText, TextAnchor.MiddleLeft, false, false, 2f * u);
 			if (!string.IsNullOrEmpty(pill)) {
 				float pw = Mathf.Max(200 * u, TextWidth(pill, 26 * u, true) + 60 * u);
 				Rect p = new Rect(W - pw - 30 * u, y + 12 * u, pw, h - 24 * u);
-				Hex(p, 18 * u, new Color(1f, 0.97f, 0.96f), new Color(1f, 0.9f, 0.9f));
-				Text(p, pill, 26 * u, new Color(0.45f, 0.35f, 0.4f), TextAnchor.MiddleCenter, true);
+				Hex(p, 18 * u, Theme.PillTop, Theme.PillBottom);
+				Text(p, pill, 26 * u, Theme.PillText, TextAnchor.MiddleCenter, true);
 			}
 			return y + h + 6 * u;
 		}
@@ -329,37 +342,37 @@ namespace Ugcc
 			float W = Screen.width, H = Screen.height;
 			float bw = Mathf.Min(W - 60 * u, 1500 * u);
 			Rect r = new Rect((W - bw) * 0.5f, H - 118 * u, bw, 86 * u);
-			VGrad(r, new Color(1f, 1f, 1f, 0.92f), new Color(1f, 0.9f, 0.93f, 0.92f));
-			Frame(r, new Color(0.9f, 0.6f, 0.75f, 0.9f), 2f * u);
+			VGrad(r, Theme.HelpTop, Theme.HelpBottom);
+			Frame(r, Theme.HelpFrame, 2f * u);
 			Text(new Rect(r.x + 24 * u, r.y + 8 * u, r.width - 48 * u, 34 * u), line1, 24 * u, Ink, TextAnchor.MiddleLeft);
-			Text(new Rect(r.x + 24 * u, r.y + 44 * u, r.width - 48 * u, 34 * u), line2, 21 * u, new Color(0.45f, 0.38f, 0.42f), TextAnchor.MiddleLeft);
+			Text(new Rect(r.x + 24 * u, r.y + 44 * u, r.width - 48 * u, 34 * u), line2, 21 * u, Theme.TextDim, TextAnchor.MiddleLeft);
 		}
 
 		/// <summary>The rank badge: a dark square with the letter in yellow (S++ as S with ++ raised).</summary>
 		public static void RankBadge(Rect r, string rank, float u)
 		{
-			VGrad(r, new Color(0.3f, 0.28f, 0.3f), new Color(0.18f, 0.16f, 0.18f));
-			Frame(r, new Color(0.75f, 0.7f, 0.5f, 0.8f), Mathf.Max(1f, u));
+			VGrad(r, Theme.BadgeTop, Theme.BadgeBottom);
+			Frame(r, Theme.BadgeFrame, Mathf.Max(1f, u));
 			if (string.IsNullOrEmpty(rank)) return;
-			Color y = new Color(1f, 0.93f, 0.2f);
+			Color y = Theme.Rank;
 			string main = rank.Substring(0, 1), plus = rank.Length > 1 ? rank.Substring(1) : "";
 			float h = r.height;
-			Text(new Rect(r.x, r.y, r.width * (plus.Length > 0 ? 0.72f : 1f), h), main, h * 0.78f, y, TextAnchor.MiddleCenter, true, 1.5f * u, new Color(0.35f, 0.25f, 0f));
+			Text(new Rect(r.x, r.y, r.width * (plus.Length > 0 ? 0.72f : 1f), h), main, h * 0.78f, y, TextAnchor.MiddleCenter, true, 1.5f * u, Theme.RankRim);
 			if (plus.Length > 0)
-				Text(new Rect(r.x + r.width * 0.52f, r.y - h * 0.08f, r.width * 0.48f, h * 0.5f), plus, h * 0.36f, y, TextAnchor.MiddleCenter, true, 1f * u, new Color(0.35f, 0.25f, 0f));
+				Text(new Rect(r.x + r.width * 0.52f, r.y - h * 0.08f, r.width * 0.48f, h * 0.5f), plus, h * 0.36f, y, TextAnchor.MiddleCenter, true, 1f * u, Theme.RankRim);
 		}
 
 		/// <summary>The clear badge: a pill with the kind (PERFECT, FULL CHAIN ...).</summary>
 		public static void ClearBadge(Rect r, Clear c, float u)
 		{
 			if (c == Clear.None) return;
-			Color a, b, ink = Color.white;
+			Color a, b, ink = Theme.BadgeText;
 			switch (c) {
-			case Clear.Perfect: a = new Color(1f, 0.55f, 0.8f); b = new Color(0.75f, 0.45f, 1f); break;
-			case Clear.FullChain: a = new Color(0.45f, 0.95f, 0.55f); b = new Color(0.2f, 0.7f, 0.5f); break;
-			case Clear.NoMiss: a = new Color(1f, 0.75f, 0.3f); b = new Color(0.95f, 0.5f, 0.2f); break;
-			case Clear.Cleared: a = new Color(0.5f, 0.8f, 1f); b = new Color(0.3f, 0.55f, 0.95f); break;
-			default: a = new Color(0.55f, 0.55f, 0.6f); b = new Color(0.4f, 0.4f, 0.45f); break;
+			case Clear.Perfect: a = Theme.PerfectTop; b = Theme.PerfectBottom; break;
+			case Clear.FullChain: a = Theme.FullChainTop; b = Theme.FullChainBottom; break;
+			case Clear.NoMiss: a = Theme.NoMissTop; b = Theme.NoMissBottom; break;
+			case Clear.Cleared: a = Theme.ClearTop; b = Theme.ClearBottom; break;
+			default: a = Theme.FailedTop; b = Theme.FailedBottom; break;
 			}
 			Hex(r, r.height * 0.35f, a, b);
 			Fit(new Rect(r.x + r.height * 0.3f, r.y, r.width - r.height * 0.6f, r.height), Records.ClearName(c), r.height * 0.58f, ink, TextAnchor.MiddleCenter, true);
@@ -375,10 +388,10 @@ namespace Ugcc
 		public static Color DiffColor(int d)
 		{
 			switch (d & 3) {
-			case 0: return new Color(0.35f, 0.9f, 0.85f);
-			case 1: return new Color(0.98f, 0.88f, 0.35f);
-			case 2: return new Color(0.95f, 0.35f, 0.5f);
-			default: return new Color(0.78f, 0.78f, 0.82f);
+			case 0: return Theme.Difficulty1;
+			case 1: return Theme.Difficulty2;
+			case 2: return Theme.Difficulty3;
+			default: return Theme.Difficulty4;
 			}
 		}
 	}

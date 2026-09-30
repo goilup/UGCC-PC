@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define UGCC_API_VERSION 6
+#define UGCC_API_VERSION 7
 
 /* -------------------------------------------------------------------------
  * general
@@ -96,6 +96,16 @@ typedef struct {
 	float   pos[3];          /* the rail at time_ms, world units */
 	int32_t appear_ms;       /* when the mark comes on screen: t - its approach length (fD beats) */
 	int32_t vanish_ms;       /* and when it is gone: its window's end + 4 beats (render_mark_lifetime) */
+	/* the hit effect the chart asks for: one of the game's effect clips over a sprite list
+	 * of the song's effect skin (docs/hit-effects.md) */
+	int16_t fx_list;         /* the list a GOOD / COOL / GREAT's effect draws (uv.dat 14..21), -1 none */
+	int16_t fx_clip;         /* its clip (effect.dat 4..26), -1 none */
+	int16_t fx_dir;          /* clips 25 / 26's line: 0 none, 1 the rail's way turned at random, 2 sideways */
+	int16_t spark_list;      /* a held mark's sparks: their list (18, 20, 21), -1 none */
+	int16_t spark_clip;      /* ... and clip (16, 18, 19) */
+	int16_t reserved;
+	uint32_t rgba;           /* the mark's colour in the chart, 0xRRGGBBAA */
+	uint32_t fx_rgba;        /* the effect's tint (color2), 0xRRGGBBAA */
 } UgccNote;
 
 typedef struct {
@@ -262,6 +272,7 @@ typedef struct {
 	int32_t song_count;      /* playable songs (music and at least one chart on disk) */
 	int32_t skipped;         /* list entries whose files are missing */
 	int32_t layers;          /* data roots read (romfs: base, update, DLC ...) */
+	int32_t fx_skin_count;   /* the effect skins of boot/skin.dat (ids 0 .. count-1; 0 = none) */
 } UgccGameInfo;
 
 /* Chart slots: style * 4 + difficulty (EASY NORMAL HARD, then EXTRA in the
@@ -280,6 +291,7 @@ typedef struct {
 	float   cam_dist_scale;
 	int32_t se_set;          /* Wai Wai Party's judgement sound set 1..8 (game drum perc synth japan
 	                            china invader darius: sound/se_<name>_<role>.wav.opus), 0 in the arcade */
+	int32_t fx_skin;         /* the song's effect skin (boot/skin.dat id: 1 BASIC, 2 FLOWER ...; 0 none) */
 } UgccSong;
 
 enum {
@@ -308,6 +320,9 @@ UGCC_API UgccChart*  ugcc_game_chart_load(const UgccGame* g, int32_t index, int3
 /* A file of the game by its path under a data root ("sound/SEList.csv"), from the
  * first root that has it; "" when none.  Valid until the next call on this game. */
 UGCC_API const char* ugcc_game_find(const UgccGame* g, const char* rel);
+/* An effect skin (boot/skin.dat id): which 0 = its name (BASIC ...), 1 = its sprite
+ * sheet (skin/<dir>/img.dat, for ugcc_image_load); "" when none. */
+UGCC_API const char* ugcc_game_fx_skin(const UgccGame* g, int32_t id, int32_t which);
 
 /* -------------------------------------------------------------------------
  * music: decoded to float PCM (WAV; the Switch's Nintendo Opus)
@@ -330,7 +345,8 @@ UGCC_API int32_t    ugcc_audio_seek(UgccAudio* a, int32_t frame);
 UGCC_API void       ugcc_audio_close(UgccAudio* a);
 
 /* -------------------------------------------------------------------------
- * pictures: decoded to RGBA8 (DDS; the Switch's BNTX)
+ * pictures: decoded to RGBA8 (DDS; the Switch's BNTX; either inside a skin's
+ * img.dat -- the arcade's img.dat holds a PNG, which is left to the host)
  * ------------------------------------------------------------------------- */
 
 typedef struct UgccImage UgccImage;

@@ -36,6 +36,23 @@ The game folder is chosen with Windows' folder dialog (Browse...) or typed.
 | Play | left hand F / Space + W A S D, right hand J / Enter + arrows (rebindable), Esc pause | sticks / d-pad, shoulders / triggers / A B |
 | Anywhere | F1 screen mode (1:1, 9:16, free), F3 timing info | |
 
+Options -> Audio -> "Hit sounds" picks the game's own (the arcade's hit track,
+Wai Wai Party's sound set) or the skin's (UGCC's are synthesized, free to
+ship: a kick, a tom, a tick and a bell modelled on the arcade's tracks,
+rendered per chart and muted by a miss like the arcade's).
+
+The hit effects are the chart's own: each mark names the effect it plays
+(most a single burst, some a ring or a line of copies, some none), a miss
+shows a grey puff and held marks throw sparks ([docs/hit-effects.md](docs/hit-effects.md)).
+Options -> Display -> "Hit effects" draws them with the game's pictures (each
+song's effect skin, BASIC, FLOWER ..., or one picked for all) or the skin's.
+
+**Skins** change the menus' colours, fonts, background and logo, the marks'
+colours, size and pictures, the hit effects' pictures and the hit sounds: a
+folder with a `skin.ini` (plain text, every setting commented) and any
+pictures and sounds to replace. Options -> Display -> "Write the built-in
+skin out as a template" gives one to start from; see [docs/skins.md](docs/skins.md).
+
 Options -> Audio -> "Calibrate the judge offset" plays a click at 120 BPM through
 the same clock and input path as a song; tap a hit button on each click and
 the mean of the taps becomes the judge offset.
@@ -45,12 +62,16 @@ chart in `records.json` beside `settings.json`; autoplay is never recorded.
 
 ## Building
 
-The core (Windows, LLVM clang). libopus is a submodule: clone with
-`--recursive`, or run `git submodule update --init` once.
+The core. libopus is a submodule: clone with `--recursive`, or run
+`git submodule update --init` once.
 
 ```
-powershell -File core/build.ps1          # -> build/ugcc_core.dll (+ copied into the Unity project), build/core_test.exe
+powershell -File core/build.ps1          # Windows (LLVM clang): build/ugcc_core.dll (+ copied into the Unity project), build/core_test.exe
+sh core/build.sh                         # Linux / macOS (cc, gcc or clang): build/libugcc_core.so (.dylib), build/core_test
 ```
+
+On a case-sensitive file system the core finds the game's files whatever
+case their names are written in (the arcade data has some mismatches).
 
 The game: open `unity/` in Unity 6.3 LTS (6000.3.25f1) and use
 **UGCC > Build Windows (x64)**, or from the command line:
@@ -61,6 +82,16 @@ Unity.exe -batchmode -quit -projectPath unity -executeMethod Ugcc.EditorTools.Bu
 
 The build lands in `unity/Builds/Windows/UGCC-PC.exe`. The Unity editor keeps
 `ugcc_core.dll` loaded, so close it before rebuilding the core.
+
+The Linux player: build the core on Linux (or WSL) first, then
+`-executeMethod Ugcc.EditorTools.BuildTools.BuildLinux` (**UGCC > Build Linux
+(x64)**) -> `unity/Builds/Linux/UGCC-PC.x86_64`.
+
+A release zip (the player only, never any game data):
+
+```
+powershell -File tools/package.ps1 [-Version 0.1.0]   # -> dist/UGCC-PC-win64-<version>.zip
+```
 
 ## Checks
 

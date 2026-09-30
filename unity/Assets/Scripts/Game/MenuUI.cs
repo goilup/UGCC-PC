@@ -112,18 +112,18 @@ namespace Ugcc
 		/// <summary>Draw in `area` (GUI space); u = one unit of a 1080-px-tall screen.</summary>
 		public void Draw(Rect area, float u)
 		{
-			Hud.Box(area, new Color(0.02f, 0.025f, 0.05f, 0.92f));
-			Hud.Box(new Rect(area.x, area.y, area.width, 3 * u), new Color(0.3f, 0.85f, 1f, 0.9f));
+			Hud.Box(area, Theme.OptionsBack);
+			Hud.Box(new Rect(area.x, area.y, area.width, 3 * u), Theme.A(Theme.OptionsAccent, 0.9f));
 			float x = area.x + 40 * u, w = area.width - 80 * u, y = area.y + 24 * u;
-			Hud.Text(new Rect(x, y, w, 60 * u), Title, (int)(44 * u), Color.white, TextAnchor.MiddleLeft, FontStyle.BoldAndItalic, 0f);
+			Hud.Text(new Rect(x, y, w, 60 * u), Title, (int)(44 * u), Theme.OptionsText, TextAnchor.MiddleLeft, FontStyle.BoldAndItalic, 0f);
 			y += 70 * u;
 			if (Tabs != null && Tabs.Length > 1) {
 				float tw = w / Tabs.Length;
 				for (int i = 0; i < Tabs.Length; i++) {
 					Rect tr = new Rect(x + i * tw, y, tw - 8 * u, 50 * u);
-					Hud.Box(tr, i == Tab ? new Color(0.3f, 0.85f, 1f, 0.35f) : new Color(1f, 1f, 1f, 0.06f));
+					Hud.Box(tr, i == Tab ? Theme.A(Theme.OptionsAccent, 0.35f) : Theme.A(Theme.OptionsText, 0.06f));
 					if (GUI.Button(tr, GUIContent.none, GUIStyle.none)) { Tab = i; Sel = 0; if (TabChanged != null) TabChanged(Tab); }
-					Hud.Text(tr, Tabs[i], (int)(26 * u), i == Tab ? Color.white : new Color(0.7f, 0.75f, 0.85f), TextAnchor.MiddleCenter, FontStyle.Bold, 0f);
+					Hud.Text(tr, Tabs[i], (int)(26 * u), i == Tab ? Theme.OptionsText : Theme.OptionsHint, TextAnchor.MiddleCenter, FontStyle.Bold, 0f);
 				}
 				y += 66 * u;
 			}
@@ -137,13 +137,13 @@ namespace Ugcc
 			for (int i = 0; i < Items.Count; i++) {
 				MenuRow it = Items[i];
 				Rect r = new Rect(0, i * rowH, w - 20 * u, rowH - 6 * u);
-				if (i == Sel) Hud.Box(r, new Color(0.25f, 0.55f, 1f, 0.35f));
-				Color lc = it.Disabled ? new Color(0.5f, 0.5f, 0.55f) : Color.white;
+				if (i == Sel) Hud.Box(r, Theme.OptionsSelected);
+				Color lc = it.Disabled ? Theme.A(Theme.OptionsText, 0.45f) : Theme.OptionsText;
 				Hud.Text(new Rect(r.x + 18 * u, r.y, r.width * 0.6f, r.height), it.Label, (int)(28 * u), lc, TextAnchor.MiddleLeft, FontStyle.Normal, 0f);
 				if (it.Value != null) {
 					string v = it.Value();
 					if (it.Adjust != null) v = "◀  " + v + "  ▶";
-					Hud.Text(new Rect(r.x + r.width * 0.45f, r.y, r.width * 0.55f - 18 * u, r.height), v, (int)(28 * u), new Color(0.6f, 0.9f, 1f), TextAnchor.MiddleRight, FontStyle.Bold, 0f);
+					Hud.Text(new Rect(r.x + r.width * 0.45f, r.y, r.width * 0.55f - 18 * u, r.height), v, (int)(28 * u), Theme.OptionsValue, TextAnchor.MiddleRight, FontStyle.Bold, 0f);
 				}
 				if (!it.Disabled && GUI.Button(r, GUIContent.none, GUIStyle.none)) {
 					Sel = i;
@@ -155,10 +155,10 @@ namespace Ugcc
 				}
 			}
 			GUI.EndScrollView();
-			Hud.Text(new Rect(x, area.yMax - 56 * u, w, 40 * u), Hint, (int)(20 * u), new Color(0.6f, 0.65f, 0.75f), TextAnchor.MiddleLeft, FontStyle.Normal, 0f);
+			Hud.Text(new Rect(x, area.yMax - 56 * u, w, 40 * u), Hint, (int)(20 * u), Theme.OptionsHint, TextAnchor.MiddleLeft, FontStyle.Normal, 0f);
 			if (Overlay != null) {
 				Hud.Box(area, new Color(0f, 0f, 0f, 0.7f));
-				Hud.Text(area, Overlay, (int)(34 * u), Color.white, TextAnchor.MiddleCenter, FontStyle.Bold, 0f);
+				Hud.Text(area, Overlay, (int)(34 * u), Theme.OptionsText, TextAnchor.MiddleCenter, FontStyle.Bold, 0f);
 			}
 		}
 	}

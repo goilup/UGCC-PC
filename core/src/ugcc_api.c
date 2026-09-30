@@ -248,6 +248,15 @@ static void note_out(const UgccChart* c, const WchNote* n, UgccNote* o)
 		o->appear_ms = ap;
 		o->vanish_ms = va;
 	}
+	/* the hit effect: list s16[1]; clip s16[3], else s16[2] (docs/hit-effects.md) */
+	o->fx_list = n->s16_1;
+	o->fx_clip = n->s16_1 < 0 ? -1 : n->s16_3 >= 0 ? n->s16_3 : n->s16_2 >= 0 ? n->s16_2 : -1;
+	o->fx_dir = n->kind;
+	o->spark_list = (n->s16_5 >= 0 && n->s16_6 >= 0) ? n->s16_5 : -1;
+	o->spark_clip = (n->s16_5 >= 0 && n->s16_6 >= 0) ? n->s16_6 : -1;
+	o->reserved = 0;
+	o->rgba = n->color;
+	o->fx_rgba = n->color2;
 }
 
 int32_t ugcc_chart_notes(const UgccChart* c, int32_t first, int32_t count, UgccNote* out)
@@ -565,6 +574,7 @@ void ugcc_game_info(const UgccGame* g, UgccGameInfo* out)
 	out->song_count = (int32_t)g->d.count;
 	out->skipped = (int32_t)g->d.skipped;
 	out->layers = (int32_t)g->d.root_count;
+	out->fx_skin_count = (int32_t)g->d.skin_count;
 }
 
 const char* ugcc_game_root(const UgccGame* g) { return g ? g->d.root : ""; }
@@ -593,7 +603,16 @@ int32_t ugcc_game_song(const UgccGame* g, int32_t index, UgccSong* out)
 	out->has_jacket = s->has_jacket ? 1 : 0;
 	out->cam_dist_scale = s->cam_dist_scale;
 	out->se_set = (int32_t)s->se_set;
+	out->fx_skin = (int32_t)s->fx_skin;
 	return 1;
+}
+
+const char* ugcc_game_fx_skin(const UgccGame* g, int32_t id, int32_t which)
+{
+	const char* v;
+	if (!g || id < 0 || id >= (int32_t)g->d.skin_count) return "";
+	v = which == 0 ? g->d.skin_name[id] : which == 1 ? g->d.skin_sheet[id] : NULL;
+	return v ? v : "";
 }
 
 const char* ugcc_game_song_text(const UgccGame* g, int32_t index, int32_t which)

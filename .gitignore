@@ -40,9 +40,16 @@
 # the native plugin is built from core/ and copied in by core/build.ps1
 /unity/Assets/Plugins/x86_64/ugcc_core.dll
 /unity/Assets/Plugins/x86_64/ugcc_core.dll.meta
+/unity/Assets/Plugins/x86_64/libugcc_core.so
+/unity/Assets/Plugins/x86_64/libugcc_core.so.meta
+# skins written from the editor (Options -> Display -> write the built-in skin out)
+/unity/Skins/
 
 # python
 __pycache__/
 *.pyc
 /unity/*.slnx
 /unity/.vsconfig
+
+# releases (tools/package.ps1)
+/dist/

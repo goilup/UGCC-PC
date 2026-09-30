@@ -110,13 +110,13 @@ namespace Ugcc
 
 			// the song's band
 			float bh = 150 * u, by = y + 18 * u;
-			Ui.HGrad(new Rect(0, by + 20 * u, W * 0.7f, 64 * u), new Color(0.93f, 0.2f, 0.36f), new Color(0.98f, 0.75f, 0.8f, 0.2f));
-			Ui.Fill(new Rect(0, by + bh - 6 * u, W, 2 * u), new Color(0.93f, 0.35f, 0.45f, 0.6f));
+			Ui.HGrad(new Rect(0, by + 20 * u, W * 0.7f, 64 * u), Theme.HeaderLeft, Theme.A(Theme.HeaderRight, 0.2f));
+			Ui.Fill(new Rect(0, by + bh - 6 * u, W, 2 * u), Theme.A(Theme.HeaderLines, 0.75f));
 			Rect jr = new Rect(Mathf.Max(30 * u, W * 0.12f), by, bh - 10 * u, bh - 10 * u);
-			Ui.Fill(new Rect(jr.x - 4 * u, jr.y - 4 * u, jr.width + 8 * u, jr.height + 8 * u), new Color(0.35f, 0.4f, 0.5f));
+			Ui.Fill(new Rect(jr.x - 4 * u, jr.y - 4 * u, jr.width + 8 * u, jr.height + 8 * u), Theme.JacketFrame);
 			Jackets.Draw(jr, song, true);
 			float tx = jr.xMax + 20 * u;
-			Ui.Fit(new Rect(tx, by + 20 * u, W - tx - 40 * u, 64 * u), OneLine(song.Title), 40 * u, Color.white, TextAnchor.MiddleLeft, true, 2f * u, new Color(0.55f, 0.1f, 0.2f, 0.9f));
+			Ui.Fit(new Rect(tx, by + 20 * u, W - tx - 40 * u, 64 * u), OneLine(song.Title), 40 * u, Theme.RowText, TextAnchor.MiddleLeft, true, 2f * u, Theme.TitleRim);
 			Ui.Fit(new Rect(tx, by + 88 * u, W - tx - 40 * u, 40 * u), OneLine(song.Artist), 28 * u, Ui.Ink, TextAnchor.MiddleLeft);
 
 			// the tabs
@@ -127,10 +127,10 @@ namespace Ugcc
 			for (int i = 0; i < 3; i++) {
 				Rect r = new Rect(40 * u + i * (tw + 10 * u), tabY, tw, tabH);
 				bool on = i == 0;
-				if (on) Ui.Hex(r, 22 * u, new Color(1f, 0.85f, 0.45f), new Color(1f, 0.65f, 0.25f));
-				else Ui.Hex(r, 22 * u, new Color(0.65f, 0.63f, 0.65f), new Color(0.5f, 0.48f, 0.5f));
-				Ui.Text(new Rect(r.x, r.y + 4 * u, r.width, r.height * 0.5f), names[i], 22 * u, on ? new Color(0.45f, 0.2f, 0f) : Color.white, TextAnchor.MiddleCenter, true);
-				Ui.Text(new Rect(r.x, r.y + r.height * 0.48f, r.width, r.height * 0.45f), vals[i], 18 * u, on ? new Color(0.75f, 0.2f, 0.3f) : new Color(0.95f, 0.95f, 1f), TextAnchor.MiddleCenter, true);
+				if (on) Ui.Hex(r, 22 * u, Theme.TabOnTop, Theme.TabOnBottom);
+				else Ui.Hex(r, 22 * u, Theme.TabOffTop, Theme.TabOffBottom);
+				Ui.Text(new Rect(r.x, r.y + 4 * u, r.width, r.height * 0.5f), names[i], 22 * u, on ? Theme.TabOnText : Theme.TabOffText, TextAnchor.MiddleCenter, true);
+				Ui.Text(new Rect(r.x, r.y + r.height * 0.48f, r.width, r.height * 0.45f), vals[i], 18 * u, on ? Theme.HeaderLeft : Theme.TabOffText, TextAnchor.MiddleCenter, true);
 				if (GUI.Button(r, GUIContent.none, GUIStyle.none)) {
 					if (i == 1) SwapStyle();
 					if (i == 2) st.autoplay = !st.autoplay;
@@ -164,8 +164,8 @@ namespace Ugcc
 		/// <summary>A chart's level in block digits with a shadow (they sit on light strips).</summary>
 		public static void Level(float x, float y, float h, int level)
 		{
-			DotFont.Draw(x + h * 0.06f, y + h * 0.06f, h, level.ToString(), new Color(0.2f, 0.12f, 0.15f, 0.55f), DotFont.Style.Blocks, TextAnchor.MiddleRight);
-			DotFont.Draw(x, y, h, level.ToString(), Color.white, DotFont.Style.Blocks, TextAnchor.MiddleRight);
+			DotFont.Draw(x + h * 0.06f, y + h * 0.06f, h, level.ToString(), Theme.TextShadow, DotFont.Style.Blocks, TextAnchor.MiddleRight);
+			DotFont.Draw(x, y, h, level.ToString(), Theme.PanelText, DotFont.Style.Blocks, TextAnchor.MiddleRight);
 		}
 
 		void Card(Rect r, int slot, bool on, bool has, float u, float t)
@@ -173,42 +173,42 @@ namespace Ugcc
 			Color dc = Ui.DiffColor(slot & 3);
 			if (on) {
 				float glow = 0.35f + 0.15f * Mathf.Sin(t * 4f);
-				Ui.HGrad(new Rect(r.x + r.width * 0.25f, r.y - 8 * u, r.width * 0.8f, r.height + 16 * u), new Color(1f, 0.6f, 0.15f, glow), new Color(1f, 0.85f, 0.3f, 0f));
+				Ui.HGrad(new Rect(r.x + r.width * 0.25f, r.y - 8 * u, r.width * 0.8f, r.height + 16 * u), Theme.A(Theme.RowGlow, glow / 0.55f), Theme.A(Theme.RowGlow, 0f));
 			}
 			// the pink back, the coloured strip, the dark panel
-			Ui.HGrad(new Rect(r.x, r.y, r.width * 0.9f, r.height * 0.9f), new Color(0.97f, 0.55f, 0.62f, has ? 0.9f : 0.35f), new Color(0.98f, 0.8f, 0.83f, has ? 0.9f : 0.35f));
-			Ui.Frame(new Rect(r.x, r.y, r.width * 0.9f, r.height * 0.9f), new Color(0.9f, 0.25f, 0.4f, has ? 0.9f : 0.3f), 2f * u);
+			Ui.HGrad(new Rect(r.x, r.y, r.width * 0.9f, r.height * 0.9f), Theme.A(Theme.RowLeft, has ? 0.9f : 0.35f), Theme.A(Theme.RowRight, has ? 0.9f : 0.35f));
+			Ui.Frame(new Rect(r.x, r.y, r.width * 0.9f, r.height * 0.9f), Theme.A(Theme.RowFrame, has ? 0.9f : 0.3f), 2f * u);
 			Rect strip = new Rect(r.x, r.y, r.width * 0.45f, r.height * 0.4f);
-			Ui.Slant(strip, -20 * u, has ? Color.Lerp(dc, Color.white, on ? 0f : 0.2f) : new Color(0.8f, 0.8f, 0.8f, 0.5f), new Color(1f, 1f, 1f, 0.15f));
+			Ui.Slant(strip, -20 * u, has ? Color.Lerp(dc, Color.white, on ? 0f : 0.2f) : Theme.A(Theme.TabOffTop, 0.5f), new Color(1f, 1f, 1f, 0.15f));
 			string name = diffName(slot);
 			int paren = name.IndexOf(" (");
 			if (paren > 0) name = name.Substring(0, paren);
 			name = name.Substring(0, 1) + name.Substring(1).ToLowerInvariant();
-			Ui.Text(new Rect(r.x + 12 * u, r.y, strip.width, strip.height), name, strip.height * 0.66f, Color.white, TextAnchor.MiddleLeft, true, 2f * u,
-			        new Color(0.35f, 0.25f, 0.3f, 0.9f));
+			Ui.Text(new Rect(r.x + 12 * u, r.y, strip.width, strip.height), name, strip.height * 0.66f, Theme.RowText, TextAnchor.MiddleLeft, true, 2f * u,
+			        Theme.TitleRim);
 			if (has) Level(r.x + strip.width * 0.95f, strip.center.y, strip.height * 0.7f, song.Info.Level(slot));
 			if (!has) {
-				Ui.Text(new Rect(r.x, r.y + r.height * 0.4f, r.width * 0.9f, r.height * 0.5f), "no chart", 22 * u, new Color(0.4f, 0.35f, 0.38f), TextAnchor.MiddleCenter);
+				Ui.Text(new Rect(r.x, r.y + r.height * 0.4f, r.width * 0.9f, r.height * 0.5f), "no chart", 22 * u, Theme.TextDim, TextAnchor.MiddleCenter);
 				return;
 			}
 			Rect panel = new Rect(r.x + r.width * 0.08f, r.y + r.height * 0.34f, r.width * 0.9f, r.height * 0.66f);
-			Ui.Slant(panel, -26 * u, new Color(0.28f, 0.25f, 0.27f, 0.95f), new Color(0.2f, 0.18f, 0.2f, 0.95f));
+			Ui.Slant(panel, -26 * u, Theme.PanelTop, Theme.PanelBottom);
 			ChartRecord cr = rec.Get(game, song, slot);
 			float lh = panel.height * 0.42f, lx = panel.x + 40 * u;
-			Ui.Text(new Rect(lx, panel.y + panel.height * 0.08f, 180 * u, lh), "High Score", lh * 0.62f, Color.white, TextAnchor.MiddleRight);
-			Ui.Text(new Rect(lx, panel.y + panel.height * 0.5f, 180 * u, lh), "Max Chain", lh * 0.62f, Color.white, TextAnchor.MiddleRight);
+			Ui.Text(new Rect(lx, panel.y + panel.height * 0.08f, 180 * u, lh), "High Score", lh * 0.62f, Theme.PanelLabel, TextAnchor.MiddleRight);
+			Ui.Text(new Rect(lx, panel.y + panel.height * 0.5f, 180 * u, lh), "Max Chain", lh * 0.62f, Theme.PanelLabel, TextAnchor.MiddleRight);
 			float dx = lx + 200 * u;
-			DotFont.Draw(dx, panel.y + panel.height * 0.08f + lh * 0.5f, lh * 0.62f, Ui.Grouped(cr != null ? cr.score : 0), Color.white, DotFont.Style.Blocks, TextAnchor.MiddleLeft);
-			DotFont.Draw(dx, panel.y + panel.height * 0.5f + lh * 0.5f, lh * 0.62f, Ui.Grouped(cr != null ? cr.maxChain : 0), Color.white, DotFont.Style.Blocks, TextAnchor.MiddleLeft);
+			DotFont.Draw(dx, panel.y + panel.height * 0.08f + lh * 0.5f, lh * 0.62f, Ui.Grouped(cr != null ? cr.score : 0), Theme.PanelText, DotFont.Style.Blocks, TextAnchor.MiddleLeft);
+			DotFont.Draw(dx, panel.y + panel.height * 0.5f + lh * 0.5f, lh * 0.62f, Ui.Grouped(cr != null ? cr.maxChain : 0), Theme.PanelText, DotFont.Style.Blocks, TextAnchor.MiddleLeft);
 			float rs = panel.height * 0.86f;
 			Rect rb = new Rect(panel.xMax - rs - 16 * u, panel.y + panel.height * 0.07f, rs, rs);
-			Ui.Text(new Rect(rb.x - 70 * u, rb.y, 64 * u, rs * 0.4f), "Rate", rs * 0.26f, Color.white, TextAnchor.MiddleRight);
+			Ui.Text(new Rect(rb.x - 70 * u, rb.y, 64 * u, rs * 0.4f), "Rate", rs * 0.26f, Theme.PanelLabel, TextAnchor.MiddleRight);
 			Ui.RankBadge(rb, cr != null ? Records.Rank(cr.score) : "", u);
 			if (cr != null) {
 				float bw = Mathf.Min(170 * u, panel.width * 0.24f);
 				Ui.ClearBadge(new Rect(rb.x - bw - 20 * u, panel.center.y, bw, rs * 0.36f), (Clear)cr.clear, u);
 				Ui.Text(new Rect(rb.x - bw - 20 * u, panel.y + 4 * u, bw, rs * 0.4f), cr.plays + (cr.plays == 1 ? " play" : " plays"), rs * 0.22f,
-				        new Color(0.8f, 0.8f, 0.85f), TextAnchor.MiddleCenter);
+				        Theme.PanelLabel, TextAnchor.MiddleCenter);
 			}
 		}
 	}

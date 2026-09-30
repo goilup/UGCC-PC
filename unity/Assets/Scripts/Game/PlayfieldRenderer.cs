@@ -1,8 +1,9 @@
 // PlayfieldRenderer.cs -- the play field, rebuilt every frame at the frame's
 // exact song time (nothing advances per frame): the rail (cyan ahead, white
 // behind the rider), the sustained marks' bands, the marks in NoteArt's art
-// with their approach rings, slide chevrons and scratch rings, the rider, and
-// the hit effects.  One dynamic mesh in world space (the engine's coordinates,
+// with their approach rings, slide chevrons and scratch rings, a hit SLIDE's
+// head flying off, and the rider; the hit effects (HitEffects) are drawn
+// with it when a play has them.  One dynamic mesh in world space (the engine's coordinates,
 // unchanged) with two submeshes: premultiplied-alpha sprites, then additive
 // light.  Sizes follow the 3DS port's measurements (wwp3ds render.c): a mark
 // is ~1.6 world units across, a hold band ~0.35 wide, the way a thin line of
@@ -20,20 +21,27 @@ namespace Ugcc
 		public const int BehindMs = 600, AheadMs = 3200;
 		const float RailHalfPx = 1.6f, RailGlowHalfPx = 5f;      // pixels at a 1080-px-tall view
 		const float BandHalf = 0.17f, DualBandHalf = 0.225f, DualBandOff = 0.525f;
-		const float MarkR = 0.8f, BigMarkR = 1.1f, AvatarR = 0.62f;
+		// the marks' size: the skin's scale (Theme.NoteScale: 0.875, closer to the arcade footage than the 3DS port's measure)
+		static float MarkR { get { return 0.8f * Theme.NoteScale; } }
+		static float BigMarkR { get { return 1.1f * Theme.NoteScale; } }
+		const float AvatarR = 0.62f;
+		static float OutlineScale { get { return Theme.OutlineSize; } }      // a mark's dark rim: its silhouette this much larger, under it
+		const float EdgeHalf = 0.018f, RimHalf = 0.03f;        // a band's bright edge lines and dark outer lines (half-widths, world)
+		static Color32 COutline { get { return Theme.OutlineColor; } }
 		const int RingLeadMs = 800;
 
 		// the games' mark colours (the tints of their white marks)
-		public static readonly Color32 CHit = new Color32(255, 255, 255, 255);
-		public static readonly Color32 CSlide = new Color32(255, 38, 242, 255);
-		public static readonly Color32 CHold = new Color32(255, 255, 0, 255);
-		public static readonly Color32 CScratch = new Color32(147, 255, 123, 255);
-		public static readonly Color32 CBeat = new Color32(150, 255, 235, 255);
-		public static readonly Color32 CCritical = new Color32(70, 160, 255, 255);
-		public static readonly Color32 CSlideHold = new Color32(180, 80, 255, 255);
-		public static readonly Color32 CDualHold = new Color32(255, 150, 32, 255);
-		static readonly Color32 CRailAhead = new Color32(46, 216, 230, 255);
-		static readonly Color32 CRailBehind = new Color32(225, 230, 235, 200);
+		// (the skin's: Theme [Notes])
+		public static Color32 CHit { get { return Theme.Hit; } }
+		public static Color32 CSlide { get { return Theme.Slide; } }
+		public static Color32 CHold { get { return Theme.Hold; } }
+		public static Color32 CScratch { get { return Theme.Scratch; } }
+		public static Color32 CBeat { get { return Theme.Beat; } }
+		public static Color32 CCritical { get { return Theme.Critical; } }
+		public static Color32 CSlideHold { get { return Theme.SlideHold; } }
+		public static Color32 CDualHold { get { return Theme.DualHold; } }
+		static Color32 CRailAhead { get { return Theme.RailAhead; } }
+		static Color32 CRailBehind { get { return Theme.RailBehind; } }
 
 		readonly GameObject go;
 		readonly Mesh mesh;
@@ -45,6 +53,9 @@ namespace Ugcc
 		readonly List<Vector3> strip = new List<Vector3>(512);
 		readonly List<byte> stripAlpha = new List<byte>(512);
 		MarkState[] marks = new MarkState[512];
+
+		/// <summary>The play's hit effects (null: none), built with the field every frame.</summary>
+		public HitEffects Effects;
 
 		Vector3 eye, right, up;
 		Matrix4x4 view;
@@ -169,10 +180,10 @@ namespace Ugcc
 				Color32 c = TypeColor(n.Type);
 				byte alpha = (byte)(m.Held != 0 ? 235 : 190);
 				if (n.Type == NoteType.DualHold) {
-					Band(s, a, b, c, alpha, DualBandHalf, -DualBandOff);
-					Band(s, a, b, c, alpha, DualBandHalf, DualBandOff);
+					OutlinedBand(s, a, b, c, alpha, DualBandHalf, -DualBandOff);
+					OutlinedBand(s, a, b, c, alpha, DualBandHalf, DualBandOff);
 				} else {
-					Band(s, a, b, c, alpha, BandHalf, 0f);
+					OutlinedBand(s, a, b, c, alpha, BandHalf, 0f);
 				}
 			}
 
@@ -183,7 +194,10 @@ namespace Ugcc
 				MarkState m = marks[i];
 				if (n.IsAdlib) continue;                                   // AD-LIB marks are hidden
 				bool holding = Sustained(n.Type) && m.Held != 0 && nowMs < n.EndMs;
-				if (m.Judged && !holding) continue;
+				if (m.Judged && !holding) {
+					if (m.Result != Judgement.Miss && Directional(n.Type)) HeadShot(s, first + i, n, m, nowMs);
+					continue;
+				}
 				if (nowMs < n.AppearMs) continue;                          // not on screen yet (its approach length)
 				Vector3 p = holding ? s.RailAt(nowMs) : new Vector3(n.X, n.Y, n.Z);
 				Color32 c = TypeColor(n.Type);
@@ -203,34 +217,20 @@ namespace Ugcc
 				if (n.Type == NoteType.Scratch) Quad(p, r * 1.75f, Art.ChevronRing, Tint(CScratch, (byte)(fade * 0.85f)), spin, false);
 				if (dt > 0 && dt < RingLeadMs) {
 					float f = dt / (float)RingLeadMs;
-					Quad(p, r * (1.05f + 1.4f * f), Art.RingThin, new Color32(255, 255, 255, (byte)(150 * Mathf.Clamp01(3f * (1f - f)) * fade / 255f)), 0f, false);
+					Quad(p, r * (1.05f + 1.4f * f), Art.RingThin, Tint(Theme.ApproachRing, (byte)(((Color32)Theme.ApproachRing).a * Mathf.Clamp01(3f * (1f - f)) * fade / 255f)), 0f, false);
 				}
 				Quad(p, r * 1.5f, Art.Glow, Tint(c, (byte)(70 * fade / 255)), 0f, true);
+				if (Theme.Outline) Quad(p, r * OutlineScale, TypeArt(n.Type), Tint(COutline, (byte)(COutline.a * fade / 255)), n.Type == NoteType.Beat ? spin * 0.25f : 0f, false);   // the rim
 				Quad(p, r, TypeArt(n.Type), Tint(c, fade), n.Type == NoteType.Beat ? spin * 0.25f : 0f, false);
 			}
 
-			// hit effects: a burst of rings and a flash where a mark was taken
-			for (int i = 0; i < s.Popups.Count; i++) {
-				PlaySession.Popup pp = s.Popups[i];
-				float age = (float)(s.NowSeconds - pp.Born);
-				if (age < 0f || age > 0.35f || pp.Result == Judgement.Miss) continue;
-				float f = age / 0.35f;
-				bool crit = pp.Type == NoteType.Critical || pp.Type == NoteType.DualHold;
-				Color32 burst = pp.Adlib ? new Color32(255, 110, 60, 255)
-				              : pp.Result == Judgement.Great ? (crit ? new Color32(90, 230, 255, 255) : new Color32(255, 190, 70, 255))
-				              : pp.Result == Judgement.Cool ? new Color32(255, 90, 230, 255) : new Color32(80, 200, 255, 255);
-				float rr = (crit ? BigMarkR : MarkR) * (1.1f + 1.9f * Mathf.Sqrt(f));
-				Quad(pp.World, rr, Art.Burst, Tint(burst, (byte)(255 * (1f - f))), 0f, true);
-				if (age < 0.18f) {
-					float g = age / 0.18f;
-					Quad(pp.World, MarkR * (1.8f + 0.8f * g), Art.Flash, Tint(new Color32(255, 250, 150, 255), (byte)(255 * (1f - g))), 45f * g, true);
-				}
-			}
+			// the hit effects: the chart's own, under the marks (their own mesh)
+			if (Effects != null) Effects.Build(s, nowMs, right, up, MarkR);
 
 			// the rider
 			Vector3 av = s.RailAt(nowMs);
-			Quad(av, AvatarR * 3.0f, Art.Glow, new Color32(120, 220, 255, 150), 0f, true);
-			Quad(av, AvatarR, Art.Avatar, new Color32(255, 255, 255, 255), 0f, false);
+			Quad(av, AvatarR * 3.0f, Art.Glow, Theme.RiderGlow, 0f, true);
+			Quad(av, AvatarR, Art.Avatar, Theme.Rider, 0f, false);
 
 			mesh.Clear();
 			mesh.subMeshCount = 2;
@@ -243,6 +243,24 @@ namespace Ugcc
 		}
 
 		static Color32 Tint(Color32 c, byte a) { c.a = a; return c; }
+
+		/// <summary>A hit SLIDE's (SLIDE HOLD's, at its end) head flying 128 texels along its arrow over
+		/// the 50 ms after its judgement; its effect then plays where it stopped (HitEffects).</summary>
+		void HeadShot(PlaySession s, int index, Note n, MarkState m, int nowMs)
+		{
+			int h = Effects != null ? Effects.JudgedAt(index) : int.MinValue;
+			if (h == int.MinValue) h = m.TimeMs - s.JudgeOffsetMs;
+			float p = (nowMs - h) / 50f;
+			if (p < 0f || p >= 1f || n.IsAdlib) return;
+			int anchorEnd = n.Type == NoteType.SlideHold ? n.EndMs : n.TimeMs + 154;
+			Vector3 at = n.Type == NoteType.SlideHold || nowMs > anchorEnd ? s.RailAt(anchorEnd) : new Vector3(n.X, n.Y, n.Z);
+			float th = (float.IsNaN(n.ThetaDeg) ? n.DirDeg : n.ThetaDeg) * Mathf.Deg2Rad;
+			at += (right * Mathf.Sin(th) + up * Mathf.Cos(th)) * (128f * HitEffects.TexelWorld(MarkR) * p);
+			float r = MarkRadius(n.Type);
+			Color32 c = TypeColor(n.Type);
+			if (Theme.Outline) Quad(at, r * OutlineScale, TypeArt(n.Type), COutline, 0f, false);
+			Quad(at, r, TypeArt(n.Type), c, 0f, false);
+		}
 
 		// ---- the way and the bands ------------------------------------------------------------------
 
@@ -296,6 +314,19 @@ namespace Ugcc
 			strip.Add(s.RailAt(b));
 			stripAlpha.Add(alpha);
 			AddStrip(half, c, false, offset, false);
+		}
+
+		/// <summary>A sustained mark's band with its outline: a thin dark line outside each edge and a thin
+		/// bright one on it (UGCC's own addition, for telling a band from the stage), then the band.</summary>
+		void OutlinedBand(PlaySession s, int a, int b, Color32 c, byte alpha, float half, float offset)
+		{
+			if (!Theme.BandEdges) { Band(s, a, b, c, alpha, half, offset); return; }
+			Color32 edge = new Color32((byte)((c.r + 255 * 2) / 3), (byte)((c.g + 255 * 2) / 3), (byte)((c.b + 255 * 2) / 3), 255);
+			for (int side = -1; side <= 1; side += 2) {
+				Band(s, a, b, COutline, COutline.a, RimHalf, offset + side * (half + EdgeHalf * 2f + RimHalf));
+				Band(s, a, b, edge, alpha, EdgeHalf, offset + side * (half + EdgeHalf));
+			}
+			Band(s, a, b, c, alpha, half, offset);
 		}
 
 		/// <summary>A camera-facing ribbon through `strip`: `half` in world units, or (inPixels)
@@ -369,6 +400,7 @@ namespace Ugcc
 				float f = (k + phase) / N;
 				byte alpha = (byte)(fade * Mathf.Clamp01(1f - f * f) * Mathf.Clamp01((k + phase) * 1.5f));
 				// the Chevron sprite points +x: its x axis along d, its y axis across
+				if (Theme.Outline) QuadAxes(c + d * along, d * size * 1.25f, side * size * 1.5f, Art.Chevron, Tint(COutline, (byte)(COutline.a * alpha / 255)), false);   // the rim
 				QuadAxes(c + d * along, d * size, side * size * 1.25f, Art.Chevron, Tint(Lighten(color), alpha), false);
 			}
 		}

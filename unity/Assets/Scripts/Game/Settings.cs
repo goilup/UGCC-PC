@@ -31,6 +31,10 @@ namespace Ugcc
 		public bool autoplay = false;
 		public int sortMode = 1;               // SELECT MUSIC's sort (SongSelect.Sort: genre)
 		public bool howToPlay = true;          // the HOW TO PLAY page before a play
+		public int hitSounds = 0;              // 0 the game's own (the arcade's hit track, Wai Wai Party's set), 1 UGCC's synthesized ones
+		public string skin = "";               // the skin (a folder under Skins; "" = the built-in look)
+		public int hitEffects = 0;             // 0 the game's pictures (the song's effect skin), 1 the skin's (UGCC's drawn ones or its effects/*.png), 2 none
+		public int fxSkin = 0;                 // which of the game's effect skins: 0 each song's own, else a boot/skin.dat id (1 BASIC ...)
 
 		static string FilePath { get { return Path.Combine(Application.persistentDataPath, "settings.json"); } }
 
