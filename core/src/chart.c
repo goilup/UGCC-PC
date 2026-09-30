@@ -267,6 +267,7 @@ void chart_free(Chart* c)
 {
 	if (c->blob) free(c->blob);
 	free(c->notes_owned);
+	free(c->orig_type);
 	memset(c, 0, sizeof(*c));
 }
 

@@ -1,9 +1,14 @@
 // ModeSelect.cs -- SELECT MODE, after the arcade's: the song's band (jacket,
-// title, artist), a row of settings tabs (the difficulty, Wai Wai Party's
-// chart set, autoplay), and the charts as four cards -- the level on a
-// coloured slanted strip over a dark panel with the high score, the best
-// max chain, the clear and the rate -- the chosen one larger, lit orange.
+// title, artist) and four tabs -- DIFFICULTY, ITEM, SKIN (the hit effects'
+// pictures) and SOUND (the hit sounds) -- that left / right go between and
+// up / down choose in; Enter starts from any of them.  DIFFICULTY shows the
+// charts as four cards (the level on a coloured slanted strip over a dark
+// panel with the high score, the best max chain, the clear and the rate, the
+// chosen one larger, lit orange); the others a list, where Enter chooses the
+// row under the cursor (ITEM: the one item, or an on / off one switched --
+// docs/items.md).  Wai Wai Party's chart set: F2; autoplay: Tab.
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using Ugcc.Core;
@@ -24,6 +29,14 @@ namespace Ugcc
 		int repeatDir;
 		Func<int, string> diffName;
 
+		// the tabs: 0 DIFFICULTY, then the lists
+		static readonly string[] TabNames = { "DIFFICULTY", "ITEM", "SKIN", "SOUND" };
+		int tab;
+		struct Choice { public string Name, Note; public Action Pick; public Func<bool> Chosen; public bool Toggle; public bool Header; }
+		readonly List<Choice> choices = new List<Choice>();
+		int choice;
+		float listScroll;
+
 		public int Slot { get { return style * 4 + diff; } }
 		public Song Song { get { return song; } }
 
@@ -39,6 +52,93 @@ namespace Ugcc
 			if (!song.Info.HasStyle(style)) style = song.Info.HasStyle(0) ? 0 : 1;
 			Fix(1);
 			pick = 1f;
+			tab = 0;
+		}
+
+		// ---- the lists: each choice sets the same settings as the options screen ------------------------
+
+		void SetTab(int t)
+		{
+			tab = Mathf.Clamp(t, 0, TabNames.Length - 1);
+			choices.Clear();
+			choice = 0;
+			if (tab == 1) {
+				// the one item a play (Wai Wai Party's slot items), then the on / off ones
+				foreach (int id in PlayItems.Slots(game)) {
+					int k = id;
+					if (k == PlayItems.Slot(game, st)) choice = choices.Count;
+					choices.Add(new Choice { Name = PlayItems.Name(k), Note = PlayItems.Note(k), Pick = () => st.item = k, Chosen = () => PlayItems.Slot(game, st) == k });
+				}
+				int[] toggles = PlayItems.Toggles(game);
+				if (toggles.Length > 0) choices.Add(new Choice { Name = "ON / OFF", Note = "as many as you like, with the item", Header = true });
+				foreach (int id in toggles) {
+					int k = id;
+					choices.Add(new Choice { Name = PlayItems.Name(k), Note = PlayItems.Note(k), Toggle = true, Pick = () => PlayItems.Toggle(st, k),
+					                         Chosen = () => (PlayItems.ToggleMask(game, st) & (1 << k)) != 0 });
+				}
+			} else if (tab == 2) {
+				int n = Math.Max(1, game.Info.FxSkinCount);
+				string own = game.FxSkinName(song.Info.FxSkin);
+				choices.Add(new Choice { Name = "DEFAULT", Note = "each song's own" + (own.Length > 0 ? ": " + own : ""), Pick = () => { st.hitEffects = 0; st.fxSkin = 0; },
+				                         Chosen = () => st.hitEffects == 0 && st.fxSkin <= 0 });
+				for (int k = 1; k < n; k++) {
+					int id = k;
+					if (st.hitEffects == 0 && st.fxSkin == id) choice = choices.Count;
+					choices.Add(new Choice { Name = game.FxSkinName(id), Note = "the game's pictures", Pick = () => { st.hitEffects = 0; st.fxSkin = id; },
+					                         Chosen = () => st.hitEffects == 0 && st.fxSkin == id });
+				}
+				if (st.hitEffects == 1) choice = choices.Count;
+				choices.Add(new Choice { Name = "SKIN", Note = "the skin's: " + Skin.Current.Name, Pick = () => st.hitEffects = 1, Chosen = () => st.hitEffects == 1 });
+				if (st.hitEffects == 2) choice = choices.Count;
+				choices.Add(new Choice { Name = "NONE", Note = "no hit effects", Pick = () => st.hitEffects = 2, Chosen = () => st.hitEffects == 2 });
+			} else if (tab == 3) {
+				bool wwp = game.Info.Kind == GameKind.WaiWaiParty;
+				string own = wwp && song.Info.SeSet >= 1 && song.Info.SeSet <= HitSounds.SetNames.Length ? HitSounds.SetNames[song.Info.SeSet - 1] : "";
+				choices.Add(new Choice { Name = "DEFAULT", Note = wwp ? "each song's own" + (own.Length > 0 ? ": " + own : "") : "the song's hit track", Pick = () => { st.hitSounds = 0; st.seSet = 0; },
+				                         Chosen = () => st.hitSounds == 0 && (!wwp || st.seSet <= 0) });
+				if (wwp) {
+					for (int k = 1; k <= HitSounds.SetNames.Length; k++) {
+						int id = k;
+						if (st.hitSounds == 0 && st.seSet == id) choice = choices.Count;
+						choices.Add(new Choice { Name = HitSounds.SetNames[id - 1], Note = "the game's sound set", Pick = () => { st.hitSounds = 0; st.seSet = id; },
+						                         Chosen = () => st.hitSounds == 0 && st.seSet == id });
+					}
+				}
+				if (st.hitSounds == 1) choice = choices.Count;
+				choices.Add(new Choice { Name = "SKIN", Note = "the skin's: " + Skin.Current.Name, Pick = () => st.hitSounds = 1, Chosen = () => st.hitSounds == 1 });
+			}
+		}
+
+		/// <summary>(The autotest) show a tab as a player would.</summary>
+		public void ShowTab(int t) { SetTab(t); }
+
+		void MoveChoice(int d)
+		{
+			if (choices.Count == 0) return;
+			int n = choice;
+			do { n += d; } while (n >= 0 && n < choices.Count && choices[n].Header);
+			if (n < 0 || n >= choices.Count) return;
+			choice = n;
+		}
+
+		/// <summary>Enter on a list tab: choose the row (switch an on / off one).</summary>
+		void PickChoice()
+		{
+			if (choice < 0 || choice >= choices.Count || choices[choice].Header) return;
+			choices[choice].Pick();
+		}
+
+		/// <summary>A tab's current value, for its label.</summary>
+		string TabValue(int i)
+		{
+			switch (i) {
+			case 0: return diffName(Slot) + (song.Info.HasStyle(1) ? (style == 0 ? "  STANDARD" : "  ACTIVE") : "");
+			case 1: return PlayItems.Label(game, st);
+			case 2: return st.hitEffects == 2 ? "NONE" : st.hitEffects == 1 ? "SKIN" : st.fxSkin > 0 ? game.FxSkinName(st.fxSkin) : "DEFAULT";
+			default:
+				if (st.hitSounds == 1) return "SKIN";
+				return st.seSet >= 1 && st.seSet <= HitSounds.SetNames.Length && game.Info.Kind == GameKind.WaiWaiParty ? HitSounds.SetNames[st.seSet - 1] : "DEFAULT";
+			}
 		}
 
 		void Fix(int step)
@@ -67,13 +167,14 @@ namespace Ugcc
 
 		public void Input(Keyboard kb, Gamepad pad)
 		{
-			int v = 0;
+			int v = 0, h = 0;
 			bool go = false, back = false;
 			if (kb != null) {
 				if (kb.upArrowKey.isPressed || kb.wKey.isPressed) v = -1;
 				if (kb.downArrowKey.isPressed || kb.sKey.isPressed) v = 1;
-				if (kb.leftArrowKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame || kb.aKey.wasPressedThisFrame ||
-				    kb.dKey.wasPressedThisFrame || kb.f2Key.wasPressedThisFrame) SwapStyle();
+				if (kb.leftArrowKey.wasPressedThisFrame || kb.aKey.wasPressedThisFrame) h = -1;
+				if (kb.rightArrowKey.wasPressedThisFrame || kb.dKey.wasPressedThisFrame) h = 1;
+				if (kb.f2Key.wasPressedThisFrame) SwapStyle();
 				if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame ||
 				    kb.fKey.wasPressedThisFrame || kb.jKey.wasPressedThisFrame) go = true;
 				if (kb.escapeKey.wasPressedThisFrame || kb.backspaceKey.wasPressedThisFrame) back = true;
@@ -84,22 +185,28 @@ namespace Ugcc
 				Vector2 s = pad.leftStick.ReadValue();
 				if (pad.dpad.up.isPressed || s.y > 0.6f) v = -1;
 				if (pad.dpad.down.isPressed || s.y < -0.6f) v = 1;
-				if (pad.dpad.left.wasPressedThisFrame || pad.dpad.right.wasPressedThisFrame) SwapStyle();
+				if (pad.dpad.left.wasPressedThisFrame) h = -1;
+				if (pad.dpad.right.wasPressedThisFrame) h = 1;
+				if (pad.leftShoulder.wasPressedThisFrame || pad.rightShoulder.wasPressedThisFrame) SwapStyle();
 				if (pad.buttonSouth.wasPressedThisFrame || pad.startButton.wasPressedThisFrame) go = true;
 				if (pad.buttonEast.wasPressedThisFrame) back = true;
 				if (pad.buttonWest.wasPressedThisFrame) st.autoplay = !st.autoplay;
 				if (pad.selectButton.wasPressedThisFrame && Options != null) Options();
 			}
+			if (h != 0) SetTab(tab + h);
 			float now = Time.unscaledTime;
 			if (v != 0) {
-				if (v != repeatDir) { MoveDiff(v); repeatDir = v; repeatAt = now + 0.35f; }
-				else if (now >= repeatAt) { MoveDiff(v); repeatAt = now + 0.12f; }
+				if (v != repeatDir) { Step(v); repeatDir = v; repeatAt = now + 0.35f; }
+				else if (now >= repeatAt) { Step(v); repeatAt = now + 0.12f; }
 			} else {
 				repeatDir = 0;
 			}
 			if (back && Back != null) Back();
+			else if (go && tab != 0) PickChoice();
 			else if (go && Start != null) Start(Slot);
 		}
+
+		void Step(int d) { if (tab == 0) MoveDiff(d); else MoveChoice(d); }
 
 		public void Draw(float t, float dt)
 		{
@@ -119,26 +226,36 @@ namespace Ugcc
 			Ui.Fit(new Rect(tx, by + 20 * u, W - tx - 40 * u, 64 * u), OneLine(song.Title), 40 * u, Theme.RowText, TextAnchor.MiddleLeft, true, 2f * u, Theme.TitleRim);
 			Ui.Fit(new Rect(tx, by + 88 * u, W - tx - 40 * u, 40 * u), OneLine(song.Artist), 28 * u, Ui.Ink, TextAnchor.MiddleLeft);
 
-			// the tabs
+			// the tabs (with the chevrons between them, as the arcade's) and the autoplay switch
 			float tabY = by + bh + 14 * u, tabH = 70 * u;
-			string[] names = { "DIFFICULTY", "CHART SET", "AUTOPLAY" };
-			string[] vals = { diffName(Slot), song.Info.HasStyle(1) ? (style == 0 ? "STANDARD" : "ACTIVE") : "STANDARD", st.autoplay ? "ON" : "OFF" };
-			float tw = Mathf.Min(300 * u, (W - 80 * u) / 3f);
-			for (int i = 0; i < 3; i++) {
-				Rect r = new Rect(40 * u + i * (tw + 10 * u), tabY, tw, tabH);
-				bool on = i == 0;
+			float tw = Mathf.Min(300 * u, (W - 80 * u - 180 * u) / TabNames.Length - 14 * u);
+			for (int i = 0; i < TabNames.Length; i++) {
+				Rect r = new Rect(40 * u + i * (tw + 18 * u), tabY, tw, tabH);
+				bool on = i == tab;
 				if (on) Ui.Hex(r, 22 * u, Theme.TabOnTop, Theme.TabOnBottom);
 				else Ui.Hex(r, 22 * u, Theme.TabOffTop, Theme.TabOffBottom);
-				Ui.Text(new Rect(r.x, r.y + 4 * u, r.width, r.height * 0.5f), names[i], 22 * u, on ? Theme.TabOnText : Theme.TabOffText, TextAnchor.MiddleCenter, true);
-				Ui.Text(new Rect(r.x, r.y + r.height * 0.48f, r.width, r.height * 0.45f), vals[i], 18 * u, on ? Theme.HeaderLeft : Theme.TabOffText, TextAnchor.MiddleCenter, true);
-				if (GUI.Button(r, GUIContent.none, GUIStyle.none)) {
-					if (i == 1) SwapStyle();
-					if (i == 2) st.autoplay = !st.autoplay;
-				}
+				Ui.Text(new Rect(r.x, r.y + 4 * u, r.width, r.height * 0.5f), TabNames[i], 22 * u, on ? Theme.TabOnText : Theme.TabOffText, TextAnchor.MiddleCenter, true);
+				Ui.Fit(new Rect(r.x + 18 * u, r.y + r.height * 0.48f, r.width - 36 * u, r.height * 0.45f), TabValue(i), 18 * u, on ? Theme.HeaderLeft : Theme.TabOffText, TextAnchor.MiddleCenter, true);
+				if (on && i + 1 < TabNames.Length)
+					Ui.Text(new Rect(r.xMax - 4 * u, r.y, 26 * u, r.height), "»", 26 * u, Ui.Orange, TextAnchor.MiddleCenter, true);
+				if (GUI.Button(r, GUIContent.none, GUIStyle.none) && i != tab) SetTab(i);
+			}
+			Rect ar = new Rect(W - 170 * u, tabY + 10 * u, 140 * u, tabH - 20 * u);
+			Ui.Hex(ar, 16 * u, st.autoplay ? Theme.TabOnTop : Theme.TabOffTop, st.autoplay ? Theme.TabOnBottom : Theme.TabOffBottom);
+			Ui.Fit(new Rect(ar.x + 12 * u, ar.y, ar.width - 24 * u, ar.height), "AUTOPLAY " + (st.autoplay ? "ON" : "OFF"), 18 * u, st.autoplay ? Theme.TabOnText : Theme.TabOffText, TextAnchor.MiddleCenter, true);
+			if (GUI.Button(ar, GUIContent.none, GUIStyle.none)) st.autoplay = !st.autoplay;
+
+			float top = tabY + tabH + 30 * u, bottom = H - 140 * u;
+			string help = tab == 0 ? "←→ / A D tabs   ↑↓ / W S difficulty   Enter / F / J start   " + (song.Info.HasStyle(1) ? "F2 chart set   " : "") + "Tab autoplay   Esc back   O options"
+			                       : "←→ / A D tabs (DIFFICULTY: Enter starts)   ↑↓ / W S move   Enter / F / J choose" + (tab == 1 && PlayItems.Toggles(game).Length > 0 ? " / switch" : "") + "   Esc back   O options";
+			if (tab != 0) {
+				DrawList(new Rect((W - Mathf.Min(W - 120 * u, 900 * u)) * 0.5f, top, Mathf.Min(W - 120 * u, 900 * u), bottom - top), u, dt);
+				string what = tab == 1 ? "Choose an item." : tab == 2 ? "Choose the hit effects' pictures." : "Choose the hit sounds.";
+				Ui.HelpBar(what + "   " + diffName(Slot) + " " + song.Info.Level(Slot) + (st.autoplay ? "      AUTOPLAY is on (Tab): the play is not recorded." : ""), help, u);
+				return;
 			}
 
 			// the cards
-			float top = tabY + tabH + 30 * u, bottom = H - 140 * u;
 			float gap = 16 * u, cw = Mathf.Min(W - 120 * u, 820 * u), ch = Mathf.Min(130 * u, (bottom - top - 3 * gap) / 4.22f);
 			float cx = (W - cw) * 0.5f, cy = top;
 			for (int d = 0; d < 4; d++) {
@@ -155,8 +272,53 @@ namespace Ugcc
 				cy += h + gap;
 			}
 
-			Ui.HelpBar("Choose a difficulty." + (st.autoplay ? "      AUTOPLAY is on (Tab): the play is not recorded." : ""),
-				"↑↓ / W S difficulty   ←→ / A D chart set" + (song.Info.HasStyle(1) ? "" : " (Wai Wai Party)") + "   Tab autoplay   Enter / F / J start   Esc back   O options", u);
+			Ui.HelpBar("Choose a difficulty." + (st.autoplay ? "      AUTOPLAY is on (Tab): the play is not recorded." : ""), help, u);
+		}
+
+		/// <summary>A tab's list: a row per choice, the chosen one lit, its note beside it.</summary>
+		void DrawList(Rect area, float u, float dt)
+		{
+			float rowH = 58 * u, gap = 8 * u;
+			int visible = Mathf.Max(1, (int)(area.height / (rowH + gap)));
+			float target = Mathf.Clamp(choice - visible * 0.4f, 0, Mathf.Max(0, choices.Count - visible));
+			listScroll = Mathf.Lerp(listScroll, target, 1f - Mathf.Exp(-dt * 16f));
+			if (Mathf.Abs(listScroll - target) < 0.002f) listScroll = target;
+			UnityEngine.Event ev = UnityEngine.Event.current;
+			if (ev.type == EventType.ScrollWheel && area.Contains(ev.mousePosition)) { MoveChoice(ev.delta.y > 0 ? 1 : -1); ev.Use(); }
+			int first = Mathf.Max(0, (int)listScroll - 1), last = Mathf.Min(choices.Count, (int)listScroll + visible + 2);
+			for (int k = first; k < last; k++) {
+				Rect r = new Rect(area.x, area.y + (k - listScroll) * (rowH + gap), area.width, rowH);
+				if (r.y < area.y - 1f || r.yMax > area.yMax + 1f) continue;
+				Choice c = choices[k];
+				if (c.Header) {
+					Rect hb = new Rect(r.x, r.y + 8 * u, r.width * 0.8f, r.height - 16 * u);
+					Ui.HGrad(hb, Theme.FolderLeft, Theme.FolderRight);
+					Ui.Text(new Rect(r.x + 18 * u, r.y, r.width, r.height), c.Name + "      " + c.Note, 22 * u, Theme.FolderText, TextAnchor.MiddleLeft, true, 1.5f * u, Theme.FolderTextRim);
+					continue;
+				}
+				bool on = k == choice, chosen = c.Chosen != null && c.Chosen();
+				if (on) {
+					Ui.HGrad(new Rect(r.x - 4 * u, r.y - 4 * u, r.width + 8 * u, r.height + 8 * u), Theme.RowGlow, Theme.A(Theme.RowGlow, 0.35f));
+					Ui.HGrad(r, Theme.RowOnLeft, Theme.RowOnRight);
+				} else {
+					Ui.HGrad(r, Theme.RowLeft, Theme.RowRight);
+				}
+				Ui.Frame(r, on ? Theme.RowOnFrame : Theme.RowFrame, 2f * u);
+				// the mark: a filled dot for the chosen one, ON / OFF for a switch
+				Rect mk = new Rect(r.x + 12 * u, r.y, 64 * u, r.height);
+				if (c.Toggle) {
+					Rect pill = new Rect(mk.x, r.center.y - 14 * u, 58 * u, 28 * u);
+					Ui.Fill(pill, chosen ? Theme.Accent : Theme.A(Theme.PanelBottom, 0.55f));
+					Ui.Text(pill, chosen ? "ON" : "OFF", 16 * u, Theme.PanelText, TextAnchor.MiddleCenter, true);
+				} else {
+					Ui.Ring(new Vector2(mk.x + 20 * u, r.center.y), 11 * u, 2.5f * u, Theme.RowText);
+					if (chosen) Ui.Disc(new Vector2(mk.x + 20 * u, r.center.y), 6.5f * u, Theme.RowText);
+				}
+				float nx = mk.xMax + 6 * u, nw = r.width * 0.3f;
+				Ui.Fit(new Rect(nx, r.y, nw - 10 * u, r.height), c.Name, 26 * u, Theme.RowText, TextAnchor.MiddleLeft, true, 1.5f * u, Theme.RowTextRim);
+				Ui.Fit(new Rect(nx + nw, r.y, r.xMax - nx - nw - 16 * u, r.height), c.Note, 19 * u, on ? Ui.Ink : Theme.TextDim, TextAnchor.MiddleLeft);
+				if (GUI.Button(r, GUIContent.none, GUIStyle.none)) { if (on) c.Pick(); else choice = k; }
+			}
 		}
 
 		static string OneLine(string s) { return s == null ? "" : s.Replace("\r", "").Replace('\n', ' '); }

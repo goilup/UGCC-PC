@@ -141,6 +141,28 @@ namespace Ugcc
 			}
 		}
 
+		/// <summary>The play's item on the HUD, where Wai Wai Party puts it (layout element 48 at (403, 120) of the
+		/// 720 x 1280 frame; the mirrored table's (301, 120), REVERSE's (301, 1136)): its icon, 32 x 32, centred
+		/// 19 left of and 10 below it, and for SAFE / SUPER SAFE / BREAK the uses left beside it (docs/items.md 7).</summary>
+		static void ItemPanel(PlaySession play, Rect b, float u, bool mx, bool my)
+		{
+			int id = play.Mods.Slot;
+			if (id == PlayItems.None) return;
+			float ex = b.x + (mx ? 301f : 403f) * u, ey = my ? b.yMax - (120f + 24f) * u : b.y + 120f * u;
+			Rect ir = new Rect(ex - 19f * u - 16f * u, ey + 10f * u - 16f * u, 32f * u, 32f * u);
+			if (play.ItemIcon != null) {
+				if (UnityEngine.Event.current.type == EventType.Repaint) GUI.DrawTexture(ir, play.ItemIcon, ScaleMode.ScaleToFit, true);
+			} else {
+				DotFont.Draw(ir.xMax, ir.center.y, 12f * u, PlayItems.Name(id), Theme.HudText, DotFont.Style.Dots, TextAnchor.MiddleRight);
+			}
+			int left = play.State.ItemLeft;
+			if (left >= 0) {
+				Color c = left == 0 ? Theme.Miss : Theme.HudText;
+				DotFont.Draw(ex + 8f * u, ey + 12f * u, 14f * u, "x", c, DotFont.Style.Dots, TextAnchor.MiddleCenter);
+				DotFont.Draw(ex + 21f * u, ey + 12f * u, 20f * u, left.ToString(), c, DotFont.Style.Blocks, TextAnchor.MiddleLeft);
+			}
+		}
+
 		static Color Rainbow(int i, float t, float sat)
 		{
 			return Color.HSVToRGB(Mathf.Repeat(i * 0.11f + t * 0.25f, 1f), sat, 1f);
@@ -156,54 +178,66 @@ namespace Ugcc
 			PlayState ps = play.State;
 			double t = play.NowSeconds;
 			Color dim = Theme.HudDim, fg = Theme.HudText;
+			// the items: MIRROR / REVERSE mirror the layout (Wai Wai Party's mirrored layout tables: each
+			// element's box x' = W - x - w, REVERSE y too; the text still reads normally); NO INFO hides the
+			// score, the gauge, the item and the judgements (docs/items.md 5)
+			PlayItems.Mods md = play.Mods;
+			bool mx = md.Mirror || md.Reverse, my = md.Reverse, info = !md.NoInfo;
+			Func<float, float> X = x => mx ? b.x + b.xMax - x : x;
+			Func<float, float> Y = y => my ? b.y + b.yMax - y : y;
+			Func<Rect, Rect> R = r => new Rect(mx ? b.x + b.xMax - r.xMax : r.x, my ? b.y + b.yMax - r.yMax : r.y, r.width, r.height);
+			Func<TextAnchor, TextAnchor> A = a => !mx ? a : a == TextAnchor.MiddleLeft ? TextAnchor.MiddleRight : a == TextAnchor.MiddleRight ? TextAnchor.MiddleLeft : a;
 
 			// ---- the top band ----
-			DotFont.Draw(b.x + 250 * u, b.y + 44 * u, 14 * u, "PLAYER", dim, DotFont.Style.Dots, TextAnchor.MiddleLeft);
-			Text(new Rect(b.x + 262 * u, b.y + 52 * u, 300 * u, 26 * u), player, (int)(22 * u), fg, TextAnchor.MiddleLeft, FontStyle.Normal, 1f);
-			Box(new Rect(b.x, b.y + 80 * u, b.width, Mathf.Max(1f, u)), Theme.A(fg, 0.35f));
-			Text(new Rect(b.x + 150 * u, b.y + 80 * u, b.width - 300 * u, 34 * u), title, (int)(28 * u), fg, TextAnchor.MiddleCenter, FontStyle.Normal, 1.5f);
-			DotFont.Draw(b.xMax - 18 * u, b.y + 97 * u, 20 * u, chart, chartColor, DotFont.Style.Dots, TextAnchor.MiddleRight);
-			DotFont.Draw(b.xMax - 32 * u, b.y + 131 * u, 17 * u, "SCORE:" + Score(ps.Score), fg, DotFont.Style.Dots, TextAnchor.MiddleRight);
-			DotFont.Draw(b.x + 30 * u, b.y + 153 * u, 17 * u, "GROOVE", fg, DotFont.Style.Dots, TextAnchor.MiddleLeft);
-			Rect g = new Rect(b.x + 130 * u, b.y + 145 * u, b.width - 162 * u, 15 * u);
-			Box(new Rect(g.x - u, g.y - u, g.width + 2 * u, g.height + 2 * u), new Color(0f, 0f, 0f, 0.5f));
-			Box(g, Theme.GaugeBack);
-			float gauge = Mathf.Clamp01(ps.Gauge / 100f);
-			bool clear = ps.Gauge >= 70f;
-			Box(new Rect(g.x, g.y, g.width * gauge, g.height), clear ? Theme.GaugeClear : Theme.Gauge);
-			for (int k = 1; k < 5; k++)                                    // the gauge's segments
-				Box(new Rect(g.x + g.width * k / 5f - u * 0.5f, g.y, Mathf.Max(1f, u), g.height), new Color(0.15f, 0.16f, 0.2f, 0.7f));
-			Box(new Rect(g.x + g.width * 0.7f - u, g.y - 3 * u, 2 * u, g.height + 6 * u), fg);
+			DotFont.Draw(X(b.x + 250 * u), Y(b.y + 44 * u), 14 * u, "PLAYER", dim, DotFont.Style.Dots, A(TextAnchor.MiddleLeft));
+			Text(R(new Rect(b.x + 262 * u, b.y + 52 * u, 300 * u, 26 * u)), player, (int)(22 * u), fg, A(TextAnchor.MiddleLeft), FontStyle.Normal, 1f);
+			Box(R(new Rect(b.x, b.y + 80 * u, b.width, Mathf.Max(1f, u))), Theme.A(fg, 0.35f));
+			Text(R(new Rect(b.x + 150 * u, b.y + 80 * u, b.width - 300 * u, 34 * u)), title, (int)(28 * u), fg, TextAnchor.MiddleCenter, FontStyle.Normal, 1.5f);
+			DotFont.Draw(X(b.xMax - 18 * u), Y(b.y + 97 * u), 20 * u, chart, chartColor, DotFont.Style.Dots, A(TextAnchor.MiddleRight));
+			if (info) {
+				DotFont.Draw(X(b.xMax - 32 * u), Y(b.y + 131 * u), 17 * u, "SCORE:" + Score(ps.Score), fg, DotFont.Style.Dots, A(TextAnchor.MiddleRight));
+				DotFont.Draw(X(b.x + 30 * u), Y(b.y + 153 * u), 17 * u, "GROOVE", fg, DotFont.Style.Dots, A(TextAnchor.MiddleLeft));
+				Rect g = R(new Rect(b.x + 130 * u, b.y + 145 * u, b.width - 162 * u, 15 * u));
+				Box(new Rect(g.x - u, g.y - u, g.width + 2 * u, g.height + 2 * u), new Color(0f, 0f, 0f, 0.5f));
+				Box(g, Theme.GaugeBack);
+				float gauge = Mathf.Clamp01(ps.Gauge / 100f);
+				bool clear = ps.Gauge >= 70f;
+				Box(new Rect(g.x, g.y, g.width * gauge, g.height), clear ? Theme.GaugeClear : Theme.Gauge);
+				for (int k = 1; k < 5; k++)                                    // the gauge's segments
+					Box(new Rect(g.x + g.width * k / 5f - u * 0.5f, g.y, Mathf.Max(1f, u), g.height), new Color(0.15f, 0.16f, 0.2f, 0.7f));
+				Box(new Rect(g.x + g.width * 0.7f - u, g.y - 3 * u, 2 * u, g.height + 6 * u), fg);
+				ItemPanel(play, b, u, mx, my);
+			}
 
 			// ---- the song's title over the lead-in: wiped in and out by a white bar ----
 			if (t < IntroOut + 0.45) Intro(b, u, t, player, title, artist, card);
 
 			// ---- the judgement, fixed ----
-			if (!double.IsNaN(play.Judge.Born) && t - play.Judge.Born < 0.8) {
+			if (info && !double.IsNaN(play.Judge.Born) && t - play.Judge.Born < 0.8) {
 				float age = (float)(t - play.Judge.Born);
 				float pop = 1f + 0.18f * Mathf.Clamp01(1f - age / 0.07f);
 				Color c = JudgeColor(play.Judge.Result);
 				c.a = Mathf.Clamp01((0.8f - age) / 0.2f);
-				DotFont.Draw(b.xMax - 8 * u, b.y + b.height * 0.305f, 64 * u * pop, JudgeWord(play.Judge.Result), c, DotFont.Style.Dots,
-				             TextAnchor.MiddleRight, null, 0.35f);
+				DotFont.Draw(X(b.xMax - 8 * u), Y(b.y + b.height * 0.305f), 64 * u * pop, JudgeWord(play.Judge.Result), c, DotFont.Style.Dots,
+				             A(TextAnchor.MiddleRight), null, 0.35f);
 			}
-			if (ps.Chain > 0) {
-				float y = b.y + b.height * 0.379f;
-				DotFont.Draw(b.xMax - 128 * u, y, 42 * u, ps.Chain.ToString(), fg, DotFont.Style.Blocks, TextAnchor.MiddleRight);
-				DotFont.Draw(b.xMax - 112 * u, y + 5 * u, 17 * u, "CHAIN", fg, DotFont.Style.Dots, TextAnchor.MiddleLeft);
+			if (info && ps.Chain > 0) {
+				float y = Y(b.y + b.height * 0.379f);
+				DotFont.Draw(X(b.xMax - 128 * u), y, 42 * u, ps.Chain.ToString(), fg, DotFont.Style.Blocks, A(TextAnchor.MiddleRight));
+				DotFont.Draw(X(b.xMax - 112 * u), y + 5 * u, 17 * u, "CHAIN", fg, DotFont.Style.Dots, A(TextAnchor.MiddleLeft));
 				// every hundred: the number large over it, shrinking away
 				if (!double.IsNaN(play.Hundred.Born) && t - play.Hundred.Born < 0.45) {
 					float k = 1f - (float)(t - play.Hundred.Born) / 0.45f;
-					DotFont.Draw(b.xMax - 128 * u + 40 * u * k, y, 42 * u * (1f + 1.8f * k), play.Hundred.Result.ToString(), Theme.A(fg, 0.75f * k),
-					             DotFont.Style.Blocks, TextAnchor.MiddleRight);
+					DotFont.Draw(X(b.xMax - 128 * u + 40 * u * k), y, 42 * u * (1f + 1.8f * k), play.Hundred.Result.ToString(), Theme.A(fg, 0.75f * k),
+					             DotFont.Style.Blocks, A(TextAnchor.MiddleRight));
 				}
 			}
 
 			// ---- FEVER / TRANCE ----
-			if (!double.IsNaN(play.Tier.Born) && t - play.Tier.Born < 2.4 && play.Tier.Result > 0) {
+			if (info && !double.IsNaN(play.Tier.Born) && t - play.Tier.Born < 2.4 && play.Tier.Result > 0) {
 				float age = (float)(t - play.Tier.Born);
 				float a = Mathf.Clamp01(age / 0.15f) * Mathf.Clamp01((2.4f - age) / 0.6f);
-				float y = b.y + b.height * 0.48f;
+				float y = Y(b.y + b.height * 0.48f);
 				bool trance = play.Tier.Result >= 2;
 				float tt = (float)t;
 				Func<int, Color> col = null;
@@ -214,20 +248,21 @@ namespace Ugcc
 				             DotFont.Style.Dots, TextAnchor.MiddleCenter);
 			}
 
-			// ---- at the rider: AD-LIB beside it, FAST / SLOW above it ----
-			if (!float.IsNaN(rider.x)) {
+			// ---- at the rider: AD-LIB beside it, FAST / SLOW above it (mirrored with the picture) ----
+			if (info && !float.IsNaN(rider.x)) {
+				float sx = mx ? -1f : 1f, sy = my ? -1f : 1f;
 				if (!double.IsNaN(play.Adlib.Born) && t - play.Adlib.Born < 0.6) {
 					float age = (float)(t - play.Adlib.Born);
 					Color c = CAdlib;
 					c.a = Mathf.Clamp01((0.6f - age) / 0.2f);
-					DotFont.Draw(rider.x + 38 * u, rider.y + 34 * u, 28 * u, "AD-LIB", new Color(0f, 0f, 0f, 0.7f * c.a), DotFont.Style.Dots, TextAnchor.MiddleLeft);
-					DotFont.Draw(rider.x + 36 * u, rider.y + 32 * u, 28 * u, "AD-LIB", c, DotFont.Style.Dots, TextAnchor.MiddleLeft, null, 0.3f);
+					DotFont.Draw(rider.x + sx * 38 * u, rider.y + sy * 34 * u, 28 * u, "AD-LIB", new Color(0f, 0f, 0f, 0.7f * c.a), DotFont.Style.Dots, A(TextAnchor.MiddleLeft));
+					DotFont.Draw(rider.x + sx * 36 * u, rider.y + sy * 32 * u, 28 * u, "AD-LIB", c, DotFont.Style.Dots, A(TextAnchor.MiddleLeft), null, 0.3f);
 				}
 				if (st.showFastSlow && !double.IsNaN(play.Timing.Born) && t - play.Timing.Born < 0.45) {
 					float age = (float)(t - play.Timing.Born);
 					Color c = play.Timing.Fast ? CFast : CSlow;
 					c.a = Mathf.Clamp01((0.45f - age) / 0.15f);
-					DotFont.Draw(rider.x, rider.y - 64 * u - age * 24 * u, 22 * u, play.Timing.Fast ? "FAST" : "SLOW", c, DotFont.Style.Dots,
+					DotFont.Draw(rider.x, rider.y - sy * (64 * u + age * 24 * u), 22 * u, play.Timing.Fast ? "FAST" : "SLOW", c, DotFont.Style.Dots,
 					             TextAnchor.MiddleCenter, null, 0.3f);
 				}
 			}

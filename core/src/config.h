@@ -213,7 +213,8 @@ typedef struct Config {
 	s32   volume;                              /* Volume = 100 (0..100, BGM and SE) */
 	s32   se_volume;                           /* SeVolume = 100 (0..100): the SEs' own gain, on top of Volume (the user's request, 2026-09-21) */
 	s32   se_set;                              /* SeSet = 0 (the song's own bank, audio.md 5.1) or 1..8: force a judgement SE bank */
-	s32   item;                                /* Item = 0 (none) or 1..ITEM_COUNT-1: the WWP play item (boot/item.dat, game-rules.md 3.4); the judge effects are SAFE / SUPER SAFE / JUST / IMPOSSIBLE, MUSIC PLAYER / PERFECT PLAYER force autoplay */
+	s32   item;                                /* Item = 0 (none) or 1..ITEM_COUNT-1: the play item (boot/item.dat ids; UGCC docs/items.md): the judge's are SAFE / SUPER SAFE / JUST / IMPOSSIBLE / BREAK, the chart's EASY TARGET / ONE HAND */
+	s32   item_toggles;                        /* ItemToggles = a bit per item id: Wai Wai Party's free on / off items (MIRROR, NO WAY, REVERSE, HIDDEN, SUDDEN, JUST, STEALTH) beside the one Item */
 	bool  fx;                                  /* Fx = 1: the optional additive extras (approach rings, hit bursts, guide lines); 0 = off, a hardware fill-rate bisect */
 	s32   title;                               /* Title = -1 auto (the title unless Autoplay/Replay/InputScript), 1 always, 0 never */
 	s32   title_art;                           /* TitleArt = -1 auto (the level class from progress) or 0..TITLE_REC_COUNT-1: the arcade player title the title screen shows (tools/gc1ex_titles.py) */

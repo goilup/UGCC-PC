@@ -278,6 +278,28 @@ others.
   * **Particle fog** (M4's open item) settled: the games never fog effects
     or particles (the fog is switched off before those layers, 0x6f654).
 
+* **Round 7 (2026-09-30).**
+  * **The hit effects measured on the arcade recording** ([hit-effects.md](hit-effects.md)
+    5): 0.025 world units a texel (S = 1; they had been tied to UGCC's larger
+    marks, 1.75 x too big, which merged the cascades' copies into blobs); a
+    press mark's effect stays at its point; all cleared at the end's banner.
+    The blend (alpha, straight-alpha sheet) and the 4-beat loop were right.
+    Notes flagged bit 0 are AD-LIBs too (hidden, as the games' `flags != 0`).
+  * **SELECT MUSIC**: folders start closed, one open at a time; Esc / B
+    closes the one you are in; Shift+up / down (Q E, LT RT) jump folder to
+    folder; each row's squares show the charts' levels in their colours.
+  * **SELECT MODE**: the arcade's tabs -- DIFFICULTY, ITEM, SKIN (the hit
+    effects' pictures: each song's own, one of the game's, the skin's, none),
+    SOUND (the hit track / Wai Wai Party's eight sound sets / the skin's).
+  * **The items** ([items.md](items.md)), read from Wai Wai Party's code: the
+    arcade's one item a play; Wai Wai Party's slot item plus its on / off
+    ones. Judge (SAFE, SUPER SAFE, JUST, BREAK: core judge.c), chart (EASY
+    TARGET, ONE HAND: core items.c, the windows kept), picture (MIRROR and
+    REVERSE with the stick and the HUD layout, HIDDEN 0.2 s, SUDDEN 0.5 s,
+    STEALTH, NO WAY, NOTHING, VISIBLE, NO INFO), sound (MUSIC / PERFECT
+    PLAYER: the marks' sounds at the chart's times -- not autoplay, which
+    the 3DS port has wrong), the icon and uses left on the HUD.
+
 ## 6. Milestones
 
 | | milestone | done when |

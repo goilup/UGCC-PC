@@ -23,6 +23,8 @@ namespace Ugcc
 	public sealed class HitSounds : IDisposable
 	{
 		static readonly string[] Sets = { "game", "drum", "perc", "synth", "japan", "china", "invader", "darius" };
+		/// <summary>Wai Wai Party's sound sets 1..8, as the player picks them.</summary>
+		public static readonly string[] SetNames = { "GAME", "DRUM", "PERCUSSION", "SYNTH", "JAPAN", "CHINA", "INVADER", "DARIUS" };
 		enum Se { TapGreat, TapGood, CriticalGreat, CriticalGood, SlideGreat, SlideGood, DualSlideGreat, DualSlideGood, Hold, SlideHold, Scratch, Beat, Adlib, LTap, RTap, Count }
 		static readonly string[] Roles = {
 			"tap_great", "tap_good", "critical_great", "critical_good", "slide_great", "slide_good", "dualslide_great",
@@ -39,6 +41,10 @@ namespace Ugcc
 		bool trackOn = true;
 		bool susOn;
 		float susFadeLeft = -1f, susVol;
+		// MUSIC PLAYER / PERFECT PLAYER (or the option): the marks' sounds at their times, not the player's hits
+		readonly bool autoSe_, autoAdlib_;
+		readonly Note[] autoNotes;
+		int autoNext = -1, autoSusUntil = int.MinValue, autoSusType;
 
 		public bool HasTrack { get { return trackClip != null; } }
 		public bool HasSet { get { return se[(int)Se.TapGreat] != null; } }
@@ -46,10 +52,15 @@ namespace Ugcc
 		public AudioClip TrackClip { get { return trackClip; } }
 
 		/// <summary>`synth`: UGCC's own sounds (SynthHits) instead of the game's -- a track rendered from
-		/// the chart's marks, played and muted like the arcade's.</summary>
-		public HitSounds(GameObject host, Game game, Song song, int slot, float vol, bool synth, Note[] notes, Note[] duals, int endMs, Func<int, int> bpmAt)
+		/// the chart's marks, played and muted like the arcade's.  `set`: Wai Wai Party's sound set
+		/// 1..8 in place of the song's own (0: the song's).</summary>
+		public HitSounds(GameObject host, Game game, Song song, int slot, float vol, bool synth, int set, Note[] notes, Note[] duals, int endMs, Func<int, int> bpmAt,
+		                 bool autoSe = false, bool autoAdlib = false)
 		{
 			volume = vol;
+			autoSe_ = autoSe;
+			autoAdlib_ = autoAdlib;
+			autoNotes = notes;
 			track = host.AddComponent<AudioSource>();
 			oneShot = host.AddComponent<AudioSource>();
 			sustain = host.AddComponent<AudioSource>();
@@ -69,8 +80,9 @@ namespace Ugcc
 			if (!string.IsNullOrEmpty(path)) {
 				try { trackClip = AudioLoad.Clip(path, "hit track"); } catch (Exception e) { Debug.LogWarning("hit track: " + e.Message); }
 				if (trackClip != null) { track.clip = trackClip; track.volume = volume; }
-			} else if (song.Info.SeSet >= 1 && song.Info.SeSet <= Sets.Length) {
-				LoadSet(game, Sets[song.Info.SeSet - 1]);
+			} else {
+				int k = set >= 1 && set <= Sets.Length ? set : song.Info.SeSet;
+				if (k >= 1 && k <= Sets.Length) LoadSet(game, Sets[k - 1]);
 			}
 		}
 
@@ -139,6 +151,14 @@ namespace Ugcc
 		public void OnEvent(CoreEvent e, Note n, bool hasPartner)
 		{
 			bool miss = (e.Kind == 0 && e.Result == Judgement.Miss) || e.Kind == 2;
+			if (autoSe_) {
+				// the chart plays the marks' sounds (Tick); a player's AD-LIB hit still sounds, unless PERFECT PLAYER plays them all
+				if (!autoAdlib_ && e.Kind == 0 && e.Adlib != 0 && !miss) {
+					if (bellClip != null) oneShot.PlayOneShot(bellClip, volume);
+					else if (HasSet) Play(Se.Adlib);
+				}
+				return;
+			}
 			if (HasTrack) {
 				if (miss && e.Adlib == 0) trackOn = false;                 // a missed ad-lib costs nothing
 				else if (!miss) trackOn = true;
@@ -167,14 +187,46 @@ namespace Ugcc
 			if (c != null) oneShot.PlayOneShot(c, seVol[(int)id] * volume);
 		}
 
+		/// <summary>Every frame, under MUSIC PLAYER / PERFECT PLAYER: each mark's sound as its time comes
+		/// (an AD-LIB's only under PERFECT PLAYER); the hit track is never muted.</summary>
+		public void Tick(int nowMs)
+		{
+			if (!autoSe_ || autoNotes == null) return;
+			if (autoNext < 0) {                                            // from where the song is
+				autoNext = 0;
+				while (autoNext < autoNotes.Length && autoNotes[autoNext].TimeMs < nowMs - 50) autoNext++;
+			}
+			for (; autoNext < autoNotes.Length && autoNotes[autoNext].TimeMs <= nowMs; autoNext++) {
+				Note n = autoNotes[autoNext];
+				if (n.IsAdlib) {
+					if (!autoAdlib_) continue;
+					if (bellClip != null) oneShot.PlayOneShot(bellClip, volume);
+					else if (HasSet) Play(Se.Adlib);
+					continue;
+				}
+				if (HasTrack || !HasSet) continue;
+				switch (n.Type) {
+				case NoteType.Hit: case NoteType.Multi: case 7: case 8: Play(Se.TapGreat); break;
+				case NoteType.Critical: Play(Se.CriticalGreat); break;
+				case NoteType.Slide: Play(n.Dual >= 0 ? Se.DualSlideGreat : Se.SlideGreat); break;
+				default:
+					if (n.EndMs > n.TimeMs && n.EndMs > autoSusUntil) { autoSusUntil = n.EndMs; autoSusType = n.Type; }
+					break;
+				}
+			}
+			autoSusNow = nowMs;
+		}
+		int autoSusNow;
+
 		/// <summary>Every frame: the sustained run's voice (Wai Wai Party).</summary>
 		public void OnState(PlayState st, float dt)
 		{
 			if (!HasSet) return;
-			bool active = st.SustainActive > 0;
+			bool active = autoSe_ ? autoSusNow < autoSusUntil : st.SustainActive > 0;
+			int susType = autoSe_ ? autoSusType : st.SustainType;
 			if (active && !susOn) {
 				Se loop = Se.Count, extra = Se.Count;
-				switch (st.SustainType) {
+				switch (susType) {
 				case NoteType.Hold: loop = Se.Hold; extra = Se.TapGreat; break;
 				case NoteType.Scratch: loop = Se.Scratch; extra = Se.TapGreat; break;
 				case NoteType.Beat: loop = Se.Beat; break;

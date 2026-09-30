@@ -158,6 +158,8 @@ static struct {
 	u8    sustain_type;
 	u8    item;                 /* the play item (Item, boot/item.dat); 0 = none, the oracle's default */
 	u8    safe_left;            /* SAFE / SUPER SAFE: the MISSes still convertible this song */
+	u8    just;                 /* JUST / IMPOSSIBLE (the Item or an on / off one): anything but GREAT is a MISS */
+	u8    break_left;           /* BREAK: the MISSes left before the play is cut (10; the host ends it 2 s after 0) */
 } J;
 
 /* the camera track theta is projected through (judge_set_camera_track):
@@ -763,14 +765,19 @@ static void fold_finalize(JudgeMark* m)
 		 * the Python model there.  JUST / IMPOSSIBLE: every result but GREAT
 		 * becomes a MISS.  SAFE / SUPER SAFE: the first 10 / 20 MISSes of the
 		 * song become GOODs (an ad-lib MISS is not a MISS, 3.8). */
-		if (J.item == ITEM_JUST || J.item == ITEM_IMPOSSIBLE) {
+		/* JUST first (per side in the game, the same on the fold), then SAFE, which can turn
+		 * JUST's MISS back into a GOOD (UGCC docs/items.md 3; func_345b0 0x346ec..0x347d8) */
+		if (J.just) {
 			if (res != JUDGE_GREAT) res = JUDGE_MISS;
-		} else if ((J.item == ITEM_SAFE || J.item == ITEM_SUPERSAFE) &&
+		}
+		if ((J.item == ITEM_SAFE || J.item == ITEM_SUPERSAFE) &&
 		           res == JUDGE_MISS && !m->adlib && J.safe_left > 0) {
 			J.safe_left--;
 			res = JUDGE_GOOD;
 			kind = JUDGE_KIND_JUDGE;
 		}
+		/* BREAK: each MISS (not an ad-lib's) counts down from 10 (0x34720..0x34738) */
+		if (J.item == ITEM_BREAK && res == JUDGE_MISS && !m->adlib && J.break_left > 0) J.break_left--;
 		/* func_35100 0x35270..0x352c0: every side still unjudged is stamped
 		 * {result 0, time = the mark's} so the side's cursor moves on (8.1) */
 		for (i = 0; i < IN_SIDES; i++)
@@ -837,7 +844,14 @@ static void mark_setup(JudgeMark* m, u16 note, u16 pair, bool is_partner)
 {
 	const WchNote* n = is_partner ? &J.chart->dual[J.chart->notes[note].dual] : &J.chart->notes[note];
 	memset(m, 0, sizeof *m);
-	judge_window_for(J.cfg, &J.chart->notes[note], &m->w);   /* a partner shares its main note's window (same time, type 2) */
+	if (J.chart->orig_type) {
+		/* a chart item changed the type: the window is the chart's own type's (UGCC items.c) */
+		WchNote w = J.chart->notes[note];
+		w.type = J.chart->orig_type[note];
+		judge_window_for(J.cfg, &w, &m->w);
+	} else {
+		judge_window_for(J.cfg, &J.chart->notes[note], &m->w);   /* a partner shares its main note's window (same time, type 2) */
+	}
 	m->note = note;
 	m->pair = pair;
 	m->is_partner = is_partner;
@@ -887,6 +901,11 @@ bool judge_init(const struct Chart* chart, const struct Config* config)
 	J.cfg = config;
 	J.item = (config && config->item >= 0 && config->item < ITEM_COUNT) ? (u8)config->item : 0;
 	J.safe_left = (J.item == ITEM_SAFE) ? 10u : (J.item == ITEM_SUPERSAFE) ? 20u : 0u;   /* boot/item.dat's descriptions */
+	{
+		u32 tog = config ? (u32)config->item_toggles : 0u;
+		J.just = (J.item == ITEM_JUST || J.item == ITEM_IMPOSSIBLE || (tog & ((1u << ITEM_JUST) | (1u << ITEM_IMPOSSIBLE)))) ? 1u : 0u;
+	}
+	J.break_left = (J.item == ITEM_BREAK) ? 10u : 0u;                                        /* the 10th MISS cuts the play (func_2a4f0) */
 	J.count = chart->note_count;
 	J.total = chart->note_count;
 	for (i = 0; i < chart->note_count; i++) {
@@ -1182,5 +1201,6 @@ int judge_item(void) { return (int)J.item; }
 
 int judge_item_left(void)
 {
+	if (J.item == ITEM_BREAK) return (int)J.break_left;
 	return (J.item == ITEM_SAFE || J.item == ITEM_SUPERSAFE) ? (int)J.safe_left : -1;
 }

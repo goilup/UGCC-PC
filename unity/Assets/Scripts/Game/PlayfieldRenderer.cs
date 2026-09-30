@@ -146,9 +146,11 @@ namespace Ugcc
 			up = new Vector3(view.m10, view.m11, view.m12);
 
 			int t0 = nowMs - BehindMs, t1 = nowMs + AheadMs;
+			PlayItems.Mods md = s.Mods;
 
-			// the way: white behind the rider, cyan ahead
-			if (haveEnv) {
+			// the way: white behind the rider, cyan ahead (none under NO WAY / NOTHING)
+			if (md.NoWay) {
+			} else if (haveEnv) {
 				// the game's way (wwp3ds marks.md 1): its own window in beats, its two colours, and an
 				// alpha that pulses on the beat, strongest at the rider and fading to the far ends
 				Color32 behind = new Color32((byte)(env.BehindR * 255), (byte)(env.BehindG * 255), (byte)(env.BehindB * 255), (byte)(env.BehindA * 255));
@@ -176,6 +178,10 @@ namespace Ugcc
 				MarkState m = marks[i];
 				if (m.Judged && m.Held == 0 && m.Open == 0) continue;
 				int a = Math.Max(n.TimeMs, nowMs), b = Math.Min(n.EndMs, t1);
+				// the items: SUDDEN shows the band to 0.5 s ahead, HIDDEN from 0.2 s ahead, STEALTH none (0x74490..)
+				if (md.HideAll) continue;
+				if (md.Sudden) b = Math.Min(b, nowMs + 500);
+				else if (md.Hidden) a = Math.Max(a, nowMs + 200);
 				if (b <= a) continue;
 				Color32 c = TypeColor(n.Type);
 				byte alpha = (byte)(m.Held != 0 ? 235 : 190);
@@ -192,12 +198,25 @@ namespace Ugcc
 			for (int i = count - 1; i >= 0; i--) {
 				Note n = s.Notes[first + i];
 				MarkState m = marks[i];
-				if (n.IsAdlib) continue;                                   // AD-LIB marks are hidden
-				bool holding = Sustained(n.Type) && m.Held != 0 && nowMs < n.EndMs;
-				if (m.Judged && !holding) {
-					if (m.Result != Judgement.Miss && Directional(n.Type)) HeadShot(s, first + i, n, m, nowMs);
+				if (n.IsAdlib) {                                           // AD-LIB marks are hidden
+					// VISIBLE: an AD-LIB shows the approach ring, whatever else hides the marks (0x75490..0x75604)
+					if (md.Visible && !m.Judged && nowMs < n.TimeMs && nowMs >= n.AppearMs) {
+						int ad = n.TimeMs - nowMs;
+						if (ad < RingLeadMs) {
+							float f = ad / (float)RingLeadMs;
+							Quad(new Vector3(n.X, n.Y, n.Z), MarkR * (1.05f + 1.4f * f), Art.RingThin, Tint(Theme.ApproachRing, (byte)(((Color32)Theme.ApproachRing).a * Mathf.Clamp01(3f * (1f - f)))), 0f, false);
+						}
+					}
 					continue;
 				}
+				// the items: SUDDEN shows a mark from 0.5 s before it, HIDDEN hides it from 0.2 s before, STEALTH always (0x770c4..)
+				bool shown = !(md.HideAll || (md.Sudden && nowMs + 500 < n.TimeMs) || (md.Hidden && nowMs + 200 > n.TimeMs));
+				bool holding = Sustained(n.Type) && m.Held != 0 && nowMs < n.EndMs;
+				if (m.Judged && !holding) {
+					if (shown && m.Result != Judgement.Miss && Directional(n.Type)) HeadShot(s, first + i, n, m, nowMs);
+					continue;
+				}
+				if (!shown) continue;
 				if (nowMs < n.AppearMs) continue;                          // not on screen yet (its approach length)
 				Vector3 p = holding ? s.RailAt(nowMs) : new Vector3(n.X, n.Y, n.Z);
 				Color32 c = TypeColor(n.Type);
@@ -225,7 +244,7 @@ namespace Ugcc
 			}
 
 			// the hit effects: the chart's own, under the marks (their own mesh)
-			if (Effects != null) Effects.Build(s, nowMs, right, up, MarkR);
+			if (Effects != null) Effects.Build(s, nowMs, right, up);
 
 			// the rider
 			Vector3 av = s.RailAt(nowMs);
@@ -252,10 +271,9 @@ namespace Ugcc
 			if (h == int.MinValue) h = m.TimeMs - s.JudgeOffsetMs;
 			float p = (nowMs - h) / 50f;
 			if (p < 0f || p >= 1f || n.IsAdlib) return;
-			int anchorEnd = n.Type == NoteType.SlideHold ? n.EndMs : n.TimeMs + 154;
-			Vector3 at = n.Type == NoteType.SlideHold || nowMs > anchorEnd ? s.RailAt(anchorEnd) : new Vector3(n.X, n.Y, n.Z);
+			Vector3 at = n.Type == NoteType.SlideHold ? s.RailAt(n.EndMs) : new Vector3(n.X, n.Y, n.Z);
 			float th = (float.IsNaN(n.ThetaDeg) ? n.DirDeg : n.ThetaDeg) * Mathf.Deg2Rad;
-			at += (right * Mathf.Sin(th) + up * Mathf.Cos(th)) * (128f * HitEffects.TexelWorld(MarkR) * p);
+			at += (right * Mathf.Sin(th) + up * Mathf.Cos(th)) * (128f * HitEffects.TexelWorld * p);
 			float r = MarkRadius(n.Type);
 			Color32 c = TypeColor(n.Type);
 			if (Theme.Outline) Quad(at, r * OutlineScale, TypeArt(n.Type), COutline, 0f, false);

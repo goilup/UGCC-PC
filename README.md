@@ -31,8 +31,8 @@ The game folder is chosen with Windows' folder dialog (Browse...) or typed.
 
 | Where | Keys | Pad |
 | --- | --- | --- |
-| SELECT MUSIC | ↑↓ or W S song, ←→ or A D sort (new, genre, level, title, artist, score, plays, favourites, random), Enter / Space / F / J decide or fold a folder, / or Ctrl+F (or a click on the box) search -- type, Enter done, Esc clears; Ctrl+D favourite, Tab autoplay, O options, F2 chart set, Esc title | d-pad, LB/RB sort, A decide, Y favourite, X autoplay, B back, View options |
-| SELECT MODE | ↑↓ or W S difficulty, ←→ or A D chart set (Wai Wai Party), Tab autoplay, Enter / F / J start, O options, Esc back | d-pad, A, X, B |
+| SELECT MUSIC | ↑↓ or W S song, Shift+↑↓ (or Q E) folder to folder, ←→ or A D sort (new, genre, level, title, artist, score, plays, favourites, random), Enter / Space / F / J decide or open / close a folder (folders start closed, one open at a time), Esc close the folder you are in (else back to the title), / or Ctrl+F (or a click on the box) search -- type, Enter done, Esc clears; Ctrl+D favourite, Tab autoplay, O options, F2 chart set | d-pad, LT/RT folder to folder, LB/RB sort, A decide, Y favourite, X autoplay, B close the folder / back, View options |
+| SELECT MODE | ←→ or A D tabs (DIFFICULTY, ITEM, SKIN: the hit effects' pictures, SOUND: the hit sounds), ↑↓ or W S choose in the tab, Enter / F / J start (from any tab), F2 chart set (Wai Wai Party), Tab autoplay, O options, Esc back | d-pad, LB/RB chart set, A, X, B |
 | Play | left hand F / Space + W A S D, right hand J / Enter + arrows (rebindable), Esc pause | sticks / d-pad, shoulders / triggers / A B |
 | Anywhere | F1 screen mode (1:1, 9:16, free), F3 timing info | |
 
@@ -46,6 +46,11 @@ The hit effects are the chart's own: each mark names the effect it plays
 shows a grey puff and held marks throw sparks ([docs/hit-effects.md](docs/hit-effects.md)).
 Options -> Display -> "Hit effects" draws them with the game's pictures (each
 song's effect skin, BASIC, FLOWER ..., or one picked for all) or the skin's.
+
+**Items** are picked on SELECT MODE's ITEM tab as in the games: the arcade's
+one item a play (SAFE, EASY TARGET, MIRROR, HIDDEN, SUDDEN, JUST, STEALTH ...),
+or Wai Wai Party's one item plus any of its free on / off ones; what each does
+is read from the game's code ([docs/items.md](docs/items.md)).
 
 **Skins** change the menus' colours, fonts, background and logo, the marks'
 colours, size and pictures, the hit effects' pictures and the hit sounds: a

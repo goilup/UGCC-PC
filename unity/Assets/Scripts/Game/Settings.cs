@@ -34,6 +34,11 @@ namespace Ugcc
 		public int hitSounds = 0;              // 0 the game's own (the arcade's hit track, Wai Wai Party's set), 1 UGCC's synthesized ones
 		public string skin = "";               // the skin (a folder under Skins; "" = the built-in look)
 		public int hitEffects = 0;             // 0 the game's pictures (the song's effect skin), 1 the skin's (UGCC's drawn ones or its effects/*.png), 2 none
+		public int seSet = 0;                  // Wai Wai Party's hit sound set: 0 each song's own, 1..8 GAME, DRUM ... DARIUS
+		public int item = 0;                   // the play item: the arcade's one, Wai Wai Party's slot item (boot/item.dat ids; 0 none)
+		public int itemToggles = 0;            // Wai Wai Party's on / off items, a bit per id (MIRROR, NO WAY, REVERSE, HIDDEN, SUDDEN, JUST, STEALTH)
+		public bool autoSongPlayback = false;  // the marks' sounds at their times, however the player plays (Wai Wai Party's option; the MUSIC PLAYER item)
+		public bool showGameInfo = true;       // the score, gauge and judgements on the play (off: the NO INFO item)
 		public int fxSkin = 0;                 // which of the game's effect skins: 0 each song's own, else a boot/skin.dat id (1 BASIC ...)
 
 		static string FilePath { get { return Path.Combine(Application.persistentDataPath, "settings.json"); } }

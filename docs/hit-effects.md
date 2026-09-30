@@ -10,9 +10,8 @@ The rules are the games' own, read from Wai Wai Party 2.12's code (`main`;
 the mark renderer `0x73990`, the objects' creator `0x68c40`, the per-frame
 update `0x847f0`; addresses below) and from the data of both games
 (`effect.dat` is byte-identical in the arcade and Wai Wai Party). They were
-not yet compared frame by frame with a recording; the looping of the
-single burst and the jump of its anchor (1.2) are the first things to
-check against one.
+then compared with the arcade recording of a PERFECT Play merrily EXTRA
+(section 5), which settled the size, the anchor and the lifetime.
 
 ## 1. What plays, and where
 
@@ -46,12 +45,17 @@ colours. The hit effect is:
 
 ### 1.2 Where
 
-At the mark's point on the rail; once the mark's window (or hold) has
-ended, at the rail's point at that end (0x7542c). World size: texels x
-0.025 x the mark scale (1.5 at the default target size) -- a HIT's head is
-32 texels, list 14's bursts 128: four times a mark. Camera-facing, drawn
-under the marks, **never fogged** (the play draw turns the fog off before
-any effect layer, 0x6f654).
+At the mark's point on the rail, for its whole life -- the recording shows
+no move to the window's end (the code's 0x7542c jump did not show). A
+sustained mark's effect, once past its end, at the rail's point there; a
+SLIDE HOLD's at its end. World size: texels x **0.025** x the mark scale S
+(Wai Wai Party's target size option: 1.0, 1.5 or 2.0; 1.0 is the default
+and what the arcade recording shows) -- list 14's bursts are 3.2 units
+across, a SLIDE's head flies 3.2 units. UGCC draws its marks larger than
+the games do; the effects keep the games' size regardless. Camera-facing,
+drawn under the marks, **never fogged** (the play draw turns the fog off
+before any effect layer, 0x6f654). Every effect is cleared as the end's
+banner (PERFECT, FULL CHAIN ...) comes up.
 
 ## 2. The clips
 
@@ -105,7 +109,29 @@ FIREWORKS skin4 ...; the same in both games; the core: `UgccSong.fx_skin`,
 streak (19), a star (20) and a burst into a star (21); other skins replace
 14..17 with their theme (flowers, hearts, notes ...).
 
-UGCC plays either those pictures (Options -> Display -> Hit effects: the
-game's pictures; Effect skin: each song's own or one for all) or its own,
-drawn by `FxArt.cs` in BASIC's manner, which a skin can replace
-(`effects/*.png`, [skins.md](skins.md)).
+UGCC plays either those pictures (SELECT MODE's SKIN tab, or Options ->
+Display -> Hit effects: the game's pictures; Effect skin: each song's own
+or one for all) or its own, drawn by `FxArt.cs` in BASIC's manner, which a
+skin can replace (`effects/*.png`, [skins.md](skins.md)).
+
+## 5. Checked against the arcade recording
+
+A PERFECT run of Play merrily EXTRA (effect skin BASIC), synchronised by the
+stage's chart-timed flashes (video frame n = song ms (n - 974) x 16.667; the
+chart's camera reproduces the arcade's view, 52.1 px per world unit at 5.5
+s):
+
+* **Size**: a SLIDE's head flies 166.7 px = 3.20 units = 128 x 0.025; a
+  CRITICAL's outer ring (list 15) is 2.70 units = 108 texels at 0.025,
+  as drawn in the art. S = 1.
+* **Blend**: the sheet is straight alpha (the ring lines near-opaque, 5-16 %
+  of a cell covered); Wai Wai Party's render state 3 (element mode 0) is
+  SrcAlpha / OneMinusSrcAlpha, state 4 (mode 1) SrcAlpha / One (the state
+  builder 0x1e7eb0). The recording's orange rings stay orange over the
+  white stage flash at 127.9 s: alpha, not added.
+* **Lifetime**: the SLIDE rings of the marks at 66.667 and 66.833 s loop
+  until about 68.13 and 68.30 s (the model: 68.154, 68.320).
+* **Anchor**: the first SLIDE's ring stays at its own rail point past its
+  window's end.
+* Notes flagged with bit 0 (not only bit 1) are AD-LIBs: hidden, and
+  labelled AD-LIB when hit (the games' `flags != 0`).

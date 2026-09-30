@@ -49,7 +49,7 @@ namespace Ugcc.Core
 		// over sprite list FxList, tinted FxRgba; a held mark throws SparkClip / SparkList sparks
 		public short FxList, FxClip, FxDir, SparkList, SparkClip, Reserved;
 		public uint Rgba, FxRgba;        // 0xRRGGBBAA
-		public bool IsAdlib { get { return (Flags & 2) != 0; } }
+		public bool IsAdlib { get { return Flags != 0; } }      // any flag: an AD-LIB (the games: flags != 0; bit 1 on most, bit 0 on a few)
 	}
 
 	[StructLayout(LayoutKind.Sequential)]

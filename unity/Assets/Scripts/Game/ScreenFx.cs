@@ -26,6 +26,7 @@ namespace Ugcc
 		public struct View
 		{
 			public float W, H;             // the play viewport, pixels
+			public float FlipX, FlipY;     // -1: mirrored (MIRROR, REVERSE: the play field's 2D layer too); 0 is taken as 1
 			public Vector2 RailDir;        // kind 3: the rail's travel over the last half beat, view space (x right, y up), unit; zero = none
 			public float TMs;              // the song time, whole ms
 			public float BeatMs;           // a beat's length
@@ -93,6 +94,8 @@ namespace Ugcc
 		{
 			// frame offset -> viewport pixels (y up) -> clip space
 			float x = g.x * scale, y = -g.y * scale;
+			if (v.FlipX < 0f) x = -x;
+			if (v.FlipY < 0f) y = -y;
 			return new Vector3(x / v.W * 2f, y / v.H * 2f, 0f);
 		}
 

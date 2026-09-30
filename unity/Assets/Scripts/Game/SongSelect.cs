@@ -1,10 +1,13 @@
 // SongSelect.cs -- SELECT MUSIC, after the arcade's: sort tabs across the top
 // (new, genre, level, title, artist, score, play count, favourites, random),
-// the songs in folders under light-blue headers (Enter folds one), each row
-// a pink bar with the jacket, the title and a rank badge per chart, and the
-// chosen song's card beside the list (below it on a tall screen) with its
-// charts' levels, high scores, clears and ranks.  Typing searches the titles,
-// artists and readings; Ctrl+D (a pad's Y) marks a favourite.
+// the songs in folders under light-blue headers -- closed to begin with, one
+// open at a time (Enter opens or closes one, Esc / B closes the one you are
+// in, Shift+up / down and Q / E jump folder to folder) -- each row a pink bar
+// with the jacket, the title and a square per chart with its level (in the
+// difficulty's colour) and rank, and the chosen song's card beside the list
+// (below it on a tall screen) with its charts' levels, high scores, clears
+// and ranks.  Typing searches the titles, artists and readings (every folder
+// open); Ctrl+D (a pad's Y) marks a favourite.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -40,7 +43,8 @@ namespace Ugcc
 		Records rec;
 		Settings st;
 		readonly List<Entry> entries = new List<Entry>();
-		readonly HashSet<string> folded = new HashSet<string>();
+		string openFolder;                    // the one folder open (null: all closed), as the arcade's
+		string songFolder;                    // (Rebuild) the folder the chosen song is in
 		int sel, songSel = -1;
 		string query = "";
 		float scroll, repeatAt;
@@ -55,9 +59,10 @@ namespace Ugcc
 
 		public void Open(Game g, Records r, Settings s, int song)
 		{
-			game = g;
 			rec = r;
 			st = s;
+			if (game != g) openFolder = null;
+			game = g;
 			songSel = Mathf.Clamp(song, 0, g.Songs.Length - 1);
 			Rebuild();
 			scroll = Mathf.Max(0, sel - 4);
@@ -121,9 +126,23 @@ namespace Ugcc
 			return c != 0 ? c : a.CompareTo(b);
 		}
 
+		/// <summary>Whether folder f shows its songs: the open one, or all while searching.</summary>
+		bool IsOpen(string f) { return query.Length > 0 || f == openFolder; }
+
+		/// <summary>The chart of the chosen song that a LEVEL folder stands for: the last played difficulty's.</summary>
+		int PreferredSlot(Song s)
+		{
+			int style = s.Info.HasStyle(Style) ? Style : (s.Info.HasStyle(0) ? 0 : 1);
+			int slot = style * 4 + Mathf.Clamp(st.lastDifficulty, 0, 3);
+			if (s.Info.HasChart(slot)) return slot;
+			for (int d = 3; d >= 0; d--) if (s.Info.HasChart(style * 4 + d)) return style * 4 + d;
+			return -1;
+		}
+
 		void Rebuild()
 		{
 			entries.Clear();
+			songFolder = null;
 			List<int> songs = new List<int>();
 			for (int i = 0; i < game.Songs.Length; i++) {
 				Song s = game.Songs[i];
@@ -172,9 +191,12 @@ namespace Ugcc
 				Flat(songs);
 				break;
 			}
-			// keep the song that was chosen
+			// keep the song that was chosen (in a LEVEL folder: its chart there), else its folder's header
 			sel = -1;
+			int want = songSel >= 0 && songSel < game.Songs.Length && Mode == Sort.Level ? PreferredSlot(game.Songs[songSel]) : -1;
+			for (int k = 0; k < entries.Count && sel < 0; k++) if (entries[k].Kind == 0 && entries[k].Song == songSel && (want < 0 || entries[k].Slot == want)) sel = k;
 			for (int k = 0; k < entries.Count && sel < 0; k++) if (entries[k].Kind == 0 && entries[k].Song == songSel) sel = k;
+			for (int k = 0; k < entries.Count && sel < 0 && songFolder != null; k++) if (entries[k].Kind == 1 && entries[k].Folder == songFolder) sel = k;
 			if (sel < 0) {
 				for (int k = 0; k < entries.Count && sel < 0; k++) if (entries[k].Kind != 1) sel = k;
 				if (sel < 0) sel = 0;
@@ -187,7 +209,7 @@ namespace Ugcc
 			foreach (int i in songs) entries.Add(new Entry { Kind = 0, Song = i, Slot = -1 });
 		}
 
-		/// <summary>Folders by `group` (a sort key), named by `name`; folded ones keep only their header.</summary>
+		/// <summary>Folders by `group` (a sort key), named by `name`; a closed one keeps only its header.</summary>
 		void Grouped(List<int> songs, Func<int, string> group, Func<string, string> name)
 		{
 			SortedDictionary<string, List<int>> by = new SortedDictionary<string, List<int>>(StringComparer.Ordinal);
@@ -200,7 +222,8 @@ namespace Ugcc
 			foreach (KeyValuePair<string, List<int>> kv in by) {
 				string f = name(kv.Key);
 				entries.Add(new Entry { Kind = 1, Song = -1, Slot = -1, Folder = f, Count = kv.Value.Count });
-				if (folded.Contains(Mode + "/" + f) && query.Length == 0) continue;
+				if (songFolder == null && kv.Value.Contains(songSel)) songFolder = f;
+				if (!IsOpen(f)) continue;
 				foreach (int i in kv.Value) entries.Add(new Entry { Kind = 0, Song = i, Slot = -1, Folder = f });
 			}
 		}
@@ -221,10 +244,12 @@ namespace Ugcc
 					l.Add(new Entry { Kind = 0, Song = i, Slot = slot });
 				}
 			}
+			int want = songSel >= 0 && songSel < game.Songs.Length ? PreferredSlot(game.Songs[songSel]) : -1;
 			foreach (KeyValuePair<int, List<Entry>> kv in by) {
 				string f = "LEVEL " + kv.Key;
 				entries.Add(new Entry { Kind = 1, Song = -1, Slot = -1, Folder = f, Count = kv.Value.Count });
-				if (folded.Contains(Mode + "/" + f) && query.Length == 0) continue;
+				foreach (Entry e in kv.Value) if (e.Song == songSel && (songFolder == null || e.Slot == want)) songFolder = f;
+				if (!IsOpen(f)) continue;
 				foreach (Entry e in kv.Value) { Entry x = e; x.Folder = f; entries.Add(x); }
 			}
 		}
@@ -237,27 +262,48 @@ namespace Ugcc
 		/// <summary>(The autotest) a sort and a search as a player would set them.</summary>
 		public void Set(Sort sort, string search)
 		{
-			st.sortMode = (int)sort;
 			query = search ?? "";
-			Rebuild();
+			SetMode((int)sort);
 		}
 
-		void SetSort(int d)
+		/// <summary>Another sort: its folders all closed, the cursor on the chosen song's folder.</summary>
+		void SetMode(int m)
 		{
-			st.sortMode = ((int)Mode + d + (int)Sort.Count) % (int)Sort.Count;
+			st.sortMode = ((m % (int)Sort.Count) + (int)Sort.Count) % (int)Sort.Count;
+			openFolder = null;
 			Rebuild();
 		}
 
+		void SetSort(int d) { SetMode((int)Mode + d); }
+
+		/// <summary>Open a folder (closing the one that was open), or close it if it is the open one.</summary>
 		void Fold(int k)
 		{
 			Entry e = entries[k];
-			string key = Mode + "/" + e.Folder;
-			if (!folded.Remove(key)) folded.Add(key);
+			openFolder = openFolder == e.Folder ? null : e.Folder;
 			int keep = songSel;
 			Rebuild();
 			// stay on the header
 			for (int i = 0; i < entries.Count; i++) if (entries[i].Kind == 1 && entries[i].Folder == e.Folder) { sel = i; break; }
 			songSel = keep;
+		}
+
+		/// <summary>(The autotest) open the chosen song's folder and put the cursor on the song.</summary>
+		public void OpenSongFolder()
+		{
+			if (songFolder == null) return;
+			openFolder = songFolder;
+			Rebuild();
+		}
+
+		/// <summary>Close the folder the cursor is in (the cursor to its header); false if it is in none.</summary>
+		bool CloseFolder()
+		{
+			if (query.Length > 0 || sel < 0 || sel >= entries.Count || entries[sel].Kind != 0) return false;
+			string f = entries[sel].Folder;
+			if (string.IsNullOrEmpty(f) || f != openFolder) return false;
+			for (int i = sel; i >= 0; i--) if (entries[i].Kind == 1 && entries[i].Folder == f) { Fold(i); return true; }
+			return false;
 		}
 
 		void Activate(int k)
@@ -283,6 +329,8 @@ namespace Ugcc
 			sel = Mathf.Clamp(sel + d, 0, entries.Count - 1);
 			SyncSong();
 		}
+
+		void Step(int d, bool byFolder) { if (byFolder) Page(d); else Move(d); }
 
 		/// <summary>Jump to the previous / next folder header (or 10 rows).</summary>
 		void Page(int d)
@@ -317,7 +365,7 @@ namespace Ugcc
 		{
 			if (game == null) return;
 			int v = 0, tab = 0;
-			bool go = false, fav = false;
+			bool go = false, fav = false, byFolder = false;
 			if (kb != null && searching) {
 				// the box has the keys: typing edits, the arrows still move through the results
 				bool ctrl = kb.ctrlKey.isPressed;
@@ -328,6 +376,7 @@ namespace Ugcc
 				if (kb.escapeKey.wasPressedThisFrame) { query = ""; Rebuild(); Search(false); }
 			} else if (kb != null) {
 				bool ctrl = kb.ctrlKey.isPressed;
+				byFolder = kb.shiftKey.isPressed;                     // Shift + up / down: folder to folder
 				if (kb.upArrowKey.isPressed || kb.wKey.isPressed) v = -1;
 				if (kb.downArrowKey.isPressed || kb.sKey.isPressed) v = 1;
 				if (kb.leftArrowKey.wasPressedThisFrame || kb.aKey.wasPressedThisFrame) tab = -1;
@@ -342,7 +391,7 @@ namespace Ugcc
 				if (kb.backspaceKey.wasPressedThisFrame && query.Length > 0) { query = query.Substring(0, query.Length - 1); Rebuild(); }
 				if (kb.escapeKey.wasPressedThisFrame) {
 					if (query.Length > 0) { query = ""; Rebuild(); }
-					else if (Back != null) Back();
+					else if (!CloseFolder() && Back != null) Back();
 				}
 				if ((ctrl && kb.fKey.wasPressedThisFrame) || kb.slashKey.wasPressedThisFrame) Search(true);
 				if (ctrl && kb.dKey.wasPressedThisFrame) fav = true;
@@ -360,14 +409,14 @@ namespace Ugcc
 				if (pad.buttonNorth.wasPressedThisFrame) fav = true;
 				if (pad.buttonEast.wasPressedThisFrame) {
 					if (query.Length > 0) { query = ""; Rebuild(); }
-					else if (Back != null) Back();
+					else if (!CloseFolder() && Back != null) Back();
 				}
 				if (pad.selectButton.wasPressedThisFrame && Options != null) Options();
 			}
 			float now = Time.unscaledTime;
 			if (v != 0) {
-				if (v != repeatDir) { Move(v); repeatDir = v; repeatAt = now + 0.35f; }
-				else if (now >= repeatAt) { Move(v); repeatAt = now + 0.055f; }
+				if (v != repeatDir) { Step(v, byFolder); repeatDir = v; repeatAt = now + 0.35f; }
+				else if (now >= repeatAt) { Step(v, byFolder); repeatAt = now + (byFolder ? 0.12f : 0.055f); }
 			} else {
 				repeatDir = 0;
 			}
@@ -401,7 +450,7 @@ namespace Ugcc
 				else Ui.Hex(r, 16 * u, Theme.TabOffTop, Theme.TabOffBottom);
 				Ui.Fit(new Rect(r.x + 14 * u, r.y, r.width - 28 * u, r.height), (on ? "« " : "") + SortNames[i] + (on ? " »" : ""), 20 * u,
 				       on ? Theme.TabOnText : Theme.TabOffText, TextAnchor.MiddleCenter, true);
-				if (GUI.Button(r, GUIContent.none, GUIStyle.none)) { st.sortMode = i; Rebuild(); }
+				if (GUI.Button(r, GUIContent.none, GUIStyle.none) && i != (int)Mode) SetMode(i);
 			}
 			Rect sr = tall ? new Rect(30 * u, ty + th + 12 * u, searchW, 46 * u) : new Rect(W - searchW - 30 * u, ty, searchW, th);
 			if (searching) Ui.Fill(new Rect(sr.x - 3 * u, sr.y - 3 * u, sr.width + 6 * u, sr.height + 6 * u), Theme.A(Theme.Accent, 0.35f));
@@ -434,7 +483,7 @@ namespace Ugcc
 			string count = query.Length > 0 ? found + (found == 1 ? " song" : " songs") + " found" : "";
 			Ui.HelpBar("Choose a song to play." + (count.Length > 0 ? "   (" + count + ")" : "") + (Status.Length > 0 ? "      " + Status : ""),
 				searching ? "Type to search titles, artists and readings   ↑↓ move through the results   Enter done   Esc clear"
-				          : "↑↓ / W S select   ←→ / A D sort   Enter / F / J decide, fold   / or Ctrl+F search   Ctrl+D favourite   Tab autoplay   O options   Esc back", u);
+				          : "↑↓ W S select   Shift+↑↓ folder to folder   ←→ A D sort   Enter F J decide / open   Esc close / back   / search   Ctrl+D favourite   Tab autoplay   O options", u);
 		}
 
 		void DrawList(Rect area, float u, float dt)
@@ -478,8 +527,8 @@ namespace Ugcc
 			Rect b = new Rect(g.x, g.y + 8 * u, g.width * 0.8f, g.height - 16 * u);
 			Ui.HGrad(b, Theme.FolderLeft, Theme.FolderRight);
 			if (on) Ui.Frame(b, Ui.Orange, 3f * u);
-			bool isFolded = folded.Contains(Mode + "/" + e.Folder);
-			Ui.Text(new Rect(r.x + 18 * u, r.y, r.width, r.height), (isFolded ? "▶ " : "▼ ") + e.Folder + "   (" + e.Count + ")", 26 * u, Theme.FolderText,
+			bool isOpen = IsOpen(e.Folder);
+			Ui.Text(new Rect(r.x + 18 * u, r.y, r.width, r.height), (isOpen ? "▼ " : "▶ ") + e.Folder + "   (" + e.Count + ")", 26 * u, Theme.FolderText,
 			        TextAnchor.MiddleLeft, true, 1.5f * u, Theme.FolderTextRim);
 		}
 
@@ -505,23 +554,22 @@ namespace Ugcc
 			float js = r.height - 10 * u;
 			Jackets.Draw(new Rect(g.x + 5 * u, g.y + 5 * u, js, js), s);
 
-			// the badges from the right: a rank per chart (or the one chart of a LEVEL folder)
+			// the squares from the right: each chart's level in its difficulty's colour, with its rank
+			// (or the one chart of a LEVEL folder)
 			int style = s.Info.HasStyle(Style) ? Style : (s.Info.HasStyle(0) ? 0 : 1);
-			float bs = r.height - 22 * u, bx = r.xMax - 10 * u;
+			float bs = r.height - 18 * u, bx = r.xMax - 10 * u;
 			for (int d = 3; d >= 0; d--) {
 				int slot = style * 4 + d;
 				if (e.Slot >= 0 && slot != e.Slot) continue;
 				if (!s.Info.HasChart(slot)) continue;
 				bx -= bs + 4 * u;
 				ChartRecord cr = rec.Get(game, s, slot);
-				Rect br = new Rect(bx, r.y + 11 * u, bs, bs);
-				Ui.RankBadge(br, cr != null ? Records.Rank(cr.score) : "", u);
-				Ui.Fill(new Rect(br.x, br.yMax - 3 * u, br.width, 3 * u), Ui.DiffColor(d));
+				LevelSquare(new Rect(bx, r.y + 9 * u, bs, bs), d, s.Info.Level(slot), cr != null ? Records.Rank(cr.score) : "", u);
 			}
 			if (e.Slot >= 0) {
-				Rect dr = new Rect(bx - 140 * u, r.y + 12 * u, 132 * u, r.height - 24 * u);
+				Rect dr = new Rect(bx - 116 * u, r.y + 12 * u, 108 * u, r.height - 24 * u);
 				Ui.Slant(dr, 10 * u, Ui.DiffColor(e.Slot & 3), Color.Lerp(Ui.DiffColor(e.Slot & 3), Color.white, 0.5f));
-				Ui.Fit(dr, DiffName(e.Slot) + " " + s.Info.Level(e.Slot), 20 * u, Ui.Ink, TextAnchor.MiddleCenter, true);
+				Ui.Fit(dr, DiffName(e.Slot), 20 * u, Ui.Ink, TextAnchor.MiddleCenter, true);          // (the level is in its square)
 				bx = dr.x;
 			}
 			if (rec.IsFavorite(game, s)) {
@@ -535,6 +583,21 @@ namespace Ugcc
 				Ui.Fill(xr, Theme.BadgeTop);
 				Ui.Text(xr, style == 0 && game.Info.Kind == GameKind.WaiWaiParty ? "MASTER" : "EXTRA", 12 * u, Theme.BadgeText, TextAnchor.MiddleCenter, true);
 			}
+		}
+
+		/// <summary>A chart's square: its level on its difficulty's colour, its rank in the corner.</summary>
+		static void LevelSquare(Rect r, int d, int level, string rank, float u)
+		{
+			Color dc = Ui.DiffColor(d);
+			Ui.VGrad(r, Color.Lerp(dc, Color.white, 0.35f), Color.Lerp(dc, Color.black, 0.18f));
+			Ui.Frame(r, Theme.BadgeFrame, Mathf.Max(1f, 1.5f * u));
+			float h = r.height * (level >= 10 ? 0.5f : 0.58f);
+			float cx = r.x + r.width * (rank.Length > 0 ? 0.42f : 0.5f), cy = r.y + r.height * 0.5f;
+			DotFont.Draw(cx + h * 0.07f, cy + h * 0.07f, h, level.ToString(), Theme.TextShadow, DotFont.Style.Blocks, TextAnchor.MiddleCenter);
+			DotFont.Draw(cx, cy, h, level.ToString(), Theme.PanelText, DotFont.Style.Blocks, TextAnchor.MiddleCenter);
+			if (rank.Length > 0)
+				Ui.Text(new Rect(r.x + r.width * 0.5f, r.y + r.height * 0.52f, r.width * 0.5f, r.height * 0.46f), rank, r.height * 0.3f, Theme.Rank,
+				        TextAnchor.MiddleCenter, true, 1.2f * u, Theme.RankRim);
 		}
 
 		public string DiffName(int slot)
@@ -560,7 +623,7 @@ namespace Ugcc
 			if (folder) {
 				Entry e = entries[sel];
 				Ui.Shadowed(new Rect(c.x, c.y, c.width, c.height * 0.5f), e.Folder, 56 * u, Theme.RowText, TextAnchor.LowerCenter, true);
-				Ui.Text(new Rect(c.x, c.y + c.height * 0.5f, c.width, 60 * u), e.Count + " songs   ·   Enter " + (folded.Contains(Mode + "/" + e.Folder) ? "opens" : "folds") + " it",
+				Ui.Text(new Rect(c.x, c.y + c.height * 0.5f, c.width, 60 * u), e.Count + (e.Count == 1 ? " song" : " songs") + "   ·   Enter " + (IsOpen(e.Folder) ? "closes" : "opens") + " it",
 				        26 * u, Ui.Ink, TextAnchor.MiddleCenter);
 				return;
 			}

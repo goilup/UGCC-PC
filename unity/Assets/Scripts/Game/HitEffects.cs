@@ -92,9 +92,12 @@ namespace Ugcc
 			return m;
 		}
 
-		/// <summary>World units per texel of the games' sprites, for marks of half-size markR (the
-		/// games' HIT head is 32 texels across).</summary>
-		public static float TexelWorld(float markR) { return markR / 16f; }
+		/// <summary>World units per texel of the effects: the games' 0.025 x the mark scale S (1 at the
+		/// default target size; measured on the arcade recording: a SLIDE's head flies 128 texels = 3.2
+		/// units, a CRITICAL's outer ring is 2.7 units) x the skin's EffectScale.  Not tied to UGCC's
+		/// marks, which are drawn larger than the games'.</summary>
+		public static float TexelWorld { get { return 0.025f * MarkScale * Theme.EffectScale; } }
+		const float MarkScale = 1f;
 
 		static bool Sustained(int type)
 		{
@@ -107,14 +110,16 @@ namespace Ugcc
 
 		// ---- the frame --------------------------------------------------------------------------------
 
-		public void Build(PlaySession s, int nowMs, Vector3 viewRight, Vector3 viewUp, float markR)
+		public void Build(PlaySession s, int nowMs, Vector3 viewRight, Vector3 viewUp)
 		{
 			pos.Clear(); col.Clear(); uv.Clear(); triA.Clear(); triB.Clear(); triC.Clear();
 			right = viewRight;
 			up = viewUp;
 			Drawn = 0;
-			float texel = TexelWorld(markR) * Theme.EffectScale;
-			float sparkTexel = texel * (0.025f / 0.0375f);          // the sparks are drawn at 0.025 a texel, the rest 0.025 x the mark scale 1.5
+			float texel = TexelWorld;
+			float sparkTexel = 0.025f * Theme.EffectScale;           // the sparks: 0.025 a texel, no mark scale
+			// the games clear every effect as the end's banner (PERFECT, CLEAR ...) comes up
+			bool ended = !double.IsNaN(s.Done.Born) && s.NowSeconds >= s.Done.Born;
 
 			// the marks whose effects may be alive: from the first that has not vanished to those about to be judged
 			int lo = 0, hi = s.NoteIndexAfter(nowMs + 250);
@@ -133,8 +138,8 @@ namespace Ugcc
 				int i = lo + k;
 				Note n = s.Notes[i];
 				MarkState m = marks[k];
-				if (Sustained(n.Type) && n.SparkClip >= 0 && n.SparkList >= 0) Sparks(s, i, n, m, nowMs, sparkTexel);
-				if (!m.Judged) continue;
+				if (Sustained(n.Type) && n.SparkClip >= 0 && n.SparkList >= 0) Sparks(s, i, n, m, nowMs, sparkTexel, ended);
+				if (!m.Judged || ended) continue;
 				if (judgedAt[i] == Unknown) {
 					judgedAt[i] = m.TimeMs - s.JudgeOffsetMs;
 					dirs[i] = Direction(s, i, n.FxDir, judgedAt[i]);
@@ -143,10 +148,9 @@ namespace Ugcc
 				if (nowMs < h || nowMs >= n.VanishMs) continue;
 				float beat = 60000f / Mathf.Max(1, s.Chart.BpmAt(n.TimeMs));
 				float fade = Mathf.Clamp01((n.VanishMs - nowMs) / (beat * 0.5f));
-				// where: the mark's point, jumping to where the rail is at its window's end once that passes
-				// (a sustained mark: its end); a SLIDE HOLD at its end
-				int anchorEnd = Sustained(n.Type) ? n.EndMs : n.TimeMs + 120 + (n.Type == NoteType.Slide ? 34 : 0);
-				Vector3 p = n.Type == NoteType.SlideHold || nowMs > anchorEnd ? s.RailAt(anchorEnd) : new Vector3(n.X, n.Y, n.Z);
+				// where: the mark's point (it stays there -- the recording shows no jump to the window's end);
+				// a sustained mark's, once past its end, where the rail is at its end; a SLIDE HOLD's at its end
+				Vector3 p = n.Type == NoteType.SlideHold || (Sustained(n.Type) && nowMs > n.EndMs) ? s.RailAt(n.EndMs) : new Vector3(n.X, n.Y, n.Z);
 				float e = nowMs - h - FrameMs;                       // the judging frame itself shows nothing yet
 
 				if (m.Result != Judgement.Miss) {
@@ -276,7 +280,7 @@ namespace Ugcc
 
 		// ---- the sparks of a held mark (docs/hit-effects.md 7) ------------------------------------------------
 
-		void Sparks(PlaySession s, int i, Note n, MarkState m, int nowMs, float texel)
+		void Sparks(PlaySession s, int i, Note n, MarkState m, int nowMs, float texel, bool ended)
 		{
 			if (!Theme.Sparks) return;
 			// the hold as seen: from the first frame it is held to its release (or its end)
@@ -287,7 +291,7 @@ namespace Ugcc
 			} else if (heldTo[i] == Still) {
 				heldTo[i] = Math.Min(nowMs, n.EndMs);
 			}
-			if (heldFrom[i] == Unknown) return;
+			if (heldFrom[i] == Unknown || ended) return;
 			int every = n.Type == NoteType.Scratch ? 6 : n.Type == NoteType.Beat ? 5 : 4;
 			float life = n.Type == NoteType.Beat ? 16f : 30f;       // (a BEAT spark: 12 frames at its rate, 0.75 at the slowest)
 			int until = heldTo[i] == Still ? nowMs : heldTo[i];

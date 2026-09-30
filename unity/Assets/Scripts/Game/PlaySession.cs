@@ -53,6 +53,9 @@ namespace Ugcc
 		public Shown Done = new Shown { Born = double.NaN };           // Result: 3 PERFECT, 2 FULL CHAIN, 1 CLEAR, 0 FAILED
 		public readonly SongClock Clock = new SongClock();
 		public readonly HitSounds Hits;
+		public readonly PlayItems.Mods Mods;          // what the items do to this play
+		public readonly Texture2D ItemIcon;           // the slot item's icon from the game's files (2d_boost/item_small, item), or null
+		double breakAt = double.NaN;                  // BREAK: the song time the play is cut at (2 s after the 10th MISS)
 
 		// diagnostics: the clock against the audio source's own position.  That position is
 		// itself stale between the mixer's updates (it only ever lags), so each second's
@@ -87,6 +90,19 @@ namespace Ugcc
 			JudgeOffsetMs = st.judgeOffsetMs;
 
 			Chart = game.LoadChart(song, slot);
+			// the items: the core's judge (SAFE, JUST, BREAK ...) and chart (EASY TARGET, ONE HAND) ones
+			Mods = PlayItems.For(game, st);
+			Native.ugcc_config_line(Native.Utf8Z("Item = " + Mods.Slot));
+			Native.ugcc_config_line(Native.Utf8Z("ItemToggles = " + Mods.Toggles));
+			if (Mods.Slot != PlayItems.None) {
+				string key = PlayItems.Keys[Mods.Slot];
+				foreach (string rel in new[] { "2d_boost/item_small/" + key + ".bntx", "2d_boost/item_small/" + key + ".dds", "2d_boost/item/" + key + ".bntx", "2d_boost/item/" + key + ".dds" }) {
+					string p = game.Find(rel);
+					if (p.Length == 0) continue;
+					ItemIcon = Jackets.LoadImage(p);
+					if (ItemIcon != null) break;
+				}
+			}
 			if (Native.ugcc_play_begin(Chart.Handle, Difficulty, autoplay ? 1 : 0) == 0) {
 				string e = Native.LastError;
 				Chart.Dispose();
@@ -101,7 +117,7 @@ namespace Ugcc
 			source.clip = clip;
 			source.volume = st.musicVolume;
 			source.loop = false;
-			Hits = new HitSounds(host, game, song, slot, st.hitVolume, st.hitSounds == 1, Notes, Duals, endMs, Chart.BpmAt);
+			Hits = new HitSounds(host, game, song, slot, st.hitVolume, st.hitSounds == 1, st.seSet, Notes, Duals, endMs, Chart.BpmAt, Mods.AutoSe, Mods.AutoAdlibSe);
 			Clock.LatencySeconds = SongClock.DeviceLatency() + st.audioOffsetMs / 1000.0;
 			Clock.Begin(source, LeadSeconds);
 			Hits.Schedule(Clock.StartDsp, 0.0);
@@ -131,18 +147,25 @@ namespace Ugcc
 				for (int i = 0; i < input.Changes.Count; i++) {
 					PlayInput.Change ch = input.Changes[i];
 					int t = (int)Math.Floor(Clock.SongSecondsAt(ch.Real) * 1000.0) + JudgeOffsetMs;
-					Native.ugcc_play_update(t, ref ch.State);
+					CoreInput ci = Flip(ch.State);
+					Native.ugcc_play_update(t, ref ci);
 				}
 				input.Changes.Clear();
-				CoreInput cur = input.State;
+				CoreInput cur = Flip(input.State);
 				Native.ugcc_play_update(NowMs + JudgeOffsetMs, ref cur);
 			} else {
 				Native.ugcc_play_update(NowMs + JudgeOffsetMs, IntPtr.Zero);
 			}
 			DrainEvents();
 			Native.ugcc_play_state(out State);
+			Hits.Tick(NowMs);
 			Hits.OnState(State, dt);
 			ChainMarks();
+			// BREAK: the 10th MISS cuts the play 2 s later (Wai Wai Party 0x54074..0x54110)
+			if (Mods.Break && State.ItemLeft == 0) {
+				if (double.IsNaN(breakAt)) breakAt = NowSeconds + 2.0;
+				else if (NowSeconds >= breakAt) { Finish(); return; }
+			}
 
 			if (source.isPlaying && clip != null && Time.realtimeSinceStartupAsDouble >= driftFrom) {
 				double audio = source.timeSamples / (double)clip.frequency;
@@ -188,6 +211,24 @@ namespace Ugcc
 				}
 			}
 		}
+
+		/// <summary>The stick as the judge sees it under MIRROR / REVERSE: the picture is flipped, so the
+		/// direction pushed (as seen) is mapped back to the chart's (Wai Wai Party's digit tables
+		/// 0x4f8670: 1-3, 4-6, 7-9 swapped; 0x4f8698: d -> 10 - d).</summary>
+		CoreInput Flip(CoreInput i)
+		{
+			if (Mods.Mirror) {
+				if (i.DirValid0 != 0) i.DirDeg0 = (360f - i.DirDeg0) % 360f;
+				if (i.DirValid1 != 0) i.DirDeg1 = (360f - i.DirDeg1) % 360f;
+			} else if (Mods.Reverse) {
+				if (i.DirValid0 != 0) i.DirDeg0 = (i.DirDeg0 + 180f) % 360f;
+				if (i.DirValid1 != 0) i.DirDeg1 = (i.DirDeg1 + 180f) % 360f;
+			}
+			return i;
+		}
+
+		/// <summary>BREAK's end is coming (the song is being cut).</summary>
+		public bool Breaking { get { return !double.IsNaN(breakAt); } }
 
 		/// <summary>FEVER / TRANCE as the chain's multiplier steps up (score.c: chain &gt; 9 x2, &gt; 99 x4),
 		/// the chain's hundreds, and the end once every mark is judged.</summary>
@@ -287,6 +328,7 @@ namespace Ugcc
 			source.clip = null;
 			if (clip != null) UnityEngine.Object.Destroy(clip);
 			if (Chart != null) Chart.Dispose();
+			if (ItemIcon != null) UnityEngine.Object.Destroy(ItemIcon);
 		}
 	}
 }

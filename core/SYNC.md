@@ -7,10 +7,13 @@ Groove Coaster Clone"), copied on 2026-09-29 from its working tree at commit
 
 | file | from wwp3ds | UGCC changes |
 |---|---|---|
-| chart.c / chart.h | src/ | accepts `src_version` 10702 (arcade) as well as 10705; keeps the last refusal in `chart_last_reason` (ugcc_last_error); guards its own `_CRT_*` defines; `chart_load_blob` (chart_load split: the checks on an image already in memory) |
+| chart.c / chart.h | src/ | `orig_type` (items.c; freed by chart_free); accepts `src_version` 10702 (arcade) as well as 10705; keeps the last refusal in `chart_last_reason` (ugcc_last_error); guards its own `_CRT_*` defines; `chart_load_blob` (chart_load split: the checks on an image already in memory) |
 | formats.h | src/ | `WCH_SRC_VERSION_ARCADE` 10702 |
 | score.c / score.h | src/ | `score_theo_max_chain` (the existing all-GREAT simulation, exposed for the native readers) |
-| judge.c/h, render_project.c/h, config.c/h | src/ | none |
+| judge.c/h | src/ | the items (2026-09-30, UGCC docs/items.md): JUST from the Item or the on / off `ItemToggles`, applied before SAFE (so SAFE can turn JUST's MISS into a GOOD); BREAK's 10-MISS countdown (`judge_item_left`); a mark keeps the window of the chart's own type after a chart item (`Chart.orig_type`). **For wwp3ds too**: its main.c forcing autoplay for MUSIC PLAYER / PERFECT PLAYER is wrong (they only play the note sounds at the chart's times) |
+| config.c/h | src/ | `ItemToggles` (a bit per item id) |
+| render_project.c/h | src/ | none |
+| items.c/h | new | EASY TARGET / ONE HAND: the mark types converted as a play begins (Wai Wai Party's chart loader 0x4feac..0x50300) |
 | input.h, porttypes.h, formats_stage.h, item_ids.h | src/ | none |
 | input_sides.c/h | new | `input_derive_sides` copied from wwp3ds src/input.c unchanged; the autoplay (`ap_*`) with its frame counts as milliseconds |
 | src_chart.c/h | new | the native chart reader: a game's .dat / .dat.gz (+ _ext) -> the .wch image, the rules of wwp3ds tools/chart2wch.py (byte-identical on all 740 GC1EX charts, tools/test_native_reader.py) |

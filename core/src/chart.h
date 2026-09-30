@@ -28,6 +28,8 @@ typedef struct Chart {
 	                              loader's expansion (notes_owned), not into the blob. */
 	const WchNote*   dual;     /* hdr->dual_count slot-1 SLIDE records; dual[i].dual = index of the main note */
 	WchNote*         notes_owned; /* the type-6 expansion (chart_expand_type6), or NULL; freed by chart_free */
+	u8*              orig_type;   /* UGCC: after a chart item (items.c) the chart's own type of each note, whose
+	                                 judge window the mark keeps; NULL = the notes' types; freed by chart_free */
 	u32  note_count;
 	u32  dual_count;
 	u32  rail_count;

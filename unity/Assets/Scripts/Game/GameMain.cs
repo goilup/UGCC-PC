@@ -18,6 +18,7 @@
 //   -skin <name>          put this skin on for the run
 //   -exportskin <name>    write the built-in look out as the skin <name>, log its folder, then quit
 //   -effects <game|skin|none> [-fxskin <id>]   the hit effects (and the game's effect skin) for the run
+//   -item <id> [-itemtoggles <mask>]   the play item (boot/item.dat id) and Wai Wai Party's on / off ones
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -137,6 +138,8 @@ namespace Ugcc
 				else if (a == "-exportskin") atExportSkin = next;
 				else if (a == "-effects") st.hitEffects = next == "skin" ? 1 : next == "none" ? 2 : 0;
 				else if (a == "-fxskin") int.TryParse(next, out st.fxSkin);
+				else if (a == "-item") int.TryParse(next, out st.item);
+				else if (a == "-itemtoggles") int.TryParse(next, out st.itemToggles);
 				else if (a == "-shotat") {
 					foreach (string part in next.Split(',')) {
 						double sec;
@@ -460,6 +463,9 @@ namespace Ugcc
 			default:
 				m.Items.Add(MenuRow.Toggle("Autoplay", () => st.autoplay, v => st.autoplay = v));
 				m.Items.Add(MenuRow.Toggle("HOW TO PLAY before a play", () => st.howToPlay, v => st.howToPlay = v));
+				// Wai Wai Party's two options that were items (MUSIC PLAYER, NO INFO); the rest are on SELECT MODE's ITEM tab
+				m.Items.Add(MenuRow.Toggle("Auto song playback (the marks' sounds at their times)", () => st.autoSongPlayback, v => st.autoSongPlayback = v));
+				m.Items.Add(MenuRow.Toggle("Show game info (score, gauge, judgements)", () => st.showGameInfo, v => st.showGameInfo = v));
 				m.Items.Add(new MenuRow { Label = "Player name", Value = () => rec.playerName, Activate = () => {
 					nameEdit = true;
 					nameText = rec.playerName == "PLAYER" ? "" : rec.playerName;
@@ -588,7 +594,8 @@ namespace Ugcc
 		/// <summary>The screen effects' view of this frame: the viewport, the time and beat, kind 3's direction.</summary>
 		ScreenFx.View FxView(StageEnv env, Matrix4x4 view)
 		{
-			ScreenFx.View v = new ScreenFx.View { W = viewportPx.width, H = viewportPx.height, TMs = play.NowMs, BeatMs = env.BeatMs, BeatPhase = env.BeatPhase };
+			ScreenFx.View v = new ScreenFx.View { W = viewportPx.width, H = viewportPx.height, TMs = play.NowMs, BeatMs = env.BeatMs, BeatPhase = env.BeatPhase,
+			                                      FlipX = play.Mods.Mirror || play.Mods.Reverse ? -1f : 1f, FlipY = play.Mods.Reverse ? -1f : 1f };
 			// kind 3: the rail's travel over the last half beat, in view space (x right, y up; no perspective)
 			Vector3 a = view.MultiplyPoint3x4(play.RailAt(env.FxRailFromMs)), b = view.MultiplyPoint3x4(play.RailAt(env.FxRailToMs));
 			Vector2 d = new Vector2(b.x - a.x, b.y - a.y);
@@ -603,6 +610,9 @@ namespace Ugcc
 			float tw, th;
 			ViewFraming.Frame(mode, w, h, cc.FovyDeg, out vp, out tw, out th);
 			Matrix4x4 proj = ViewFraming.Projection(cc, tw, th);
+			// MIRROR: the picture mirrored left to right; REVERSE: turned upside down (clip x / xy negated, Wai Wai Party 0x842a8)
+			if (play != null && (play.Mods.Mirror || play.Mods.Reverse))
+				proj = Matrix4x4.Scale(new Vector3(-1f, play.Mods.Reverse ? -1f : 1f, 1f)) * proj;
 			cam.rect = new Rect(vp.x / w, vp.y / h, vp.width / w, vp.height / h);
 			cam.worldToCameraMatrix = view;
 			cam.projectionMatrix = proj;
@@ -1038,13 +1048,19 @@ namespace Ugcc
 				if (state == State.Select) {
 					if (atFrame == 30) Shot("00_select.png");
 					if (atFrame == 32) select.Set(SongSelect.Sort.Level, "");
+					if (atFrame == 38) select.OpenSongFolder();
 					if (atFrame == 45) Shot("00b_level.png");
 					if (atFrame == 47) select.Set(SongSelect.Sort.Title, atSong.Length > 2 ? atSong.Substring(0, 3) : "a");
 					if (atFrame == 60) Shot("00c_search.png");
 					if (atFrame == 62) select.Set(SongSelect.Sort.Genre, "");
+					if (atFrame == 63) select.OpenSongFolder();
+					if (atFrame == 68) Shot("00d_genre.png");
 					if (atFrame == 70) select.Decide(game.Songs[sel], Slot);
 				} else if (state == State.Mode) {
 					if (atFrame == 90) Shot("01_mode.png");
+					if (atFrame == 92) mode.ShowTab(1);
+					if (atFrame == 96) Shot("01b_item.png");
+					if (atFrame == 98) mode.ShowTab(0);
 					if (atFrame == 100) mode.Start(mode.Slot);
 				} else if (state == State.Groove) {
 					if (StateTime >= 0.6f && !atShot.Contains("groove")) { atShot.Add("groove"); Shot("02_groove.png"); }
@@ -1057,6 +1073,8 @@ namespace Ugcc
 					Log(stage != null ? string.Format("stage: {0} objects, {1} of {2} model slots read", stage.Info.ObjectCount, stage.Info.ModelsLoaded, stage.Info.ModelCount) : "stage: " + stageNote);
 					if (atSynth && play.Hits.TrackClip != null) SaveWav(play.Hits.TrackClip, Path.Combine(atShots, "synth_track.wav"));
 					if (stageR != null) Log(string.Format("stage effects: {0} spawner records, {1} particles planned", stage.Spawners().Length, stageR.ParticlesPlanned));
+					Log("items: " + PlayItems.Name(play.Mods.Slot) + (play.Mods.Toggles != 0 ? " + toggles 0x" + play.Mods.Toggles.ToString("x") : "") +
+					    (play.Mods.Slot != 0 ? (play.ItemIcon != null ? " (icon found)" : " (no icon)") : ""));
 					Log("hit effects: " + (field.Effects != null ? string.Format("{0} (effect skin {1} {2}; pictures made in {3:F0} ms)", field.Effects.Source, lastSong.Info.FxSkin, game.FxSkinName(lastSong.Info.FxSkin), fxBuildMs) : "none"));
 					double len = atSeconds > 0 ? Math.Min(atSeconds, play.Chart.Info.EndMs / 1000.0) : play.Chart.Info.EndMs / 1000.0;
 					atMarks.Clear();

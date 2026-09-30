@@ -21,6 +21,7 @@
 #include "config.h"
 #include "gamedir.h"
 #include "input_sides.h"
+#include "items.h"
 #include "judge.h"
 #include "media.h"
 #include "render_project.h"
@@ -383,6 +384,8 @@ int32_t ugcc_play_begin(UgccChart* c, int32_t difficulty, int32_t autoplay)
 	if (!c) { set_err("play", "no chart"); return 0; }
 	if (P.active) ugcc_play_end();
 	cfg_ready();
+	/* the chart items (EASY TARGET, ONE HAND) change the marks first (items.c) */
+	if (!chart_apply_item(&c->chart, config_get()->item)) { set_err("play", "out of memory"); return 0; }
 	if (!judge_init(&c->chart, config_get())) { set_err("play", "judge_init failed"); return 0; }
 	judge_set_camera_track(c->keys, c->keys ? c->key_count : 0u);
 	if (difficulty < 0) difficulty = 0;

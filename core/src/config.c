@@ -76,6 +76,7 @@ void config_init(void)
 	c->se_volume               = 100;                      /* the SEs' own gain (SeVolume) */
 	c->se_set                  = 0;                        /* the song's own judgement SE bank (SeSet) */
 	c->item                    = 0;                        /* no play item (Item) */
+	c->item_toggles            = 0;                        /* no on / off items (ItemToggles) */
 	c->fx                      = true;                     /* the additive extras (Fx) */
 	c->title                   = -1;                       /* the title screen: auto */
 	c->title_art               = -1;                       /* the title screen's arcade title: auto (the level class) */
@@ -316,6 +317,7 @@ bool config_apply_line(const char* line)
 	if (!strcmp(key, "SeVolume"))          { if (cfg_parse_int(val, &i)) c->se_volume = cfg_clamp(i, 0, 100); return true; }
 	if (!strcmp(key, "SeSet"))             { if (cfg_parse_int(val, &i)) c->se_set = cfg_clamp(i, 0, 8); return true; }
 	if (!strcmp(key, "Item"))              { if (cfg_parse_int(val, &i)) c->item = cfg_clamp(i, 0, 21); return true; }   /* 0 = none, 1..21 the boot/item.dat order */
+	if (!strcmp(key, "ItemToggles"))       { if (cfg_parse_int(val, &i)) c->item_toggles = (s32)((u32)i & 0x3fffffu); return true; }   /* bit id: an on / off item */
 	if (!strcmp(key, "Fx"))                { if (cfg_parse_bool(val, &b)) c->fx = b; return true; }
 	if (!strcmp(key, "Title"))             { if (cfg_parse_bool(val, &b)) c->title = b ? 1 : 0; return true; }
 	if (!strcmp(key, "TitleArt"))          { if (cfg_parse_int(val, &i)) c->title_art = cfg_clamp(i, -1, 4095); return true; }   /* the arcade player-title index; -1 = auto */
@@ -393,6 +395,7 @@ bool config_save(const char* path)
 	fprintf(f, "SeVolume = %ld\n", (long)c->se_volume);
 	fprintf(f, "SeSet = %ld\n", (long)c->se_set);
 	fprintf(f, "Item = %ld\n", (long)c->item);
+	fprintf(f, "ItemToggles = %ld\n", (long)c->item_toggles);
 	fprintf(f, "Fx = %d\n", c->fx ? 1 : 0);
 	fprintf(f, "Autoplay = %d\n", c->autoplay ? 1 : 0);
 	fprintf(f, "AutoStart = %d\n", c->auto_start >= 0 ? c->auto_start : (config_auto_start(c) ? 1 : 0));

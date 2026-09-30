@@ -44,7 +44,7 @@ if ($Opus -or -not (Test-Path $opusLib)) {
 # ---- the core -------------------------------------------------------------------
 $src = Join-Path $PSScriptRoot 'src'
 $files = 'chart.c', 'judge.c', 'score.c', 'render_project.c', 'config.c', 'input_sides.c',
-	'gz.c', 'ufile.c', 'src_chart.c', 'gamedir.c', 'texdec.c', 'media.c', 'stage.c', 'ugcc_api.c' |
+	'gz.c', 'ufile.c', 'src_chart.c', 'gamedir.c', 'texdec.c', 'media.c', 'stage.c', 'items.c', 'ugcc_api.c' |
 	ForEach-Object { Join-Path $src $_ }
 [string[]]$warn = @('-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-missing-field-initializers', '-Wno-sign-compare', '-D_CRT_SECURE_NO_WARNINGS', '-D_CRT_NONSTDC_NO_WARNINGS')
 & $clang -std=c11 @opt @warn "-I$src" ('-I' + (Join-Path $opusSrc 'include')) -shared -o (Join-Path $out 'ugcc_core.dll') @files $opusLib

@@ -89,7 +89,7 @@ typedef struct {
 	int32_t time_ms;
 	int32_t end_ms;          /* == time_ms for a one-shot mark */
 	int32_t type;            /* UGCC_NOTE_* */
-	int32_t flags;           /* bit 1 = AD-LIB */
+	int32_t flags;           /* non-zero = AD-LIB (bit 1 on most, bit 0 on a few; the judge: flags != 0) */
 	int32_t dual;            /* DUAL SLIDE partner index (ugcc_chart_duals), -1 none */
 	float   dir_deg;         /* the chart's direction (fB) */
 	float   theta_deg;       /* the arrow's screen angle, 0 = up, clockwise; valid while a play is bound, else NAN */

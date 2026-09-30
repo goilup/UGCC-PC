@@ -1,8 +1,9 @@
 // BuildTools.cs -- the project's builds, from the menu (UGCC > ...) or the
 // command line:
 //   Unity.exe -batchmode -quit -projectPath unity -executeMethod Ugcc.EditorTools.BuildTools.BuildWindows   (or .BuildLinux)
-// The build goes to unity/Builds/Windows/UGCC-PC.exe.  The one scene is an
-// empty boot scene; GameMain builds everything from code at start-up.
+// The build goes to unity/Builds/Windows/UGCC-PC.exe (-ugccBuildDir <name>: to
+// unity/Builds/<name>/ instead, e.g. a second copy while another runs).  The
+// one scene is an empty boot scene; GameMain builds everything from code.
 using System.IO;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
@@ -16,7 +17,15 @@ namespace Ugcc.EditorTools
 		const string BootScene = "Assets/Scenes/Boot.unity";
 
 		[MenuItem("UGCC/Build Windows (x64)")]
-		public static void BuildWindows() { Build(BuildTarget.StandaloneWindows64, Path.Combine("Windows", "UGCC-PC.exe")); }
+		public static void BuildWindows() { Build(BuildTarget.StandaloneWindows64, Path.Combine(DirArg("Windows"), "UGCC-PC.exe")); }
+
+		/// <summary>The -ugccBuildDir argument, else `fallback`.</summary>
+		static string DirArg(string fallback)
+		{
+			string[] a = System.Environment.GetCommandLineArgs();
+			for (int i = 0; i + 1 < a.Length; i++) if (a[i] == "-ugccBuildDir" && a[i + 1].Length > 0) return a[i + 1];
+			return fallback;
+		}
 
 		/// <summary>The Linux player (unity/Builds/Linux/UGCC-PC.x86_64): the core built by core/build.sh
 		/// (build/libugcc_core.so) is copied into Assets/Plugins/x86_64 first.</summary>
