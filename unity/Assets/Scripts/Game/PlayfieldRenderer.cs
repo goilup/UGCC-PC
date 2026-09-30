@@ -3,11 +3,13 @@
 // behind the rider), the sustained marks' bands, the marks in NoteArt's art
 // with their approach rings, slide chevrons and scratch rings, a hit SLIDE's
 // head flying off, and the rider; the hit effects (HitEffects) are drawn
-// with it when a play has them.  One dynamic mesh in world space (the engine's coordinates,
-// unchanged) with two submeshes: premultiplied-alpha sprites, then additive
-// light.  Sizes follow the 3DS port's measurements (wwp3ds render.c): a mark
-// is ~1.6 world units across, a hold band ~0.35 wide, the way a thin line of
-// constant width on screen.
+// with it when a play has them.  One dynamic mesh in world space (the
+// engine's coordinates, unchanged) with two submeshes: premultiplied-alpha
+// sprites, then additive light.  Sizes are the arcade's, measured on its
+// recording at the games' 0.025 units a texel (docs/hit-effects.md 5): a HIT
+// or SLIDE ~0.6 units across, a CRITICAL ~0.82, the approach ring 0.61 in
+// radius, a hold band ~0.3 wide; the way a thin line of constant width on
+// screen.
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -20,15 +22,14 @@ namespace Ugcc
 	{
 		public const int BehindMs = 600, AheadMs = 3200;
 		const float RailHalfPx = 1.6f, RailGlowHalfPx = 5f;      // pixels at a 1080-px-tall view
-		const float BandHalf = 0.17f, DualBandHalf = 0.225f, DualBandOff = 0.525f;
-		// the marks' size: the skin's scale (Theme.NoteScale: 0.875, closer to the arcade footage than the 3DS port's measure)
-		static float MarkR { get { return 0.8f * Theme.NoteScale; } }
-		static float BigMarkR { get { return 1.1f * Theme.NoteScale; } }
-		const float AvatarR = 0.62f;
+		// a HOLD's band (0.25 + 0.1 q) wide, a DUAL HOLD's two 0.3 wide at +-0.35 (the games at S = 1, note-looks.md)
+		const float BandHalf = 0.15f, DualBandHalf = 0.15f, DualBandOff = 0.35f;
+		// the rider: the arcade's is ~0.3 across (15 px at 52 px a unit); its glow
+		static float AvatarR { get { return 0.19f * Theme.NoteScale; } }
 		static float OutlineScale { get { return Theme.OutlineSize; } }      // a mark's dark rim: its silhouette this much larger, under it
 		const float EdgeHalf = 0.018f, RimHalf = 0.03f;        // a band's bright edge lines and dark outer lines (half-widths, world)
 		static Color32 COutline { get { return Theme.OutlineColor; } }
-		const int RingLeadMs = 800;
+		const float RingThinAt = 0.92f;                   // where NoteArt's RingThin ring sits in its sprite
 
 		// the games' mark colours (the tints of their white marks)
 		// (the skin's: Theme [Notes])
@@ -125,7 +126,49 @@ namespace Ugcc
 
 		static bool Directional(int type) { return type == NoteType.Slide || type == NoteType.SlideHold; }
 
-		static float MarkRadius(int type) { return type == NoteType.Critical || type == NoteType.DualHold ? BigMarkR : MarkR; }
+		/// <summary>A mark's sprite half-size: the arcade's visible size (a 32-texel head -- HIT, SLIDE, HOLD,
+		/// SCRATCH, BEAT, SLIDE HOLD -- is ~0.62 units across on the recording: a SLIDE's diamond 32 px at 52 px
+		/// a unit; a 64-texel one -- CRITICAL, DUAL HOLD -- ~0.82: 44 px) over the 0.95 of its sprite UGCC's
+		/// shapes reach, times the skin's NoteScale (1 = the arcade's).</summary>
+		static float MarkRadius(int type)
+		{
+			float visible = type == NoteType.Critical || type == NoteType.DualHold ? 0.82f : 0.62f;
+			return 0.5f * visible / 0.95f * Theme.NoteScale;              // (every shape reaches 0.95 of its sprite)
+		}
+
+		/// <summary>The approach ring's radius (the games, S = 1): 0.5 f + 0.11 units, f = min(1, (end - now) /
+		/// 2 (end - start)) over the mark's judgement window -- 0.61 until about 0.36 s before the mark, then
+		/// shrinking to ~0.24 at it (0x754f0..0x755a0, marks.md 3).</summary>
+		static float RingRadius(Note n, int nowMs)
+		{
+			int start = n.TimeMs - 120, end = n.TimeMs + (n.Type == NoteType.Slide ? 154 : 120);
+			float f = Mathf.Min(1f, (end - nowMs) / (2f * (end - start)));
+			return (0.5f * f + 0.11f) * Theme.NoteScale;
+		}
+
+		/// <summary>The mark's colour: the chart's own where the chart recoloured it (some HITs cyan, some
+		/// SLIDEs blue), else the skin's colour of its kind.</summary>
+		static Color32 MarkColor(Note n)
+		{
+			uint rgb = n.Rgba >> 8;
+			if (rgb != 0 && rgb != GameDefault(n.Type)) return new Color32((byte)(n.Rgba >> 24), (byte)(n.Rgba >> 16), (byte)(n.Rgba >> 8), 255);
+			return TypeColor(n.Type);
+		}
+
+		/// <summary>The games' usual colour of a kind (0xRRGGBB), which the skin's colours stand for.</summary>
+		static uint GameDefault(int type)
+		{
+			switch (type) {
+			case NoteType.Slide: return 0xff26f2;
+			case NoteType.Hold: return 0xffff00;
+			case NoteType.Scratch: return 0x93ff7b;
+			case NoteType.Beat: return 0x96ffeb;
+			case NoteType.Critical: return 0x46a0ff;
+			case NoteType.SlideHold: return 0xb450ff;
+			case NoteType.DualHold: return 0xff9620;
+			default: return 0xffffff;
+			}
+		}
 
 		// ---- the frame ------------------------------------------------------------------------------
 
@@ -200,13 +243,8 @@ namespace Ugcc
 				MarkState m = marks[i];
 				if (n.IsAdlib) {                                           // AD-LIB marks are hidden
 					// VISIBLE: an AD-LIB shows the approach ring, whatever else hides the marks (0x75490..0x75604)
-					if (md.Visible && !m.Judged && nowMs < n.TimeMs && nowMs >= n.AppearMs) {
-						int ad = n.TimeMs - nowMs;
-						if (ad < RingLeadMs) {
-							float f = ad / (float)RingLeadMs;
-							Quad(new Vector3(n.X, n.Y, n.Z), MarkR * (1.05f + 1.4f * f), Art.RingThin, Tint(Theme.ApproachRing, (byte)(((Color32)Theme.ApproachRing).a * Mathf.Clamp01(3f * (1f - f)))), 0f, false);
-						}
-					}
+					if (md.Visible && !m.Judged && nowMs < n.TimeMs && nowMs >= n.AppearMs)
+						Quad(new Vector3(n.X, n.Y, n.Z), RingRadius(n, nowMs) / RingThinAt, Art.RingThin, Theme.ApproachRing, 0f, false);
 					continue;
 				}
 				// the items: SUDDEN shows a mark from 0.5 s before it, HIDDEN hides it from 0.2 s before, STEALTH always (0x770c4..)
@@ -219,7 +257,7 @@ namespace Ugcc
 				if (!shown) continue;
 				if (nowMs < n.AppearMs) continue;                          // not on screen yet (its approach length)
 				Vector3 p = holding ? s.RailAt(nowMs) : new Vector3(n.X, n.Y, n.Z);
-				Color32 c = TypeColor(n.Type);
+				Color32 c = MarkColor(n);
 				float r = MarkRadius(n.Type);
 				int dt = n.TimeMs - nowMs;
 				// fade in at the far end of the window
@@ -227,17 +265,15 @@ namespace Ugcc
 
 				if (Directional(n.Type)) {
 					float th = float.IsNaN(n.ThetaDeg) ? n.DirDeg : n.ThetaDeg;
-					Chevrons(p, r, th, nowMs, n.Type == NoteType.SlideHold ? CSlideHold : CSlide, fade);
+					Chevrons(p, th, nowMs, c, fade);
 					if (n.Dual >= 0 && n.Dual < s.Duals.Length) {
 						Note d = s.Duals[n.Dual];
-						Chevrons(p, r, float.IsNaN(d.ThetaDeg) ? d.DirDeg : d.ThetaDeg, nowMs, CSlide, fade);
+						Chevrons(p, float.IsNaN(d.ThetaDeg) ? d.DirDeg : d.ThetaDeg, nowMs, MarkColor(d), fade);
 					}
 				}
 				if (n.Type == NoteType.Scratch) Quad(p, r * 1.75f, Art.ChevronRing, Tint(CScratch, (byte)(fade * 0.85f)), spin, false);
-				if (dt > 0 && dt < RingLeadMs) {
-					float f = dt / (float)RingLeadMs;
-					Quad(p, r * (1.05f + 1.4f * f), Art.RingThin, Tint(Theme.ApproachRing, (byte)(((Color32)Theme.ApproachRing).a * Mathf.Clamp01(3f * (1f - f)) * fade / 255f)), 0f, false);
-				}
+				// the approach ring: on every mark from when it appears, until its time (the games: white, half alpha)
+				if (dt > 0) Quad(p, RingRadius(n, nowMs) / RingThinAt, Art.RingThin, Tint(Theme.ApproachRing, (byte)(((Color32)Theme.ApproachRing).a * fade / 255)), 0f, false);
 				Quad(p, r * 1.5f, Art.Glow, Tint(c, (byte)(70 * fade / 255)), 0f, true);
 				if (Theme.Outline) Quad(p, r * OutlineScale, TypeArt(n.Type), Tint(COutline, (byte)(COutline.a * fade / 255)), n.Type == NoteType.Beat ? spin * 0.25f : 0f, false);   // the rim
 				Quad(p, r, TypeArt(n.Type), Tint(c, fade), n.Type == NoteType.Beat ? spin * 0.25f : 0f, false);
@@ -248,7 +284,7 @@ namespace Ugcc
 
 			// the rider
 			Vector3 av = s.RailAt(nowMs);
-			Quad(av, AvatarR * 3.0f, Art.Glow, Theme.RiderGlow, 0f, true);
+			Quad(av, AvatarR * 2.4f, Art.Glow, Theme.RiderGlow, 0f, true);
 			Quad(av, AvatarR, Art.Avatar, Theme.Rider, 0f, false);
 
 			mesh.Clear();
@@ -275,7 +311,7 @@ namespace Ugcc
 			float th = (float.IsNaN(n.ThetaDeg) ? n.DirDeg : n.ThetaDeg) * Mathf.Deg2Rad;
 			at += (right * Mathf.Sin(th) + up * Mathf.Cos(th)) * (128f * HitEffects.TexelWorld * p);
 			float r = MarkRadius(n.Type);
-			Color32 c = TypeColor(n.Type);
+			Color32 c = MarkColor(n);
 			if (Theme.Outline) Quad(at, r * OutlineScale, TypeArt(n.Type), COutline, 0f, false);
 			Quad(at, r, TypeArt(n.Type), c, 0f, false);
 		}
@@ -404,23 +440,32 @@ namespace Ugcc
 			tri.Add(b); tri.Add(b + 2); tri.Add(b + 3);
 		}
 
-		/// <summary>A slide's arrow: a trail of chevrons from the mark toward screen angle
-		/// `deg` (0 = up, clockwise), scrolling outward.</summary>
-		void Chevrons(Vector3 c, float r, float deg, int nowMs, Color32 color, byte fade)
+		/// <summary>A slide's arrow toward screen angle `deg` (0 = up, clockwise), the arcade's: the games'
+		/// 128 x 32-texel strip (3.2 x 0.8 units) from the head -- nine chevrons ~0.28 apart, each ~0.2 x 0.3,
+		/// dim by the head and brighter outward, scrolling out, and a large arrowhead at the far end (the
+		/// recording, 5.5 s).</summary>
+		void Chevrons(Vector3 c, float deg, int nowMs, Color32 color, byte fade)
 		{
 			float a = deg * Mathf.Deg2Rad;
 			Vector3 d = right * Mathf.Sin(a) + up * Mathf.Cos(a);
 			Vector3 side = right * Mathf.Cos(a) - up * Mathf.Sin(a);
-			const int N = 7;
-			float step = r * 0.62f, size = r * 0.34f, phase = (nowMs % 420) / 420f;
+			const int N = 9;
+			float k0 = Theme.NoteScale, step = 0.28f * k0, size = 0.17f * k0, phase = (nowMs % 420) / 420f;
+			Color32 lit = Lighten(color);
 			for (int k = 0; k < N; k++) {
-				float along = r * 1.05f + (k + phase) * step;
+				float along = 0.42f * k0 + (k + phase) * step;
 				float f = (k + phase) / N;
-				byte alpha = (byte)(fade * Mathf.Clamp01(1f - f * f) * Mathf.Clamp01((k + phase) * 1.5f));
-				// the Chevron sprite points +x: its x axis along d, its y axis across
-				if (Theme.Outline) QuadAxes(c + d * along, d * size * 1.25f, side * size * 1.5f, Art.Chevron, Tint(COutline, (byte)(COutline.a * alpha / 255)), false);   // the rim
-				QuadAxes(c + d * along, d * size, side * size * 1.25f, Art.Chevron, Tint(Lighten(color), alpha), false);
+				byte alpha = (byte)(fade * (0.5f + 0.5f * Mathf.Clamp01(f * 2.2f)) * Mathf.Clamp01((k + phase) * 1.5f) * Mathf.Clamp01((1f - f) / 0.12f));
+				Chevron(c + d * along, d * size, side * size * 0.95f, lit, alpha);
 			}
+			Chevron(c + d * (3.0f * k0), d * size * 1.15f, side * size * 2.3f, lit, fade);   // the arrowhead
+		}
+
+		/// <summary>One chevron (the sprite points +x: its x axis along d, its y axis across), over its rim.</summary>
+		void Chevron(Vector3 at, Vector3 ax, Vector3 ay, Color32 color, byte alpha)
+		{
+			if (Theme.Outline) QuadAxes(at, ax * 1.25f, ay * 1.21f, Art.Chevron, Tint(COutline, (byte)(COutline.a * alpha / 255)), false);   // the rim
+			QuadAxes(at, ax, ay, Art.Chevron, Tint(color, alpha), false);
 		}
 
 		static Color32 Lighten(Color32 c) { return new Color32((byte)((c.r + 255) / 2), (byte)((c.g + 160) / 2), (byte)((c.b + 255) / 2), c.a); }

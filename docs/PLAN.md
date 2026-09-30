@@ -285,6 +285,12 @@ others.
     press mark's effect stays at its point; all cleared at the end's banner.
     The blend (alpha, straight-alpha sheet) and the 4-beat loop were right.
     Notes flagged bit 0 are AD-LIBs too (hidden, as the games' `flags != 0`).
+  * **The play field at the arcade's size**, measured on the recording at
+    720 x 1280 side by side (hit-effects.md 5): the marks (~0.62 units, 0.82
+    for CRITICAL / DUAL HOLD; they were ~1.75x the arcade's), the approach
+    ring on every mark (the games' radius rule, half alpha), the slide's
+    chevrons and arrowhead, the bands, the rider; the charts' own mark
+    colours. NoteScale 1 is now the arcade's.
   * **SELECT MUSIC**: folders start closed, one open at a time; Esc / B
     closes the one you are in; Shift+up / down (Q E, LT RT) jump folder to
     folder; each row's squares show the charts' levels in their colours.

@@ -159,7 +159,7 @@ namespace Ugcc
 
 		// ---- [Notes]: the play field ------------------------------------------------------------------
 
-		[Key("Notes", "the marks' size (1 = the 3DS port's measure)")] public static float NoteScale = 0.875f;
+		[Key("Notes", "the marks' size (1 = the arcade's, as measured on its recording)")] public static float NoteScale = 1f;
 		[Key("Notes", "a dark rim around every mark (true / false)")] public static bool Outline = true;
 		[Key("Notes", "the rim's colour")] public static Color OutlineColor = C(0f, 0f, 0f, 0.784f);
 		[Key("Notes", "the rim's size: the mark's silhouette this much larger")] public static float OutlineSize = 1.13f;
@@ -176,7 +176,7 @@ namespace Ugcc
 		[Key("Notes", "the rail behind (without a stage)")] public static Color RailBehind = C(225f / 255f, 230f / 255f, 235f / 255f, 200f / 255f);
 		[Key("Notes", "the rider")] public static Color Rider = C(1f, 1f, 1f);
 		[Key("Notes", "the rider's glow")] public static Color RiderGlow = C(120f / 255f, 220f / 255f, 1f, 150f / 255f);
-		[Key("Notes", "the approach ring")] public static Color ApproachRing = C(1f, 1f, 1f, 150f / 255f);
+		[Key("Notes", "the approach ring (the games: white, half alpha)")] public static Color ApproachRing = C(1f, 1f, 1f, 0.5f);
 
 		// ---- [Effects]: what a hit, a miss and a held mark show (the chart's own choice of effect) ----------
 

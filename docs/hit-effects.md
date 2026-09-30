@@ -135,3 +135,17 @@ s):
   window's end.
 * Notes flagged with bit 0 (not only bit 1) are AD-LIBs: hidden, and
   labelled AD-LIB when hit (the games' `flags != 0`).
+* **The cascades** (clips 25 / 26 on list 17 after the AD-LIBs, 78.0-78.45
+  s frame by frame): the same dotted rings, the same size and brightness,
+  copies 2 units apart along random lines, 4 frames apart -- the positions
+  differ only by the random directions.
+
+The play field was then sized to the same measure (`PlayfieldRenderer.cs`,
+NoteScale 1 = the arcade's): a 32-texel head (HIT, SLIDE, HOLD, SCRATCH,
+BEAT, SLIDE HOLD) ~0.62 units across (a SLIDE's diamond 32 px), a 64-texel
+one (CRITICAL, DUAL HOLD) ~0.82 (44 px); the approach ring on every mark
+from its appearance, 0.5 f + 0.11 units in radius (0.61, shrinking over its
+window), white at half alpha; the slide's arrow nine chevrons ~0.28 apart
+and an arrowhead ~3 units out; a hold band ~0.3 wide, a DUAL HOLD's two 0.3
+at +-0.35; the rider ~0.3 across. A mark takes the chart's own colour where
+the chart recoloured it (16 of Play merrily's HITs are cyan).

@@ -35,7 +35,7 @@ PageBottom = 101820
 HeaderLeft = 3060FF
 
 [Notes]
-NoteScale = 0.8           ; the marks' size
+NoteScale = 1.2           ; the marks' size (1 = the arcade's)
 Slide = 30FF60            ; SLIDE marks green
 Outline = false           ; no dark rim round the marks
 
