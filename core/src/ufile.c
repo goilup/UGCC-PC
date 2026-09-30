@@ -8,6 +8,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #else
+#include <dirent.h>
 #include <sys/stat.h>
 #endif
 #include <stdlib.h>
@@ -113,4 +114,39 @@ const char* u_basename(const char* path)
 	const char *a = strrchr(path, '/'), *b = strrchr(path, '\\');
 	if (b && (!a || b > a)) a = b;
 	return a ? a + 1 : path;
+}
+
+bool u_dir_each(const char* dir, void (*fn)(const char* name, bool is_dir, void* ctx), void* ctx)
+{
+#ifdef _WIN32
+	char pat[1100];
+	wchar_t* w;
+	WIN32_FIND_DATAW fd;
+	HANDLE h;
+	if (!u_join(pat, sizeof pat, dir, "*")) return false;
+	w = widen(pat);
+	if (!w) return false;
+	h = FindFirstFileW(w, &fd);
+	free(w);
+	if (h == INVALID_HANDLE_VALUE) return false;
+	do {
+		char name[1024];
+		if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+		if (WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, name, sizeof name, NULL, NULL) <= 0) continue;
+		fn(name, (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0, ctx);
+	} while (FindNextFileW(h, &fd));
+	FindClose(h);
+	return true;
+#else
+	DIR* d = opendir(dir);
+	struct dirent* e;
+	if (!d) return false;
+	while ((e = readdir(d)) != NULL) {
+		char p[1100];
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+		fn(e->d_name, u_join(p, sizeof p, dir, e->d_name) && u_is_dir(p), ctx);
+	}
+	closedir(d);
+	return true;
+#endif
 }

@@ -1,20 +1,53 @@
 # build.ps1 -- the core with LLVM clang (Windows, MSVC ABI): build/ugcc_core.dll
 # and build/core_test.exe; copies the DLL into the Unity project's plugins.
-#   powershell -File core/build.ps1 [-Debug]
-param([switch]$Debug)
+#   powershell -File core/build.ps1 [-Debug] [-Opus]
+# libopus (core/third_party/opus, a submodule at v1.4: Wai Wai Party's music
+# is Opus) is compiled once into build/opus.lib; -Opus rebuilds it.
+param([switch]$Debug, [switch]$Opus)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$clang = 'C:\Program Files\LLVM\bin\clang.exe'
-if (-not (Test-Path $clang)) { $clang = 'clang' }
+$llvm = 'C:\Program Files\LLVM\bin'
+$clang = Join-Path $llvm 'clang.exe'
+$ar = Join-Path $llvm 'llvm-ar.exe'
+if (-not (Test-Path $clang)) { $clang = 'clang'; $ar = 'llvm-ar' }
 $out = Join-Path $root 'build'
 New-Item -ItemType Directory -Force $out | Out-Null
+[string[]]$opt = if ($Debug) { @('-O0', '-g') } else { @('-O2') }
+
+# ---- libopus --------------------------------------------------------------------
+$opusSrc = Join-Path $PSScriptRoot 'third_party\opus'
+$opusLib = Join-Path $out 'opus.lib'
+if (-not (Test-Path (Join-Path $opusSrc 'include\opus.h'))) {
+	throw "libopus is missing: git submodule update --init (core/third_party/opus)"
+}
+if ($Opus -or -not (Test-Path $opusLib)) {
+	# USE_ALLOCA: the MSVC target has no variable-length arrays (opus needs one of the two)
+	[string[]]$odefs = @('-DOPUS_BUILD', '-DUSE_ALLOCA', '-DHAVE_LRINTF', '-DOPUS_HAVE_LRINTF', '-D_CRT_SECURE_NO_WARNINGS', '-w')
+	[string[]]$oinc = 'include', 'celt', 'silk', 'silk\float', '.' | ForEach-Object { '-I' + (Join-Path $opusSrc $_) }
+	$objs = @()
+	foreach ($dir in 'celt', 'silk', 'silk\float', 'src') {
+		$odir = Join-Path $out ('opus_obj\' + ($dir -replace '\\', '_'))
+		New-Item -ItemType Directory -Force $odir | Out-Null
+		[string[]]$srcs = Get-ChildItem (Join-Path $opusSrc $dir) -Filter *.c |
+			Where-Object { $_.Name -notmatch '(_demo|_compare)\.c$' } | ForEach-Object { $_.FullName }
+		Push-Location $odir
+		try { & $clang -c @opt @odefs @oinc @srcs; if ($LASTEXITCODE) { throw "libopus ($dir) failed" } }
+		finally { Pop-Location }
+		$objs += Get-ChildItem $odir -Filter *.o | ForEach-Object { $_.FullName }
+	}
+	if (Test-Path $opusLib) { Remove-Item $opusLib }
+	& $ar rcs $opusLib @objs
+	if ($LASTEXITCODE) { throw 'opus.lib failed' }
+	Write-Host "built $opusLib ($($objs.Count) objects)"
+}
+
+# ---- the core -------------------------------------------------------------------
 $src = Join-Path $PSScriptRoot 'src'
 $files = 'chart.c', 'judge.c', 'score.c', 'render_project.c', 'config.c', 'input_sides.c',
-	'gz.c', 'ufile.c', 'src_chart.c', 'gamedir.c', 'media.c', 'ugcc_api.c' |
+	'gz.c', 'ufile.c', 'src_chart.c', 'gamedir.c', 'texdec.c', 'media.c', 'ugcc_api.c' |
 	ForEach-Object { Join-Path $src $_ }
-[string[]]$opt = if ($Debug) { @('-O0', '-g') } else { @('-O2') }
 [string[]]$warn = @('-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-missing-field-initializers', '-Wno-sign-compare', '-D_CRT_SECURE_NO_WARNINGS', '-D_CRT_NONSTDC_NO_WARNINGS')
-& $clang -std=c11 @opt @warn "-I$src" -shared -o (Join-Path $out 'ugcc_core.dll') @files
+& $clang -std=c11 @opt @warn "-I$src" ('-I' + (Join-Path $opusSrc 'include')) -shared -o (Join-Path $out 'ugcc_core.dll') @files $opusLib
 if ($LASTEXITCODE) { throw 'ugcc_core.dll failed' }
 & $clang -std=c11 @opt @warn (Join-Path $PSScriptRoot 'tests\core_test.c') (Join-Path $out 'ugcc_core.lib') -o (Join-Path $out 'core_test.exe')
 if ($LASTEXITCODE) { throw 'core_test.exe failed' }

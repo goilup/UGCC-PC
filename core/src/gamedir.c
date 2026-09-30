@@ -8,7 +8,9 @@
 #include "gamedir.h"
 #include "ufile.h"
 
-#define GD_MAX_LIST (4u << 20)
+#define GD_MAX_LIST  (4u << 20)
+#define GD_SCAN_DEPTH 4
+#define GD_SCAN_DIRS  20000
 
 static char* dup_n(const u8* s, size_t n)
 {
@@ -21,7 +23,7 @@ static char* dup_n(const u8* s, size_t n)
 
 static char* dup_s(const char* s) { return dup_n((const u8*)s, strlen(s)); }
 
-/* ---- big-endian reader over stage_param.dat -------------------------------- */
+/* ---- big-endian reader over stage_param.dat ------------------------------------------ */
 
 typedef struct {
 	const u8* b;
@@ -64,7 +66,46 @@ static char* rd_str(Rd* r)
 	return s;
 }
 
-/* ---- the arcade (GC1EX) ------------------------------------------------------------
+/* skip a string; true if it is empty or a short decimal ("13.2") */
+static bool rd_skip_num(Rd* r)
+{
+	u32 n = rd_u8(r), i;
+	bool num = n <= 6;
+	if (r->bad || r->p + n > r->n) { r->bad = true; return false; }
+	for (i = 0; i < n && num; i++) {
+		u8 c = r->b[r->p + i];
+		num = (c >= '0' && c <= '9') || c == '.';
+	}
+	r->p += n;
+	return num;
+}
+
+/* ---- the song table ----------------------------------------------------------------------- */
+
+static void song_free(GdSong* s)
+{
+	u32 k;
+	for (k = 0; k < GD_TEXT_COUNT; k++) free(s->text[k]);
+	memset(s, 0, sizeof *s);
+}
+
+static void song_fill_empty(GdSong* s)
+{
+	u32 k;
+	for (k = 0; k < GD_TEXT_COUNT; k++) if (!s->text[k]) s->text[k] = dup_s("");
+}
+
+/* the first existing root/rel of `order` (root indices); a new string or NULL */
+static char* find_file(const GameDir* g, const u32* order, u32 n, const char* rel)
+{
+	char path[1400];
+	u32 i;
+	for (i = 0; i < n; i++)
+		if (u_join(path, sizeof path, g->roots[order[i]], rel) && u_is_file(path)) return dup_s(path);
+	return NULL;
+}
+
+/* ---- the arcade (GC1EX) ---------------------------------------------------------------------
  *
  * boot/stage_param.dat, measured on GC1EX (tools/import_gc1ex.py):
  *     u16 count (256)
@@ -81,9 +122,9 @@ static const char* arcade_read(GameDir* g)
 	size_t n = 0;
 	u8* b;
 	Rd r;
-	u32 count, i, k;
+	u32 count, i, k, order = 0;
 
-	if (!u_join(path, sizeof path, g->root, "boot/stage_param.dat")) return "path too long";
+	if (!u_join(path, sizeof path, g->roots[0], "boot/stage_param.dat")) return "path too long";
 	b = u_read_all(path, &n, GD_MAX_LIST);
 	if (!b) return "cannot read boot/stage_param.dat";
 	r.b = b;
@@ -96,24 +137,23 @@ static const char* arcade_read(GameDir* g)
 
 	for (i = 0; i < count && !r.bad; i++) {
 		GdSong* s = &g->songs[g->count];
-		char *title, *shrt, *artist, *sort, *duration, *bpm, *bgm, *chart[4];
-		u32 genre, level[4], pv0, pv1;
+		char *shrt, *bgm, *chart[4], *tmp;
 		bool any = false, listed;
 
 		memset(s, 0, sizeof *s);
 		s->id = rd_u32(&r);
-		title = rd_str(&r);
-		shrt = rd_str(&r);
-		artist = rd_str(&r);
-		sort = rd_str(&r);
-		genre = rd_u8(&r);
-		duration = rd_str(&r);
-		for (k = 0; k < 4; k++) level[k] = rd_u8(&r);
-		bpm = rd_str(&r);
+		s->text[GD_TEXT_TITLE] = rd_str(&r);
+		s->text[GD_TEXT_SHORT] = shrt = rd_str(&r);
+		s->text[GD_TEXT_ARTIST] = rd_str(&r);
+		s->text[GD_TEXT_SORT] = rd_str(&r);
+		s->genre = rd_u8(&r);
+		s->text[GD_TEXT_DURATION] = rd_str(&r);
+		for (k = 0; k < 4; k++) s->level[k] = rd_u8(&r);
+		s->text[GD_TEXT_BPM] = rd_str(&r);
 		for (k = 0; k < 5; k++) rd_u8(&r);                /* vol[5] */
 		rd_u32(&r);                                       /* u0 */
-		pv0 = rd_u32(&r);
-		pv1 = rd_u32(&r);
+		s->preview_start_ms = rd_u32(&r);
+		s->preview_end_ms = rd_u32(&r);
 		rd_u8(&r);
 		rd_u8(&r);
 		bgm = rd_str(&r);
@@ -126,37 +166,23 @@ static const char* arcade_read(GameDir* g)
 		rd_u8(&r);
 		rd_u8(&r);
 		listed = bgm[0] != 0;
-
-		s->genre = genre;
-		s->preview_start_ms = pv0;
-		s->preview_end_ms = pv1;
 		s->cam_dist_scale = 1.0f;                         /* the arcade frame is the native 9:16 one */
-		s->text[GD_TEXT_TITLE] = title;
-		s->text[GD_TEXT_ARTIST] = artist;
-		s->text[GD_TEXT_SORT] = sort;
-		s->text[GD_TEXT_SHORT] = shrt;
-		s->text[GD_TEXT_BPM] = bpm;
-		s->text[GD_TEXT_DURATION] = duration;
 
-		/* the music */
 		if (bgm[0]) {
 			snprintf(rel, sizeof rel, "stage/sound/%s_BGM.wav", bgm);
-			if (u_join(path, sizeof path, g->root, rel) && u_is_file(path)) s->text[GD_TEXT_MUSIC_PATH] = dup_s(path);
+			s->text[GD_TEXT_MUSIC_PATH] = find_file(g, &order, 1, rel);
 		}
 		free(bgm);
-		/* the jacket */
 		snprintf(rel, sizeof rel, "stage/2d/%s_menu.dds", shrt);
-		if (shrt[0] && u_join(path, sizeof path, g->root, rel) && u_is_file(path)) {
-			s->text[GD_TEXT_JACKET_PATH] = dup_s(path);
+		if (shrt[0] && (tmp = find_file(g, &order, 1, rel)) != NULL) {
+			s->text[GD_TEXT_JACKET_PATH] = tmp;
 			s->has_jacket = true;
 		}
-		/* the charts */
 		for (k = 0; k < 4; k++) {
-			s->level[k] = level[k];
 			if (chart[k][0]) {
 				snprintf(rel, sizeof rel, "stage/%s.dat", chart[k]);
-				if (u_join(path, sizeof path, g->root, rel) && u_is_file(path)) {
-					s->text[GD_TEXT_CHART_PATH + k] = dup_s(path);
+				if ((tmp = find_file(g, &order, 1, rel)) != NULL) {
+					s->text[GD_TEXT_CHART_PATH + k] = tmp;
 					s->text[GD_TEXT_CHART_STEM + k] = chart[k];
 					s->has_chart[k] = true;
 					any = true;
@@ -165,15 +191,12 @@ static const char* arcade_read(GameDir* g)
 			}
 			free(chart[k]);
 		}
-		for (k = 0; k < GD_TEXT_COUNT; k++) if (!s->text[k]) s->text[k] = dup_s("");
-
+		song_fill_empty(s);
 		if (s->text[GD_TEXT_MUSIC_PATH][0] && any) {
 			g->count++;
 		} else {
-			/* RANDOM entries and anything whose files are missing */
-			if (listed || any) g->skipped++;
-			for (k = 0; k < GD_TEXT_COUNT; k++) free(s->text[k]);
-			memset(s, 0, sizeof *s);
+			if (listed || any) g->skipped++;               /* RANDOM entries and anything whose files are missing */
+			song_free(s);
 		}
 	}
 	free(b);
@@ -181,7 +204,315 @@ static const char* arcade_read(GameDir* g)
 	return NULL;
 }
 
-/* ---- detection ----------------------------------------------------------------------- */
+/* ---- Wai Wai Party ---------------------------------------------------------------------------
+ *
+ * boot/stage_param.dat (wwp3ds tools/song_index.py, from the game's own parser):
+ *     u16 count
+ *     count x { u32 id;
+ *               str title_jp, title_en, asset, artist_jp, source, artist_en,
+ *                   vocal_bits, vocalist, bits2, sort_kana, sort_roman;
+ *               u8 genre; str duration; u8 lv[8] (Standard E N H M, Active E N H M);
+ *               str bpm; u8 u8x8[8]; u32 u32x3[3] (0, preview start, end);
+ *               u8 u8x3[3] (third: 0 song, 3 RANDOM, 13 ADJUST / tutorial);
+ *               str bgm, alt; str chart[4]; str s6_4; str ver; u8 f134, f138;
+ *               str lvdet[8] }            <- the update's and DLC's lists only
+ * The base game's own list (1.0) has no lvdet strings; its file also carries
+ * stale bytes after the last record (the game reads `count` records).
+ * `ver` is the song's camera distance multiplier (wwp3ds tools/camfit.py,
+ * camera.md 2.5).
+ */
+typedef struct {
+	u32   id, genre, kind;
+	u8    lv[8];
+	u32   preview[2];
+	char* title_jp, *title_en, *asset, *artist_jp, *artist_en, *sort, *duration, *bpm, *bgm, *ver;
+	char* chart[4];
+} WwpRec;
+
+typedef struct {
+	WwpRec* recs;
+	u32     count;
+	bool    detail;          /* the newer layout (with lvdet) */
+} WwpList;
+
+static void wwp_rec_free(WwpRec* w)
+{
+	u32 k;
+	free(w->title_jp); free(w->title_en); free(w->asset); free(w->artist_jp); free(w->artist_en);
+	free(w->sort); free(w->duration); free(w->bpm); free(w->bgm); free(w->ver);
+	for (k = 0; k < 4; k++) free(w->chart[k]);
+	memset(w, 0, sizeof *w);
+}
+
+static void wwp_list_free(WwpList* l)
+{
+	u32 i;
+	for (i = 0; i < l->count; i++) wwp_rec_free(&l->recs[i]);
+	free(l->recs);
+	memset(l, 0, sizeof *l);
+}
+
+/* One parse with or without the lvdet strings.  False if a record runs past
+ * the end or (detail) a detail string is not a number. */
+static bool wwp_parse(const u8* b, size_t n, bool detail, WwpList* out)
+{
+	Rd r;
+	u32 count, i, k;
+	memset(out, 0, sizeof *out);
+	r.b = b;
+	r.n = n;
+	r.p = 0;
+	r.bad = false;
+	count = rd_u16(&r);
+	out->recs = (WwpRec*)calloc(count ? count : 1, sizeof *out->recs);
+	if (!out->recs) return false;
+	out->detail = detail;
+	for (i = 0; i < count; i++) {
+		WwpRec* w = &out->recs[i];
+		char* skip;
+		out->count = i + 1;
+		w->id = rd_u32(&r);
+		w->title_jp = rd_str(&r);
+		w->title_en = rd_str(&r);
+		w->asset = rd_str(&r);
+		w->artist_jp = rd_str(&r);
+		free(rd_str(&r));                                 /* source */
+		w->artist_en = rd_str(&r);
+		for (k = 0; k < 3; k++) free(rd_str(&r));         /* vocal_bits, vocalist, bits2 */
+		free(rd_str(&r));                                 /* sort_kana */
+		w->sort = rd_str(&r);
+		w->genre = rd_u8(&r);
+		w->duration = rd_str(&r);
+		for (k = 0; k < 8; k++) w->lv[k] = (u8)rd_u8(&r);
+		w->bpm = rd_str(&r);
+		for (k = 0; k < 8; k++) rd_u8(&r);
+		rd_u32(&r);
+		w->preview[0] = rd_u32(&r);
+		w->preview[1] = rd_u32(&r);
+		rd_u8(&r);
+		rd_u8(&r);
+		w->kind = rd_u8(&r);
+		w->bgm = rd_str(&r);
+		skip = rd_str(&r);                                /* alt */
+		free(skip);
+		for (k = 0; k < 4; k++) w->chart[k] = rd_str(&r);
+		free(rd_str(&r));                                 /* s6_4 */
+		w->ver = rd_str(&r);
+		rd_u8(&r);
+		rd_u8(&r);
+		if (detail)
+			for (k = 0; k < 8; k++)
+				if (!rd_skip_num(&r)) { r.bad = true; break; }
+		if (r.bad) return false;
+	}
+	return !r.bad;
+}
+
+static const char* wwp_load_list(const char* root, WwpList* out)
+{
+	char path[1200];
+	size_t n = 0;
+	u8* b;
+	bool ok;
+	if (!u_join(path, sizeof path, root, "boot/stage_param.dat")) return "path too long";
+	b = u_read_all(path, &n, GD_MAX_LIST);
+	if (!b) return "cannot read boot/stage_param.dat";
+	ok = wwp_parse(b, n, true, out);
+	if (!ok) {
+		wwp_list_free(out);
+		ok = wwp_parse(b, n, false, out);
+	}
+	free(b);
+	if (!ok) { wwp_list_free(out); return "boot/stage_param.dat: not a song list this reader knows"; }
+	return NULL;
+}
+
+/* Where jackets are: each romfs's stage/2d, and the update's
+ * 2d_boost/jacket/index<NNNN>/stage/2d (one per DLC pack: the DLC packs
+ * themselves ship no menu jacket) -- each with an eng/ variant first. */
+typedef struct {
+	u32   root[1024];
+	char* rel[1024];
+	u32   n;
+} JacketDirs;
+
+typedef struct {
+	JacketDirs* jd;
+	u32         root;
+} JacketScan;
+
+static void jacket_index_dir(const char* name, bool is_dir, void* ctx)
+{
+	JacketScan* js = (JacketScan*)ctx;
+	char rel[256];
+	if (!is_dir || js->jd->n >= 1024) return;
+	snprintf(rel, sizeof rel, "2d_boost/jacket/%s/stage/2d", name);
+	js->jd->root[js->jd->n] = js->root;
+	js->jd->rel[js->jd->n++] = dup_s(rel);
+}
+
+static void jacket_dirs(const GameDir* g, JacketDirs* jd)
+{
+	u32 i;
+	for (i = 0; i < g->root_count && jd->n < 1024; i++) {
+		char p[1200];
+		JacketScan js;
+		jd->root[jd->n] = i;
+		jd->rel[jd->n++] = dup_s("stage/2d");
+		js.jd = jd;
+		js.root = i;
+		if (u_join(p, sizeof p, g->roots[i], "2d_boost/jacket")) u_dir_each(p, jacket_index_dir, &js);
+	}
+}
+
+static void jacket_dirs_free(JacketDirs* jd)
+{
+	u32 i;
+	for (i = 0; i < jd->n; i++) free(jd->rel[i]);
+	jd->n = 0;
+}
+
+/* the song's own romfs first, then the rest by priority */
+static char* find_jacket(const GameDir* g, const JacketDirs* jd, const u32* order, u32 no, const char* asset)
+{
+	char rel[600], path[1800];
+	u32 i, k, e;
+	for (i = 0; i < no; i++)
+		for (k = 0; k < jd->n; k++) {
+			if (jd->root[k] != order[i]) continue;
+			for (e = 0; e < 2; e++) {
+				snprintf(rel, sizeof rel, e == 0 ? "%s/eng/%s_menu.bntx" : "%s/%s_menu.bntx", jd->rel[k], asset);
+				if (u_join(path, sizeof path, g->roots[order[i]], rel) && u_is_file(path)) return dup_s(path);
+			}
+		}
+	return NULL;
+}
+
+static int cmp_song(const void* a, const void* b)
+{
+	u32 x = ((const GdSong*)a)->id, y = ((const GdSong*)b)->id;
+	return x < y ? -1 : x > y;
+}
+
+static const char* wwp_read(GameDir* g)
+{
+	WwpList* lists;
+	u32* rank;
+	u32 i, j, k, total = 0, loaded = 0;
+	u32* seen;
+	u32 nseen = 0;
+	const char* first_err = NULL;
+	JacketDirs jd;
+
+	memset(&jd, 0, sizeof jd);
+	lists = (WwpList*)calloc(g->root_count, sizeof *lists);
+	rank = (u32*)calloc(g->root_count, sizeof *rank);
+	if (!lists || !rank) { free(lists); free(rank); return "out of memory"; }
+	for (i = 0; i < g->root_count; i++) {
+		const char* e = wwp_load_list(g->roots[i], &lists[i]);
+		if (e) { if (!first_err) first_err = e; continue; }
+		total += lists[i].count;
+		loaded++;
+	}
+	if (!loaded) { free(lists); free(rank); return first_err ? first_err : "no song list"; }
+
+	/* lookup priority: the newer layout first, then the longer list (an update's
+	 * list is the base's and more), then the path */
+	for (i = 0; i < g->root_count; i++) rank[i] = i;
+	for (i = 1; i < g->root_count; i++)
+		for (j = i; j > 0; j--) {
+			WwpList *a = &lists[rank[j - 1]], *b = &lists[rank[j]];
+			bool swap = (b->detail && !a->detail) || (b->detail == a->detail && b->count > a->count);
+			if (!swap) break;
+			k = rank[j]; rank[j] = rank[j - 1]; rank[j - 1] = k;
+		}
+	{
+		/* the roots themselves in that order */
+		char* tmp[GD_MAX_ROOTS];
+		WwpList* tl = (WwpList*)calloc(g->root_count, sizeof *tl);
+		if (!tl) { for (i = 0; i < g->root_count; i++) wwp_list_free(&lists[i]); free(lists); free(rank); return "out of memory"; }
+		for (i = 0; i < g->root_count; i++) { tmp[i] = g->roots[rank[i]]; tl[i] = lists[rank[i]]; }
+		for (i = 0; i < g->root_count; i++) { g->roots[i] = tmp[i]; lists[i] = tl[i]; rank[i] = i; }
+		free(tl);
+	}
+
+	g->songs = (GdSong*)calloc(total ? total : 1, sizeof *g->songs);
+	seen = (u32*)calloc(total ? total : 1, sizeof *seen);
+	if (!g->songs || !seen) {
+		for (i = 0; i < g->root_count; i++) wwp_list_free(&lists[i]);
+		free(lists); free(rank); free(seen);
+		return "out of memory";
+	}
+	jacket_dirs(g, &jd);
+
+	for (i = 0; i < g->root_count; i++) {
+		for (j = 0; j < lists[i].count; j++) {
+			WwpRec* w = &lists[i].recs[j];
+			GdSong* s;
+			u32 order[GD_MAX_ROOTS], no = 0, q;
+			char rel[512];
+			bool any = false, dup = false;
+			char* tmp;
+			if (w->kind != 0) continue;                    /* RANDOM, ADJUST / tutorials */
+			for (q = 0; q < nseen && !dup; q++) dup = seen[q] == w->id;
+			if (dup) continue;                             /* a newer list already had it */
+			seen[nseen++] = w->id;
+
+			order[no++] = i;                               /* its own romfs, then the rest by priority */
+			for (q = 0; q < g->root_count; q++) if (q != i) order[no++] = q;
+
+			s = &g->songs[g->count];
+			memset(s, 0, sizeof *s);
+			s->id = w->id;
+			s->genre = w->genre;
+			s->preview_start_ms = w->preview[0];
+			s->preview_end_ms = w->preview[1];
+			s->cam_dist_scale = (float)atof(w->ver);
+			if (!(s->cam_dist_scale > 0.0f)) s->cam_dist_scale = 1.0f;
+			s->text[GD_TEXT_TITLE] = dup_s(w->title_en[0] ? w->title_en : w->title_jp);
+			s->text[GD_TEXT_ARTIST] = dup_s(w->artist_en[0] ? w->artist_en : w->artist_jp);
+			s->text[GD_TEXT_SORT] = dup_s(w->sort);
+			s->text[GD_TEXT_SHORT] = dup_s(w->asset);
+			s->text[GD_TEXT_BPM] = dup_s(w->bpm);
+			s->text[GD_TEXT_DURATION] = dup_s(w->duration);
+
+			if (w->bgm[0]) {
+				snprintf(rel, sizeof rel, "stage/sound/%s_bgm.wav.opus", w->bgm);
+				s->text[GD_TEXT_MUSIC_PATH] = find_file(g, order, no, rel);
+			}
+			if (w->asset[0]) {
+				s->text[GD_TEXT_JACKET_PATH] = find_jacket(g, &jd, order, no, w->asset);
+				s->has_jacket = s->text[GD_TEXT_JACKET_PATH] != NULL;
+			}
+			for (k = 0; k < GD_SLOTS; k++) {
+				u32 d = k & 3u, style = k >> 2;
+				s->level[k] = w->lv[k];
+				if (!w->chart[d][0] || !w->lv[k]) continue;
+				snprintf(rel, sizeof rel, "stage/data_gz/%s_%u.dat.gz", w->chart[d], style + 1);
+				if ((tmp = find_file(g, order, no, rel)) != NULL) {
+					char stem[128];
+					snprintf(stem, sizeof stem, "%s_%u", w->chart[d], style + 1);
+					s->text[GD_TEXT_CHART_PATH + k] = tmp;
+					s->text[GD_TEXT_CHART_STEM + k] = dup_s(stem);
+					s->has_chart[k] = true;
+					any = true;
+				}
+			}
+			song_fill_empty(s);
+			if (s->text[GD_TEXT_MUSIC_PATH][0] && any) g->count++;
+			else { g->skipped++; song_free(s); }
+		}
+	}
+	for (i = 0; i < g->root_count; i++) wwp_list_free(&lists[i]);
+	free(lists);
+	free(rank);
+	free(seen);
+	jacket_dirs_free(&jd);
+	qsort(g->songs, g->count, sizeof *g->songs, cmp_song);
+	return NULL;
+}
+
+/* ---- detection ------------------------------------------------------------------------------ */
 
 static int detect(const char* dir)
 {
@@ -192,42 +523,103 @@ static int detect(const char* dir)
 	return GD_NONE;
 }
 
+typedef struct {
+	GameDir* g;
+	int      kinds[GD_MAX_ROOTS];
+	char*    found[GD_MAX_ROOTS];
+	u32      nfound;
+	u32      visited;
+	char**   subs;                 /* one directory's subdirectories */
+	u32      nsubs, capsubs;
+} Scan;
+
+static void collect_sub(const char* name, bool is_dir, void* ctx)
+{
+	Scan* sc = (Scan*)ctx;
+	if (!is_dir || name[0] == '.') return;
+	if (sc->nsubs == sc->capsubs) {
+		u32 cap = sc->capsubs ? sc->capsubs * 2 : 32;
+		char** p = (char**)realloc(sc->subs, cap * sizeof *p);
+		if (!p) return;
+		sc->subs = p;
+		sc->capsubs = cap;
+	}
+	sc->subs[sc->nsubs++] = dup_s(name);
+}
+
+static int cmp_str(const void* a, const void* b) { return strcmp(*(char* const*)a, *(char* const*)b); }
+
+static void scan(Scan* sc, const char* dir, int depth)
+{
+	int kind;
+	u32 first, n, i;
+	if (sc->nfound >= GD_MAX_ROOTS || sc->visited++ > GD_SCAN_DIRS) return;
+	kind = detect(dir);
+	if (kind != GD_NONE) {
+		sc->kinds[sc->nfound] = kind;
+		sc->found[sc->nfound++] = dup_s(dir);
+		return;                                       /* a data root: nothing below is another one */
+	}
+	if (depth >= GD_SCAN_DEPTH) return;
+	first = sc->nsubs;
+	u_dir_each(dir, collect_sub, sc);
+	n = sc->nsubs - first;
+	qsort(sc->subs + first, n, sizeof *sc->subs, cmp_str);
+	for (i = 0; i < n; i++) {
+		char p[1100];
+		if (u_join(p, sizeof p, dir, sc->subs[first + i])) scan(sc, p, depth + 1);
+	}
+	for (i = 0; i < n; i++) free(sc->subs[first + i]);
+	sc->nsubs = first;
+}
+
+static void norm_path(char* p)
+{
+	size_t l = strlen(p), i;
+	for (i = 0; i < l; i++) if (p[i] == '\\') p[i] = '/';
+	while (l > 1 && p[l - 1] == '/' && !(l == 3 && p[1] == ':')) p[--l] = '\0';
+}
+
 const char* gamedir_open(const char* folder, GameDir* g)
 {
-	static const char* const subs[] = { "", "data", "romfs" };
+	Scan sc;
 	const char* why;
-	size_t k;
+	u32 i;
+	int kind = GD_NONE;
 	memset(g, 0, sizeof *g);
+	memset(&sc, 0, sizeof sc);
 	if (!folder || !folder[0]) return "no folder";
-	for (k = 0; k < sizeof subs / sizeof subs[0]; k++) {
-		char dir[1024];
-		int kind;
-		if (subs[k][0]) { if (!u_join(dir, sizeof dir, folder, subs[k])) continue; }
-		else if (strlen(folder) + 1 > sizeof dir) continue;
-		else strcpy(dir, folder);
-		kind = detect(dir);
-		if (kind == GD_NONE) continue;
-		g->kind = kind;
-		strcpy(g->root, dir);
-		{
-			size_t l = strlen(g->root), i;
-			for (i = 0; i < l; i++) if (g->root[i] == '\\') g->root[i] = '/';
-			while (l > 1 && g->root[l - 1] == '/') g->root[--l] = '\0';
+	if (strlen(folder) + 1 > sizeof g->root) return "path too long";
+	if (!u_is_dir(folder)) return "no such folder";
+	strcpy(g->root, folder);
+	norm_path(g->root);
+	sc.g = g;
+	scan(&sc, g->root, 0);
+	free(sc.subs);
+	for (i = 0; i < sc.nfound; i++) if (sc.kinds[i] == GD_WWP) kind = GD_WWP;
+	if (kind == GD_NONE && sc.nfound) kind = GD_ARCADE;
+	for (i = 0; i < sc.nfound; i++) {
+		if (sc.kinds[i] == kind && (kind == GD_WWP || g->root_count == 0)) {
+			norm_path(sc.found[i]);
+			g->roots[g->root_count++] = sc.found[i];
+		} else {
+			free(sc.found[i]);
 		}
-		if (kind == GD_ARCADE) why = arcade_read(g);
-		else why = "Wai Wai Party folders are recognised but not read yet";
-		if (why) gamedir_close(g);
-		return why;
 	}
-	return "not a GROOVE COASTER data folder (no boot/stage_param.dat with stage/)";
+	if (kind == GD_NONE) return "no GROOVE COASTER data here (no boot/stage_param.dat with stage/, up to four folders down)";
+	g->kind = kind;
+	why = kind == GD_ARCADE ? arcade_read(g) : wwp_read(g);
+	if (!why && g->count == 0) why = "the song list names no song whose files are here";
+	if (why) gamedir_close(g);
+	return why;
 }
 
 void gamedir_close(GameDir* g)
 {
-	u32 i, k;
+	u32 i;
 	if (!g) return;
-	for (i = 0; i < g->count; i++)
-		for (k = 0; k < GD_TEXT_COUNT; k++) free(g->songs[i].text[k]);
+	for (i = 0; i < g->count; i++) song_free(&g->songs[i]);
 	free(g->songs);
+	for (i = 0; i < g->root_count; i++) free(g->roots[i]);
 	memset(g, 0, sizeof *g);
 }

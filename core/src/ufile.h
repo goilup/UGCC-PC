@@ -21,6 +21,10 @@ u8*   u_read_all(const char* utf8_path, size_t* size, size_t max);
  * False if it does not fit. */
 bool  u_join(char* dst, size_t n, const char* a, const char* b);
 
+/* Call fn(name, is_dir, ctx) for each entry of `dir` (not . and ..), names in
+ * UTF-8.  False if the directory cannot be read. */
+bool u_dir_each(const char* dir, void (*fn)(const char* name, bool is_dir, void* ctx), void* ctx);
+
 /* The file name part of a path (after the last / or \). */
 const char* u_basename(const char* path);
 

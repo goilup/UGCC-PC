@@ -27,17 +27,17 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 
-TEXT_TITLE, TEXT_SHORT, TEXT_MUSIC, TEXT_JACKET, TEXT_CHART, TEXT_STEM = 0, 3, 6, 7, 8, 12
+TEXT_TITLE, TEXT_SHORT, TEXT_MUSIC, TEXT_JACKET, TEXT_CHART, TEXT_STEM = 0, 3, 6, 7, 8, 16
 
 
 class Song(C.Structure):
-    _fields_ = [('id', C.c_int32), ('genre', C.c_int32), ('level', C.c_int32 * 4), ('has_chart', C.c_int32 * 4),
+    _fields_ = [('id', C.c_int32), ('genre', C.c_int32), ('level', C.c_int32 * 8), ('has_chart', C.c_int32 * 8),
                 ('preview_start_ms', C.c_int32), ('preview_end_ms', C.c_int32), ('has_jacket', C.c_int32),
                 ('cam_dist_scale', C.c_float)]
 
 
 class GameInfo(C.Structure):
-    _fields_ = [('kind', C.c_int32), ('song_count', C.c_int32), ('skipped', C.c_int32)]
+    _fields_ = [('kind', C.c_int32), ('song_count', C.c_int32), ('skipped', C.c_int32), ('layers', C.c_int32)]
 
 
 class AudioInfo(C.Structure):

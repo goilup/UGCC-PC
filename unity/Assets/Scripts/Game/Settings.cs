@@ -20,6 +20,7 @@ namespace Ugcc
 		public float musicVolume = 0.8f;
 		public int lastSong = 0;
 		public int lastDifficulty = 1;
+		public int lastStyle = 0;              // 0 Standard, 1 Active (Wai Wai Party)
 		public bool autoplay = false;
 
 		static string FilePath { get { return Path.Combine(Application.persistentDataPath, "settings.json"); } }

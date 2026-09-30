@@ -26,7 +26,8 @@ namespace Ugcc
 		public const double LeadSeconds = 1.5;
 
 		public readonly Song Song;
-		public readonly int Difficulty;
+		public readonly int Difficulty;       // 0..3
+		public readonly int Slot;             // style * 4 + difficulty
 		public readonly bool Autoplay;
 		public Chart Chart;
 		public Note[] Notes, Duals;
@@ -57,17 +58,18 @@ namespace Ugcc
 		readonly CoreEvent[] events = new CoreEvent[256];
 		int endMs;
 
-		public PlaySession(Game game, Song song, int difficulty, bool autoplay, AudioSource src, PlayInput inp, Settings st)
+		public PlaySession(Game game, Song song, int slot, bool autoplay, AudioSource src, PlayInput inp, Settings st)
 		{
 			Song = song;
-			Difficulty = difficulty;
+			Slot = slot;
+			Difficulty = slot & 3;
 			Autoplay = autoplay;
 			source = src;
 			input = inp;
 			JudgeOffsetMs = st.judgeOffsetMs;
 
-			Chart = game.LoadChart(song, difficulty);
-			if (Native.ugcc_play_begin(Chart.Handle, difficulty, autoplay ? 1 : 0) == 0) {
+			Chart = game.LoadChart(song, slot);
+			if (Native.ugcc_play_begin(Chart.Handle, Difficulty, autoplay ? 1 : 0) == 0) {
 				string e = Native.LastError;
 				Chart.Dispose();
 				throw new InvalidOperationException("play: " + e);

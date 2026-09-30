@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define UGCC_API_VERSION 2
+#define UGCC_API_VERSION 3
 
 /* -------------------------------------------------------------------------
  * general
@@ -245,7 +245,9 @@ UGCC_API void    ugcc_play_end(void);
  * game folders: a game's own data, read as it ships (no import step)
  *
  *   GROOVE COASTER arcade (GC1EX)  the install folder or its data/ folder
- *   Wai Wai Party (Switch)         a romfs dump (recognised; reading: to come)
+ *   Wai Wai Party (Switch)         a romfs dump; a folder holding the base
+ *                                  game, its update and DLC packs (each a
+ *                                  romfs) is read as one game
  * ------------------------------------------------------------------------- */
 
 typedef struct UgccGame UgccGame;
@@ -256,13 +258,19 @@ typedef struct {
 	int32_t kind;            /* UGCC_GAME_* */
 	int32_t song_count;      /* playable songs (music and at least one chart on disk) */
 	int32_t skipped;         /* list entries whose files are missing */
+	int32_t layers;          /* data roots read (romfs: base, update, DLC ...) */
 } UgccGameInfo;
+
+/* Chart slots: style * 4 + difficulty (EASY NORMAL HARD, then EXTRA in the
+ * arcade / MASTER in Wai Wai Party); style 0 Standard -- the arcade's only --
+ * and 1 Active (Wai Wai Party's second chart set). */
+#define UGCC_SLOTS 8
 
 typedef struct {
 	int32_t id;
 	int32_t genre;
-	int32_t level[4];        /* EASY NORMAL HARD EXTRA(arcade) / MASTER(WWP); 0 = none */
-	int32_t has_chart[4];
+	int32_t level[UGCC_SLOTS];     /* 0 = none */
+	int32_t has_chart[UGCC_SLOTS];
 	int32_t preview_start_ms;
 	int32_t preview_end_ms;
 	int32_t has_jacket;
@@ -272,24 +280,26 @@ typedef struct {
 enum {
 	UGCC_TEXT_TITLE = 0, UGCC_TEXT_ARTIST, UGCC_TEXT_SORT, UGCC_TEXT_SHORT, UGCC_TEXT_BPM,
 	UGCC_TEXT_DURATION, UGCC_TEXT_MUSIC_PATH, UGCC_TEXT_JACKET_PATH,
-	UGCC_TEXT_CHART_PATH = 8,    /* + difficulty */
-	UGCC_TEXT_CHART_STEM = 12,   /* + difficulty */
-	UGCC_TEXT_COUNT = 16
+	UGCC_TEXT_CHART_PATH = 8,    /* + slot */
+	UGCC_TEXT_CHART_STEM = 16,   /* + slot */
+	UGCC_TEXT_COUNT = 24
 };
 
 /* `folder` in UTF-8.  NULL on failure (ugcc_last_error says why). */
 UGCC_API UgccGame*   ugcc_game_open(const char* folder);
 UGCC_API void        ugcc_game_close(UgccGame* g);
 UGCC_API void        ugcc_game_info(const UgccGame* g, UgccGameInfo* out);
-/* The data root found (UTF-8, "/" separators). */
+/* The folder given, and each data root found in it (UTF-8, "/" separators). */
 UGCC_API const char* ugcc_game_root(const UgccGame* g);
+UGCC_API const char* ugcc_game_layer(const UgccGame* g, int32_t index);
 UGCC_API int32_t     ugcc_game_song(const UgccGame* g, int32_t index, UgccSong* out);
 /* UTF-8, "" when none; owned by the game (valid until ugcc_game_close). */
 UGCC_API const char* ugcc_game_song_text(const UgccGame* g, int32_t index, int32_t which);
-UGCC_API UgccChart*  ugcc_game_chart_load(const UgccGame* g, int32_t index, int32_t difficulty);
+/* The chart in `slot` (style * 4 + difficulty); play it with ugcc_play_begin(c, slot & 3, ...). */
+UGCC_API UgccChart*  ugcc_game_chart_load(const UgccGame* g, int32_t index, int32_t slot);
 
 /* -------------------------------------------------------------------------
- * music: decoded to float PCM (WAV now; the Switch's Opus: to come)
+ * music: decoded to float PCM (WAV; the Switch's Nintendo Opus)
  * ------------------------------------------------------------------------- */
 
 typedef struct UgccAudio UgccAudio;
@@ -309,7 +319,7 @@ UGCC_API int32_t    ugcc_audio_seek(UgccAudio* a, int32_t frame);
 UGCC_API void       ugcc_audio_close(UgccAudio* a);
 
 /* -------------------------------------------------------------------------
- * pictures: decoded to RGBA8 (DDS now; the Switch's BNTX: to come)
+ * pictures: decoded to RGBA8 (DDS; the Switch's BNTX)
  * ------------------------------------------------------------------------- */
 
 typedef struct UgccImage UgccImage;

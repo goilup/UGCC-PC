@@ -14,7 +14,9 @@ Groove Coaster Clone"), copied on 2026-09-29 from its working tree at commit
 | input.h, porttypes.h, formats_stage.h, item_ids.h | src/ | none |
 | input_sides.c/h | new | `input_derive_sides` copied from wwp3ds src/input.c unchanged; the autoplay (`ap_*`) with its frame counts as milliseconds |
 | src_chart.c/h | new | the native chart reader: a game's .dat / .dat.gz (+ _ext) -> the .wch image, the rules of wwp3ds tools/chart2wch.py (byte-identical on all 740 GC1EX charts, tools/test_native_reader.py) |
-| gamedir.c/h, media.c/h, gz.c/h, ufile.c/h | new | game folder detection and song lists, WAV / DDS decoding, gzip, UTF-8 file access |
+| gamedir.c/h, media.c/h, gz.c/h, ufile.c/h | new | game folder detection (the arcade; Wai Wai Party's base / update / DLC romfs merged) and song lists, WAV / Nintendo Opus / DDS / BNTX decoding, gzip, UTF-8 file access |
+| texdec.c/h | new | BC1-BC3 / BC7 and the Tegra block-linear de-swizzle: C transcriptions of the user's PC port's spec-derived decoders (D:/WWP/port/platform/bc_decode.cpp, tegra_swizzle.h; tables checked equal) |
+| third_party/opus | submodule | libopus v1.4 (xiph/opus, BSD), the decoder for Nintendo Opus; built into ugcc_core.dll by build.ps1 with the flags of D:/WWP/port/build_opus.sh |
 | ugcc_api.c, ../include/ugcc_core.h | new | the C API |
 
 The plan (docs/PLAN.md 1) is one shared copy for both ports (a submodule).

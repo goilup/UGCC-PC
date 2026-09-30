@@ -124,26 +124,47 @@ namespace Ugcc.Core
 	[StructLayout(LayoutKind.Sequential)]
 	public struct GameInfo
 	{
-		public int Kind, SongCount, Skipped;
+		public int Kind, SongCount, Skipped, Layers;
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
 	public struct SongInfo
 	{
 		public int Id, Genre;
-		public int Level0, Level1, Level2, Level3;
-		public int HasChart0, HasChart1, HasChart2, HasChart3;
+		// chart slots: style * 4 + difficulty (style 0 Standard, 1 Active -- Wai Wai Party's second set)
+		public int Level0, Level1, Level2, Level3, Level4, Level5, Level6, Level7;
+		public int HasChart0, HasChart1, HasChart2, HasChart3, HasChart4, HasChart5, HasChart6, HasChart7;
 		public int PreviewStartMs, PreviewEndMs, HasJacket;
 		public float CamDistScale;
 
-		public int Level(int d) { return d == 0 ? Level0 : d == 1 ? Level1 : d == 2 ? Level2 : Level3; }
-		public bool HasChart(int d) { return (d == 0 ? HasChart0 : d == 1 ? HasChart1 : d == 2 ? HasChart2 : HasChart3) != 0; }
+		public const int Slots = 8;
+
+		public int Level(int slot)
+		{
+			switch (slot) {
+			case 0: return Level0; case 1: return Level1; case 2: return Level2; case 3: return Level3;
+			case 4: return Level4; case 5: return Level5; case 6: return Level6; case 7: return Level7;
+			default: return 0;
+			}
+		}
+
+		public bool HasChart(int slot)
+		{
+			switch (slot) {
+			case 0: return HasChart0 != 0; case 1: return HasChart1 != 0; case 2: return HasChart2 != 0; case 3: return HasChart3 != 0;
+			case 4: return HasChart4 != 0; case 5: return HasChart5 != 0; case 6: return HasChart6 != 0; case 7: return HasChart7 != 0;
+			default: return false;
+			}
+		}
+
+		/// <summary>True if any chart of `style` (0 Standard, 1 Active) is there.</summary>
+		public bool HasStyle(int style) { for (int d = 0; d < 4; d++) if (HasChart(style * 4 + d)) return true; return false; }
 	}
 
 	public static class SongText
 	{
 		public const int Title = 0, Artist = 1, Sort = 2, Short = 3, Bpm = 4, Duration = 5, MusicPath = 6,
-			JacketPath = 7, ChartPath = 8, ChartStem = 12;
+			JacketPath = 7, ChartPath = 8, ChartStem = 16;   // + slot
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
@@ -203,6 +224,7 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_game_close(IntPtr g);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_game_info(IntPtr g, out GameInfo info);
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_root(IntPtr g);
+		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_layer(IntPtr g, int index);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_song(IntPtr g, int index, out SongInfo song);
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_song_text(IntPtr g, int index, int which);
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_chart_load(IntPtr g, int index, int difficulty);
@@ -218,7 +240,7 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_image_pixels(IntPtr im, byte[] outRgba, int cap, int bottomUp);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_image_free(IntPtr im);
 
-		public const int ApiVersion = 2;
+		public const int ApiVersion = 3;
 
 		public static string LastError { get { return Utf8(ugcc_last_error()); } }
 
@@ -326,7 +348,7 @@ namespace Ugcc.Core
 		public int Index;
 		public SongInfo Info;
 		public string Title, Artist, Sort, Short, Bpm, Duration, MusicPath, JacketPath;
-		public string[] ChartStem = new string[4];
+		public string[] ChartStem = new string[SongInfo.Slots];
 	}
 
 	/// <summary>A game's own data folder, read as it ships (arcade / Wai Wai Party). Dispose it.</summary>
@@ -335,6 +357,7 @@ namespace Ugcc.Core
 		IntPtr h;
 		public GameInfo Info;
 		public string Root;
+		public string[] Layers;         // the data roots read (romfs: update, DLC packs, base ...)
 		public Song[] Songs;
 
 		Game(IntPtr handle)
@@ -342,6 +365,8 @@ namespace Ugcc.Core
 			h = handle;
 			Native.ugcc_game_info(h, out Info);
 			Root = Native.Utf8(Native.ugcc_game_root(h));
+			Layers = new string[Info.Layers];
+			for (int i = 0; i < Layers.Length; i++) Layers[i] = Native.Utf8(Native.ugcc_game_layer(h, i));
 			Songs = new Song[Info.SongCount];
 			for (int i = 0; i < Songs.Length; i++) {
 				Song s = new Song();
@@ -355,7 +380,7 @@ namespace Ugcc.Core
 				s.Duration = Text(i, SongText.Duration);
 				s.MusicPath = Text(i, SongText.MusicPath);
 				s.JacketPath = Text(i, SongText.JacketPath);
-				for (int d = 0; d < 4; d++) s.ChartStem[d] = Text(i, SongText.ChartStem + d);
+				for (int k = 0; k < SongInfo.Slots; k++) s.ChartStem[k] = Text(i, SongText.ChartStem + k);
 				Songs[i] = s;
 			}
 		}
@@ -374,9 +399,10 @@ namespace Ugcc.Core
 			get { return Info.Kind == GameKind.Arcade ? "GROOVE COASTER (arcade)" : Info.Kind == GameKind.WaiWaiParty ? "Groove Coaster Wai Wai Party" : "?"; }
 		}
 
-		public Chart LoadChart(Song s, int difficulty)
+		/// <summary>The chart in `slot` (style * 4 + difficulty); play it at difficulty slot &amp; 3.</summary>
+		public Chart LoadChart(Song s, int slot)
 		{
-			IntPtr p = Native.ugcc_game_chart_load(h, s.Index, difficulty);
+			IntPtr p = Native.ugcc_game_chart_load(h, s.Index, slot);
 			if (p == IntPtr.Zero) throw new InvalidOperationException("chart: " + Native.LastError);
 			return new Chart(p);
 		}

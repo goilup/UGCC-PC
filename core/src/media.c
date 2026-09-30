@@ -4,11 +4,147 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <opus.h>
+
 #include "media.h"
+#include "texdec.h"
 #include "ufile.h"
 
 static u32 le16(const u8* p) { return p[0] | ((u32)p[1] << 8); }
 static u32 le32(const u8* p) { return p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24); }
+static u64 le64(const u8* p) { return le32(p) | ((u64)le32(p + 4) << 32); }
+static u32 be32(const u8* p) { return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3]; }
+
+/* ---- Nintendo Opus -------------------------------------------------------------------
+ *
+ * The container (wwp3ds tools/nxopus2pcm.c documents each field against the
+ * game's own loader):
+ *   0x00 u32 LE 0x80000001  0x04 u32 size  0x09 s8 channels  0x0a s16 record size
+ *   0x0c u32 rate  0x10 u32 data chunk offset  0x1c s16 pre-skip
+ *   data chunk: u32 LE 0x80000004, u32 size, then records of
+ *               { u32 BE packet length, u32 BE encoder final range, packet }
+ * Frame 0 is the game's position 0: the pre-skip frames are dropped. */
+
+#define OPUS_MAX_FRAMES 5760           /* 120 ms at 48 kHz, libopus's largest packet */
+
+struct MediaOpus {
+	u8*          file;
+	size_t       size;
+	size_t       data_start, data_end, next;   /* records */
+	OpusDecoder* dec;
+	u32          preskip;
+	u64          skip;                          /* frames still to drop before output */
+	float*       pcm;                           /* one decoded packet */
+	u32          pcm_frames, pcm_at;
+};
+
+static const char* opus_open(const char* path, MediaAudio* a)
+{
+	MediaOpus* o;
+	size_t n = 0, p;
+	u32 data_off, dsize;
+	int err = 0;
+	u64 total = 0;
+	u8* b = u_read_all(path, &n, 512u << 20);
+	if (!b) return "cannot read the audio file";
+	if (n < 0x20 || le32(b) != 0x80000001u) { free(b); return "not a Nintendo Opus file"; }
+	a->channels = (u32)(s8)b[0x09];
+	a->rate = le32(b + 0x0c);
+	data_off = le32(b + 0x10);
+	if (a->channels < 1 || a->channels > 2) { free(b); return "Nintendo Opus: channel count"; }
+	if (a->rate != 48000 && a->rate != 24000 && a->rate != 16000 && a->rate != 12000 && a->rate != 8000) {
+		free(b);
+		return "Nintendo Opus: sample rate";
+	}
+	if ((size_t)data_off + 8 > n || le32(b + data_off) != 0x80000004u) { free(b); return "Nintendo Opus: no data chunk"; }
+	dsize = le32(b + data_off + 4);
+	if ((size_t)data_off + 8 + dsize > n) { free(b); return "Nintendo Opus: data chunk runs past the end"; }
+
+	o = (MediaOpus*)calloc(1, sizeof *o);
+	if (!o) { free(b); return "out of memory"; }
+	o->file = b;
+	o->size = n;
+	o->data_start = o->next = (size_t)data_off + 8;
+	o->data_end = o->data_start + dsize;
+	o->preskip = (u32)(s16)le16(b + 0x1c);
+	o->skip = o->preskip;
+	o->pcm = (float*)malloc(sizeof(float) * OPUS_MAX_FRAMES * a->channels);
+	o->dec = opus_decoder_create((opus_int32)a->rate, (int)a->channels, &err);
+	if (!o->pcm || !o->dec || err != OPUS_OK) {
+		if (o->dec) opus_decoder_destroy(o->dec);
+		free(o->pcm);
+		free(b);
+		free(o);
+		return "Nintendo Opus: decoder";
+	}
+	for (p = o->data_start; p + 8 <= o->data_end;) {        /* the length: every packet's frame count */
+		u32 len = be32(b + p);
+		int f;
+		if (len == 0 || p + 8 + len > o->data_end) break;
+		f = opus_packet_get_nb_samples(b + p + 8, (opus_int32)len, (opus_int32)a->rate);
+		if (f > 0) total += (u64)f;
+		p += 8 + len;
+	}
+	a->frames = total > o->preskip ? total - o->preskip : 0;
+	a->opus = o;
+	return NULL;
+}
+
+static s32 opus_read(MediaAudio* a, float* out, s32 frames)
+{
+	MediaOpus* o = a->opus;
+	s32 done = 0;
+	u32 ch = a->channels;
+	while (done < frames) {
+		if (o->pcm_at >= o->pcm_frames) {
+			u32 len;
+			int got;
+			if (o->next + 8 > o->data_end) break;
+			len = be32(o->file + o->next);
+			if (len == 0 || o->next + 8 + len > o->data_end) break;
+			got = opus_decode_float(o->dec, o->file + o->next + 8, (opus_int32)len, o->pcm, OPUS_MAX_FRAMES, 0);
+			o->next += 8 + len;
+			if (got < 0) return done ? done : -1;
+			o->pcm_frames = (u32)got;
+			o->pcm_at = 0;
+			if (o->skip) {
+				u32 drop = o->skip < (u64)o->pcm_frames ? (u32)o->skip : o->pcm_frames;
+				o->pcm_at = drop;
+				o->skip -= drop;
+			}
+			continue;
+		}
+		{
+			u32 take = o->pcm_frames - o->pcm_at;
+			if (take > (u32)(frames - done)) take = (u32)(frames - done);
+			memcpy(out + (size_t)done * ch, o->pcm + (size_t)o->pcm_at * ch, sizeof(float) * take * ch);
+			o->pcm_at += take;
+			done += (s32)take;
+		}
+	}
+	a->pos += (u64)done;
+	return done;
+}
+
+static bool opus_seek(MediaAudio* a, u64 frame)
+{
+	MediaOpus* o = a->opus;
+	opus_decoder_ctl(o->dec, OPUS_RESET_STATE);
+	o->next = o->data_start;
+	o->pcm_frames = o->pcm_at = 0;
+	o->skip = o->preskip + frame;                  /* decode from the start and drop up to it */
+	a->pos = frame;
+	return true;
+}
+
+static void opus_close(MediaOpus* o)
+{
+	if (!o) return;
+	if (o->dec) opus_decoder_destroy(o->dec);
+	free(o->pcm);
+	free(o->file);
+	free(o);
+}
 
 /* ---- WAV ------------------------------------------------------------------------------ */
 
@@ -19,10 +155,16 @@ const char* media_audio_open(const char* path, MediaAudio* a)
 	memset(a, 0, sizeof *a);
 	a->f = u_fopen(path, "rb");
 	if (!a->f) return "cannot open the audio file";
-	if (fread(h, 1, 12, a->f) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) {
-		media_audio_close(a);
-		return "not a RIFF WAVE file";
+	if (fread(h, 1, 12, a->f) != 12) { media_audio_close(a); return "audio file too short"; }
+	if (le32(h) == 0x80000001u) {
+		const char* e;
+		fclose(a->f);
+		a->f = NULL;
+		e = opus_open(path, a);
+		if (e) media_audio_close(a);
+		return e;
 	}
+	if (memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) { media_audio_close(a); return "not a RIFF WAVE or Nintendo Opus file"; }
 	for (;;) {
 		u32 size;
 		if (fread(ck, 1, 8, a->f) != 8) { media_audio_close(a); return "WAVE: no data chunk"; }
@@ -58,8 +200,11 @@ const char* media_audio_open(const char* path, MediaAudio* a)
 
 s32 media_audio_read(MediaAudio* a, float* out, s32 frames)
 {
-	u32 bps = a->bits / 8, fsz = bps * a->channels;
+	u32 bps, fsz;
 	size_t want, got, i, n;
+	if (a->opus) return frames > 0 ? opus_read(a, out, frames) : 0;
+	bps = a->bits / 8;
+	fsz = bps * a->channels;
 	if (!a->f || frames <= 0) return 0;
 	if ((u64)frames > a->frames - a->pos) frames = (s32)(a->frames - a->pos);
 	if (frames <= 0) return 0;
@@ -93,8 +238,9 @@ s32 media_audio_read(MediaAudio* a, float* out, s32 frames)
 
 bool media_audio_seek(MediaAudio* a, u64 frame)
 {
-	if (!a->f) return false;
 	if (frame > a->frames) frame = a->frames;
+	if (a->opus) return opus_seek(a, frame);
+	if (!a->f) return false;
 	if (fseek(a->f, a->data_off + (long)(frame * a->channels * (a->bits / 8)), SEEK_SET) != 0) return false;
 	a->pos = frame;
 	return true;
@@ -104,6 +250,7 @@ void media_audio_close(MediaAudio* a)
 {
 	if (!a) return;
 	if (a->f) fclose(a->f);
+	opus_close(a->opus);
 	free(a->buf);
 	memset(a, 0, sizeof *a);
 }
@@ -120,100 +267,34 @@ static u8 chan(u32 px, u32 m, u8 dflt)
 	return (u8)((((px & m) >> mask_shift(m)) * 255u + mx / 2) / mx);
 }
 
-static void rgb565(u32 c, u8 out[4])
+static const char* dds_load(const u8* d, size_t n, MediaImage* img)
 {
-	u32 r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
-	out[0] = (u8)((r * 527 + 23) >> 6);
-	out[1] = (u8)((g * 259 + 33) >> 6);
-	out[2] = (u8)((b * 527 + 23) >> 6);
-	out[3] = 255;
-}
-
-/* one 4x4 colour block (BC1; `four` = the 4-colour mode BC2/BC3 always use) */
-static void bc1_block(const u8* b, u8 px[16][4], bool four)
-{
-	u8 c[4][4];
-	u32 c0 = le16(b), c1 = le16(b + 2), bits = le32(b + 4), i, k;
-	rgb565(c0, c[0]);
-	rgb565(c1, c[1]);
-	if (c0 > c1 || four) {
-		for (k = 0; k < 3; k++) {
-			c[2][k] = (u8)((2 * c[0][k] + c[1][k] + 1) / 3);
-			c[3][k] = (u8)((c[0][k] + 2 * c[1][k] + 1) / 3);
-		}
-		c[2][3] = c[3][3] = 255;
-	} else {
-		for (k = 0; k < 3; k++) c[2][k] = (u8)((c[0][k] + c[1][k]) / 2);
-		c[2][3] = 255;
-		c[3][0] = c[3][1] = c[3][2] = c[3][3] = 0;
-	}
-	for (i = 0; i < 16; i++) memcpy(px[i], c[(bits >> (2 * i)) & 3], 4);
-}
-
-static void bc3_alpha(const u8* b, u8 px[16][4])
-{
-	u32 a[8], i;
-	u64 bits = 0;
-	a[0] = b[0];
-	a[1] = b[1];
-	if (a[0] > a[1]) for (i = 1; i < 7; i++) a[i + 1] = ((7 - i) * a[0] + i * a[1] + 3) / 7;
-	else {
-		for (i = 1; i < 5; i++) a[i + 1] = ((5 - i) * a[0] + i * a[1] + 2) / 5;
-		a[6] = 0;
-		a[7] = 255;
-	}
-	for (i = 0; i < 6; i++) bits |= (u64)b[2 + i] << (8 * i);
-	for (i = 0; i < 16; i++) px[i][3] = (u8)a[(bits >> (3 * i)) & 7];
-}
-
-const char* media_image_load(const char* path, MediaImage* img)
-{
-	size_t n = 0;
-	u8* d = u_read_all(path, &n, 64u << 20);
 	u32 w, h, flags, fourcc, bits, rm, gm, bm, am, x, y;
 	const u8* p;
-	memset(img, 0, sizeof *img);
-	if (!d) return "cannot read the image";
-	if (n < 128 || memcmp(d, "DDS ", 4) || le32(d + 4) != 124) { free(d); return "not a DDS file"; }
+	if (n < 128 || le32(d + 4) != 124) return "DDS: bad header";
 	h = le32(d + 12);
 	w = le32(d + 16);
 	flags = le32(d + 80);
 	fourcc = le32(d + 84);
 	bits = le32(d + 88);
 	rm = le32(d + 92); gm = le32(d + 96); bm = le32(d + 100); am = le32(d + 104);
-	if (!w || !h || w > 8192 || h > 8192) { free(d); return "DDS: bad size"; }
+	if (!w || !h || w > 8192 || h > 8192) return "DDS: bad size";
 	img->rgba = (u8*)malloc((size_t)w * h * 4);
-	if (!img->rgba) { free(d); return "out of memory"; }
+	if (!img->rgba) return "out of memory";
 	img->w = w;
 	img->h = h;
 	p = d + 128;
-
 	if (flags & 0x4u) {                                   /* DDPF_FOURCC */
-		bool dxt1 = !memcmp(&fourcc, "DXT1", 4), dxt3 = !memcmp(&fourcc, "DXT3", 4), dxt5 = !memcmp(&fourcc, "DXT5", 4);
-		u32 bw = (w + 3) / 4, bh = (h + 3) / 4, bsz = dxt1 ? 8 : 16, bx, by, i;
-		if (!dxt1 && !dxt3 && !dxt5) { media_image_free(img); free(d); return "DDS: compression not supported"; }
-		if (128 + (size_t)bw * bh * bsz > n) { media_image_free(img); free(d); return "DDS: truncated"; }
-		for (by = 0; by < bh; by++)
-			for (bx = 0; bx < bw; bx++) {
-				const u8* b = p + ((size_t)by * bw + bx) * bsz;
-				u8 px[16][4];
-				if (dxt1) bc1_block(b, px, false);
-				else {
-					bc1_block(b + 8, px, true);
-					if (dxt3) for (i = 0; i < 16; i++) px[i][3] = (u8)(((b[i / 2] >> (4 * (i & 1))) & 15) * 17);
-					else bc3_alpha(b, px);
-				}
-				for (i = 0; i < 16; i++) {
-					u32 X = bx * 4 + (i & 3), Y = by * 4 + i / 4;
-					if (X < w && Y < h) memcpy(img->rgba + ((size_t)Y * w + X) * 4, px[i], 4);
-				}
-			}
+		int fmt = !memcmp(&fourcc, "DXT1", 4) ? TEX_BC1 : !memcmp(&fourcc, "DXT3", 4) ? TEX_BC2 :
+		          !memcmp(&fourcc, "DXT5", 4) ? TEX_BC3 : 0;
+		if (!fmt) return "DDS: compression not supported";
+		if (!tex_decode(fmt, p, n - 128, w, h, img->rgba)) return "DDS: truncated";
 	} else if (flags & (0x40u | 0x20000u)) {            /* DDPF_RGB / DDPF_LUMINANCE */
 		u32 bpp = bits / 8;
 		bool alpha = (flags & 0x1u) != 0;
 		size_t pitch = (size_t)w * bpp;
-		if (bpp < 1 || bpp > 4) { media_image_free(img); free(d); return "DDS: pixel size not supported"; }
-		if (128 + pitch * h > n) { media_image_free(img); free(d); return "DDS: truncated"; }
+		if (bpp < 1 || bpp > 4) return "DDS: pixel size not supported";
+		if (128 + pitch * h > n) return "DDS: truncated";
 		for (y = 0; y < h; y++)
 			for (x = 0; x < w; x++) {
 				const u8* s = p + y * pitch + (size_t)x * bpp;
@@ -230,12 +311,81 @@ const char* media_image_load(const char* path, MediaImage* img)
 				o[3] = alpha ? chan(px, am, 255) : 255;
 			}
 	} else {
-		media_image_free(img);
-		free(d);
 		return "DDS: pixel format not supported";
 	}
-	free(d);
 	return NULL;
+}
+
+/* ---- BNTX -------------------------------------------------------------------------------
+ *
+ * Little-endian (wwp3ds tools/bntx_extract.py documents the layout):
+ *   header "BNTX"; +0x20 "NX  ", +0x24 u32 texture count, +0x28 u64 -> u64[count] BRTI
+ *   BRTI: +0x12 u16 tile mode (0 block-linear, 1 linear), +0x16 u16 mips,
+ *         +0x1c u32 format (type << 8 | 01 UNORM / 06 SRGB), +0x24 u32 width,
+ *         +0x28 u32 height, +0x34 u32 layout (low byte: log2 of the GOB rows per
+ *         block), +0x70 u64 -> u64[mips] data pointers
+ * The first texture's first mip is decoded. */
+
+static const char* bntx_load(const u8* d, size_t n, MediaImage* img)
+{
+	u64 arr, bp, mips_ptr, data;
+	u32 count, tile, fmt_code, w, h, bh_log2, rows, row_bytes, unit;
+	int fmt;
+	u8* linear;
+	bool ok;
+	if (n < 0x48 || memcmp(d + 0x20, "NX  ", 4)) return "BNTX: bad header";
+	count = le32(d + 0x24);
+	arr = le64(d + 0x28);
+	if (!count || arr + 8 > n) return "BNTX: no texture";
+	bp = le64(d + arr);
+	if (bp + 0x78 > n || memcmp(d + bp, "BRTI", 4)) return "BNTX: bad texture info";
+	tile = le16(d + bp + 0x12);
+	fmt_code = le32(d + bp + 0x1c);
+	w = le32(d + bp + 0x24);
+	h = le32(d + bp + 0x28);
+	bh_log2 = le32(d + bp + 0x34) & 0xffu;
+	mips_ptr = le64(d + bp + 0x70);
+	if (!w || !h || w > 8192 || h > 8192 || mips_ptr + 8 > n) return "BNTX: bad texture size";
+	data = le64(d + mips_ptr);
+	if (data >= n) return "BNTX: bad data pointer";
+	switch (fmt_code >> 8) {
+	case 0x0b: fmt = TEX_RGBA8; break;
+	case 0x1a: fmt = TEX_BC1; break;
+	case 0x1b: fmt = TEX_BC2; break;
+	case 0x1c: fmt = TEX_BC3; break;
+	case 0x20: fmt = TEX_BC7; break;
+	default: return "BNTX: texture format not supported";
+	}
+	unit = tex_unit_bytes(fmt);
+	rows = tex_is_block(fmt) ? (h + 3) / 4 : h;
+	row_bytes = (tex_is_block(fmt) ? (w + 3) / 4 : w) * unit;
+	linear = (u8*)malloc((size_t)rows * row_bytes);
+	img->rgba = (u8*)malloc((size_t)w * h * 4);
+	if (!linear || !img->rgba) { free(linear); return "out of memory"; }
+	if (tile == 0) tex_deswizzle_tegra(linear, d + data, n - (size_t)data, rows, row_bytes, 1u << (bh_log2 > 5 ? 5 : bh_log2));
+	else if ((size_t)rows * row_bytes <= n - (size_t)data) memcpy(linear, d + data, (size_t)rows * row_bytes);
+	else { free(linear); return "BNTX: truncated"; }
+	ok = tex_decode(fmt, linear, (size_t)rows * row_bytes, w, h, img->rgba);
+	free(linear);
+	if (!ok) return "BNTX: decode failed";
+	img->w = w;
+	img->h = h;
+	return NULL;
+}
+
+const char* media_image_load(const char* path, MediaImage* img)
+{
+	size_t n = 0;
+	u8* d = u_read_all(path, &n, 64u << 20);
+	const char* e;
+	memset(img, 0, sizeof *img);
+	if (!d) return "cannot read the image";
+	if (n >= 4 && !memcmp(d, "DDS ", 4)) e = dds_load(d, n, img);
+	else if (n >= 4 && !memcmp(d, "BNTX", 4)) e = bntx_load(d, n, img);
+	else e = "not a DDS or BNTX file";
+	free(d);
+	if (e) media_image_free(img);
+	return e;
 }
 
 void media_image_free(MediaImage* img)

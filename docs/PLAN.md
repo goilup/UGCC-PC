@@ -81,24 +81,36 @@ F1 cycles the modes, also during play.
 
 ## 4. Reading the games' own files
 
-`ugcc_game_open(folder)` accepts the folder itself or the one above it
-(the arcade's install folder holding `data/`, a dump holding `romfs/`) and
-tells the games apart by their layout (`core/src/gamedir.c`).
+`ugcc_game_open(folder)` looks for data roots -- a folder with
+`boot/stage_param.dat` and `stage/` -- in the folder itself and up to four
+levels below it, and tells the games apart by their layout
+(`core/src/gamedir.c`). A Wai Wai Party dump is several romfs: the base game,
+its update and the DLC packs (the user's `D:/WWP`: `MAINGAME/1`,
+`GAMEUPDATE/1`, 49 `DLC/*/0`); pointing at the folder that holds them reads
+them as one game. The newest song list wins per song (the update's over the
+base's); each song's files are looked up in its own romfs first, then the
+others.
 
 | | GROOVE COASTER arcade (GC1EX) | Wai Wai Party (Switch romfs) |
 |---|---|---|
-| song list | `boot/stage_param.dat`, the arcade layout (measured, `gamedir.c`) | `boot/stage_param.dat`, the WWP layout (wwp3ds `tools/song_index.py`); DLC lists |
-| charts | `stage/<chart>.dat` + `_ext.dat`; 44-byte legacy header or the 52-byte one with versions 10201..10501 | `stage/data_gz/<chart>_<n>.dat.gz` + `_ext.dat.gz`, version 10705 |
-| camera | section 4 of the chart | the same |
-| music | `stage/sound/<bgm>_BGM.wav`, PCM16 stereo 44.1 kHz | `stage/sound/<bgm>_bgm.wav.opus`, Nintendo Opus |
-| jackets | `stage/2d/<short>_menu.dds`, 512 x 256 RGBA atlas (the jacket is its 160 x 160 top-left) | `stage/2d/<s2>_menu.bntx`, Switch-swizzled BCn |
-| status | **done** | detected; the song list, Opus and BNTX readers are next |
+| song list | `boot/stage_param.dat`, the arcade layout (measured, `gamedir.c`) | `boot/stage_param.dat` of each romfs (wwp3ds `tools/song_index.py`); the base game's 1.0 list lacks the eight detail-level strings and carries stale bytes after its records |
+| charts | `stage/<chart>.dat` + `_ext.dat`; 44-byte legacy header or the 52-byte one with versions 10201..10501 | `stage/data_gz/<chart>_<n>.dat.gz` + `_ext.dat.gz`, version 10705; n = 1 Standard, 2 Active |
+| camera | section 4 of the chart | the same, with the song's distance multiplier (`stage_param` `ver`, wwp3ds camfit.py) |
+| music | `stage/sound/<bgm>_BGM.wav`, PCM16 stereo 44.1 kHz | `stage/sound/<bgm>_bgm.wav.opus`, Nintendo Opus (libopus 1.4, a submodule) |
+| jackets | `stage/2d/<short>_menu.dds`, 512 x 256 RGBA atlas (the jacket is its 160 x 160 top-left) | `stage/2d/(eng/)<asset>_menu.bntx`, 512 x 512 BC7 block-linear (the jacket is 336 x 336 at (2, 0)); DLC songs' in the update's `2d_boost/jacket/index<NNNN>/stage/2d` |
+| read | 237 songs, 740 charts | 602 songs (base + update + 49 DLC), 4,214 charts |
 
 * **Charts** (`core/src/src_chart.c`) are read into the engine's chart --
   the image wwp3ds `tools/chart2wch.py` writes -- with that converter's
-  rules. Checked on all **740 arcade charts: byte-identical** to the Python
-  converters' `.wch` and `.wcam` (`tools/test_native_reader.py`), and the
-  gzip path through the same charts (`core/src/gz.c`, no zlib).
+  rules. Checked **byte-identical** on all **740 arcade charts** (against the
+  imported `.wch` / `.wcam`, `tools/test_native_reader.py`) and all **4,214
+  Wai Wai Party charts** (against `chart2wch.py` / `camfit.py` run on the same
+  files, `tools/test_wwp_reader.py`), camera tracks included; the gzip path
+  (`core/src/gz.c`, no zlib) through both.
+* **Music and pictures:** every song's music decodes (WAV; Nintendo Opus via
+  libopus, pre-skip dropped as the game does); every jacket decodes (DDS;
+  BNTX: Tegra de-swizzle and BC7 in `core/src/texdec.c`, C transcriptions of
+  the spec-derived decoders in the user's PC port, tables checked equal).
 * The one field computed differently is `max_chain_ref`, a cross-check the
   converter takes from `gcrules.py`: the core fills it from its own
   all-GREAT simulation. They differ on 6 arcade charts (tatsh easy /
@@ -114,15 +126,17 @@ tells the games apart by their layout (`core/src/gamedir.c`).
 * **M0 done.** `core/build.ps1` builds `ugcc_core.dll` warning-free with LLVM
   clang; `build/core_test.exe` autoplays a chart through the public API at
   30 / 60 / 144 / 540 fps and with random frame times.
-* **Native readers (arcade) done**: song list, charts, camera, WAV, DDS, gzip;
-  237 songs / 740 charts from `C:/.../GC1EX` directly. Every chart agrees at
-  every frame rate (`tools/test_all_charts.py`: 740 / 740); 729 play PERFECT
-  on autoplay, 11 dense HARD charts lose a few points to the autoplay's
-  provisional SCRATCH / BEAT cadence or side choice (an autoplay limit).
-* **C# bindings** (API 2, `unity/Assets/Scripts/Core/UgccCore.cs`) are checked
-  against the real DLL outside Unity (`tools/bindings_test/run.ps1`: every
-  struct's size matches; opening the GC1EX folder, its music and jacket, and
-  a PERFECT autoplay at 540 fps through C#).
+* **M1 done: both games read as they ship.** Arcade: 237 songs / 740 charts
+  from `C:/.../GC1EX`. Wai Wai Party: 602 songs / 4,214 charts from `D:/WWP`
+  (base, update, 49 DLC). Every chart of both games agrees at every frame
+  rate (`tools/test_all_charts.py`, `tools/test_all_charts_game.py`); on
+  autoplay 729 / 740 and 4,208 / 4,214 play PERFECT, the rest lose a few
+  points to the autoplay's provisional SCRATCH / BEAT cadence or side choice
+  (an autoplay limit, not a judge one).
+* **C# bindings** (API 3, `unity/Assets/Scripts/Core/UgccCore.cs`) are checked
+  against the real DLL outside Unity (`tools/bindings_test/run.ps1 <folder>`:
+  every struct's size matches; a folder's first song, its music and jacket,
+  and a PERFECT autoplay at 540 fps through C#, on both games).
 * **M2 done** (the first playable build): `unity/Builds/Windows/UGCC-PC.exe`.
   Folder prompt, song select (mouse / keys / pad), play, results; the play
   field in M2 shapes (rail, marks, approach rings, holds, avatar, judgements).
@@ -137,7 +151,7 @@ tells the games apart by their layout (`core/src/gamedir.c`).
 | | milestone | done when |
 |---|---|---|
 | M0 | repo, core DLL, C API, the arcade charts through the engine | an arcade chart plays to a perfect autoplay score through the DLL |
-| M1 | native readers: arcade (done), Wai Wai Party (song lists incl. DLC, Opus, BNTX) | both games' folders play without any conversion |
+| M1 | native readers: arcade and Wai Wai Party (song lists incl. update and DLC, charts, Opus, BNTX) -- **done** | both games' folders play without any conversion |
 | M2 | Unity bootstrap: native plugin, audio clock, timestamped input, rail + notes at uncapped fps, the three aspect modes | a song plays start to end at 540 fps with no drift |
 | M3 | the full play field look (rail, marks, rings, effects), the games' own sprites and sounds | side by side with the arcade reference |
 | M4 | the 3D stage (models, camera, colours) | the stage matches the 3DS port's frame for frame |

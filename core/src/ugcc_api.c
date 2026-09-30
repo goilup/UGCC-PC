@@ -547,9 +547,15 @@ void ugcc_game_info(const UgccGame* g, UgccGameInfo* out)
 	out->kind = g->d.kind;
 	out->song_count = (int32_t)g->d.count;
 	out->skipped = (int32_t)g->d.skipped;
+	out->layers = (int32_t)g->d.root_count;
 }
 
 const char* ugcc_game_root(const UgccGame* g) { return g ? g->d.root : ""; }
+
+const char* ugcc_game_layer(const UgccGame* g, int32_t index)
+{
+	return (g && index >= 0 && index < (int32_t)g->d.root_count) ? g->d.roots[index] : "";
+}
 
 int32_t ugcc_game_song(const UgccGame* g, int32_t index, UgccSong* out)
 {
@@ -561,7 +567,7 @@ int32_t ugcc_game_song(const UgccGame* g, int32_t index, UgccSong* out)
 	s = &g->d.songs[index];
 	out->id = (int32_t)s->id;
 	out->genre = (int32_t)s->genre;
-	for (k = 0; k < 4; k++) {
+	for (k = 0; k < UGCC_SLOTS; k++) {
 		out->level[k] = (int32_t)s->level[k];
 		out->has_chart[k] = s->has_chart[k] ? 1 : 0;
 	}
@@ -578,17 +584,17 @@ const char* ugcc_game_song_text(const UgccGame* g, int32_t index, int32_t which)
 	return g->d.songs[index].text[which];
 }
 
-UgccChart* ugcc_game_chart_load(const UgccGame* g, int32_t index, int32_t difficulty)
+UgccChart* ugcc_game_chart_load(const UgccGame* g, int32_t index, int32_t slot)
 {
 	const GdSong* s;
 	g_err[0] = '\0';
-	if (!g || index < 0 || index >= (int32_t)g->d.count || difficulty < 0 || difficulty > 3) {
-		set_err("game", "no such song / difficulty");
+	if (!g || index < 0 || index >= (int32_t)g->d.count || slot < 0 || slot >= GD_SLOTS) {
+		set_err("game", "no such song / chart slot");
 		return NULL;
 	}
 	s = &g->d.songs[index];
-	if (!s->has_chart[difficulty]) { set_err(s->text[GD_TEXT_TITLE], "no chart at this difficulty"); return NULL; }
-	return chart_from_source(s->text[GD_TEXT_CHART_PATH + difficulty], s->text[GD_TEXT_CHART_STEM + difficulty],
+	if (!s->has_chart[slot]) { set_err(s->text[GD_TEXT_TITLE], "no chart in this slot"); return NULL; }
+	return chart_from_source(s->text[GD_TEXT_CHART_PATH + slot], s->text[GD_TEXT_CHART_STEM + slot],
 	                         s->cam_dist_scale);
 }
 

@@ -10,7 +10,7 @@
 //   -autotest             play one chart on autoplay (muted), write screenshots
 //                         of the three screen modes at several window shapes
 //                         and a log, then quit.  With it:
-//   -song <short> -diff <0..3> -seconds <s> -shots <folder>
+//   -song <short> -diff <slot 0..7: style * 4 + difficulty> -seconds <s> -shots <folder>
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -44,7 +44,8 @@ namespace Ugcc
 		State state = State.Folder;
 		Game game;
 		string folderText = "", folderError = "";
-		int sel, diff = 1;
+		int sel, diff = 1, style;              // the chart: style * 4 + diff (style 1 = Active, Wai Wai Party)
+		int Slot { get { return style * 4 + diff; } }
 		Vector2 listScroll;
 		Texture2D jacket;
 		int jacketFor = -1;
@@ -57,7 +58,7 @@ namespace Ugcc
 		PlaySession play;
 		Result lastResult;
 		Song lastSong;
-		int lastDiff;
+		int lastSlot;
 		bool diag = true;
 
 		// the frame's camera, for projecting labels
@@ -70,7 +71,7 @@ namespace Ugcc
 		float fps;
 
 		// autotest
-		bool autotest;
+		bool autotest, persist = true;
 		string atSong = "", atShots = "";
 		int atDiff = -1;
 		double atSeconds = 0;
@@ -88,7 +89,7 @@ namespace Ugcc
 			for (int i = 0; i < args.Length; i++) {
 				string a = args[i], next = i + 1 < args.Length ? args[i + 1] : "";
 				if (a == "-game") st.gameFolder = next;
-				else if (a == "-autotest") autotest = true;
+				else if (a == "-autotest") { autotest = true; persist = false; }
 				else if (a == "-song") atSong = next;
 				else if (a == "-diff") int.TryParse(next, out atDiff);
 				else if (a == "-seconds") double.TryParse(next, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out atSeconds);
@@ -141,6 +142,12 @@ namespace Ugcc
 			if (autotest) AutotestBegin();
 		}
 
+		/// <summary>Persist the settings -- not from an autotest run, which must leave the player's alone.</summary>
+		void SaveSettings()
+		{
+			if (persist) st.Save();
+		}
+
 		void ApplyFrameRate()
 		{
 			QualitySettings.vSyncCount = st.vsync ? 1 : 0;
@@ -157,11 +164,12 @@ namespace Ugcc
 				st.gameFolder = folder.Trim().Trim('"');
 				sel = Mathf.Clamp(st.lastSong, 0, Math.Max(0, game.Songs.Length - 1));
 				diff = Mathf.Clamp(st.lastDifficulty, 0, 3);
+				style = Mathf.Clamp(st.lastStyle, 0, 1);
 				FixDifficulty(1);
 				jacketFor = -1;
 				state = game.Songs.Length > 0 ? State.Select : State.Folder;
 				if (game.Songs.Length == 0) folderError = "No playable songs in " + game.Root;
-				st.Save();
+				SaveSettings();
 				return true;
 			} catch (Exception e) {
 				folderError = e.Message;
@@ -174,7 +182,8 @@ namespace Ugcc
 		{
 			if (game == null || game.Songs.Length == 0) return;
 			Song s = game.Songs[sel];
-			for (int k = 0; k < 4 && !s.Info.HasChart(diff); k++) diff = (diff + step + 4) % 4;
+			if (!s.Info.HasStyle(style)) style = s.Info.HasStyle(0) ? 0 : 1;
+			for (int k = 0; k < 4 && !s.Info.HasChart(Slot); k++) diff = (diff + step + 4) % 4;
 		}
 
 		void OnDestroy()
@@ -183,7 +192,7 @@ namespace Ugcc
 			if (game != null) game.Dispose();
 			if (input != null) input.Dispose();
 			if (field != null) field.Dispose();
-			if (st != null) st.Save();
+			if (st != null) SaveSettings();
 		}
 
 		// ---- the loop ------------------------------------------------------------------------
@@ -249,7 +258,7 @@ namespace Ugcc
 		void CycleAspect()
 		{
 			st.aspect = (AspectMode)(((int)st.aspect + 1) % 3);
-			st.Save();
+			SaveSettings();
 		}
 
 		void SelectKeys(Keyboard kb, Gamepad pad)
@@ -267,7 +276,8 @@ namespace Ugcc
 				if (kb.leftArrowKey.wasPressedThisFrame) dmove = -1;
 				if (kb.rightArrowKey.wasPressedThisFrame) dmove = 1;
 				if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame) go = true;
-				if (kb.tabKey.wasPressedThisFrame) { st.autoplay = !st.autoplay; st.Save(); }
+				if (kb.tabKey.wasPressedThisFrame) { st.autoplay = !st.autoplay; SaveSettings(); }
+				if (kb.f2Key.wasPressedThisFrame && game.Songs[sel].Info.HasStyle(1 - style)) { style = 1 - style; FixDifficulty(1); }
 				if (kb.escapeKey.wasPressedThisFrame && !Application.isEditor) Application.Quit();
 			}
 			if (pad != null) {
@@ -276,7 +286,7 @@ namespace Ugcc
 				if (pad.dpad.left.wasPressedThisFrame || pad.leftShoulder.wasPressedThisFrame) dmove = -1;
 				if (pad.dpad.right.wasPressedThisFrame || pad.rightShoulder.wasPressedThisFrame) dmove = 1;
 				if (pad.buttonSouth.wasPressedThisFrame || pad.startButton.wasPressedThisFrame) go = true;
-				if (pad.buttonNorth.wasPressedThisFrame) { st.autoplay = !st.autoplay; st.Save(); }
+				if (pad.buttonNorth.wasPressedThisFrame) { st.autoplay = !st.autoplay; SaveSettings(); }
 			}
 			if (move != 0) {
 				sel = Mathf.Clamp(sel + move, 0, n - 1);
@@ -285,24 +295,25 @@ namespace Ugcc
 			}
 			if (dmove != 0) {
 				int d = diff;
-				do d = (d + dmove + 4) % 4; while (!game.Songs[sel].Info.HasChart(d) && d != diff);
+				do d = (d + dmove + 4) % 4; while (!game.Songs[sel].Info.HasChart(style * 4 + d) && d != diff);
 				diff = d;
 			}
-			if (go) StartPlay(game.Songs[sel], diff, st.autoplay);
+			if (go) StartPlay(game.Songs[sel], Slot, st.autoplay);
 		}
 
 		// ---- play ---------------------------------------------------------------------------
 
-		void StartPlay(Song s, int d, bool auto)
+		void StartPlay(Song s, int slot, bool auto)
 		{
 			playError = "";
 			try {
 				st.lastSong = s.Index;
-				st.lastDifficulty = d;
-				st.Save();
-				play = new PlaySession(game, s, d, auto, music, input, st);
+				st.lastDifficulty = slot & 3;
+				st.lastStyle = slot >> 2;
+				SaveSettings();
+				play = new PlaySession(game, s, slot, auto, music, input, st);
 				lastSong = s;
-				lastDiff = d;
+				lastSlot = slot;
 				field.SetVisible(true);
 				playCam.enabled = true;
 				state = State.Play;
@@ -417,7 +428,8 @@ namespace Ugcc
 
 			// header
 			GUI.Label(new Rect(40 * s, 20 * s, 600 * s, 60 * s), "UGCC-PC", sTitle);
-			GUI.Label(new Rect(300 * s, 34 * s, W - 700 * s, 40 * s), game.KindName + "  ·  " + game.Songs.Length + " songs  ·  " + game.Root, sSmall);
+			GUI.Label(new Rect(300 * s, 34 * s, W - 700 * s, 40 * s), game.KindName + "  ·  " + game.Songs.Length + " songs  ·  " + game.Root +
+				(game.Layers.Length > 1 ? "  (" + game.Layers.Length + " data folders)" : ""), sSmall);
 			if (GUI.Button(new Rect(W - 260 * s, 24 * s, 220 * s, 48 * s), "Game folder…", sButton)) { folderText = st.gameFolder; state = State.Folder; }
 
 			// the song list
@@ -431,13 +443,13 @@ namespace Ugcc
 				Rect r = new Rect(0, i * rowH, listW - 24 * s, rowH - 4 * s);
 				if (i == sel) Box(r, new Color(0.25f, 0.55f, 1f, 0.35f));
 				if (GUI.Button(r, GUIContent.none, GUIStyle.none)) {
-					if (i == sel) StartPlay(so, diff, st.autoplay);
+					if (i == sel) StartPlay(so, Slot, st.autoplay);
 					else { sel = i; FixDifficulty(1); }
 				}
 				GUI.Label(new Rect(r.x, r.y, r.width - 260 * s, r.height), so.Title + "  <size=" + (int)(18 * s) + "><color=#8890a8>" + so.Artist + "</color></size>", i == sel ? sRowSel : sRow);
 				for (int d = 0; d < 4; d++) {
-					int lv = so.Info.Level(d);
-					if (!so.Info.HasChart(d)) continue;
+					int lv = so.Info.Level(style * 4 + d);
+					if (!so.Info.HasChart(style * 4 + d)) continue;
 					Rect lr = new Rect(r.xMax - (4 - d) * 60 * s, r.y + 10 * s, 52 * s, r.height - 20 * s);
 					Box(lr, DiffColor(d, i == sel && d == diff ? 0.95f : 0.35f));
 					GUI.Label(lr, lv.ToString(), sCenter);
@@ -450,12 +462,8 @@ namespace Ugcc
 			float px = listX + listW + 40 * s, pw = W - px - 40 * s, py = listY;
 			LoadJacket(cur);
 			float js = Mathf.Min(pw * 0.45f, 300 * s);
-			if (jacket != null) {
-				Rect uvr = new Rect(0f, (jacket.height - 160f) / jacket.height, 160f / jacket.width, 160f / jacket.height);
-				GUI.DrawTextureWithTexCoords(new Rect(px, py, js, js), jacket, uvr);
-			} else {
-				Box(new Rect(px, py, js, js), new Color(1, 1, 1, 0.08f));
-			}
+			if (jacket != null) GUI.DrawTextureWithTexCoords(new Rect(px, py, js, js), jacket, JacketRect());
+			else Box(new Rect(px, py, js, js), new Color(1, 1, 1, 0.08f));
 			float tx = px + js + 24 * s, tw = pw - js - 24 * s;
 			GUIStyle wrapTitle = new GUIStyle(sTitle) { wordWrap = true, fontSize = (int)(34 * s) };
 			GUIStyle wrapText = new GUIStyle(sText) { wordWrap = true };
@@ -463,17 +471,28 @@ namespace Ugcc
 			GUI.Label(new Rect(tx, py + 136 * s, tw, 80 * s), cur.Artist, wrapText);
 			GUI.Label(new Rect(tx, py + 224 * s, tw, 32 * s), "BPM " + cur.Bpm + "   ·   " + cur.Duration, sSmall);
 			py += js + 20 * s;
+			if (cur.Info.HasStyle(1)) {
+				// Wai Wai Party's two chart sets
+				for (int k = 0; k < 2; k++) {
+					Rect sr = new Rect(px + k * (pw * 0.5f + 5 * s), py, pw * 0.5f - 5 * s, 44 * s);
+					bool has = cur.Info.HasStyle(k);
+					Box(sr, new Color(1f, 1f, 1f, !has ? 0.04f : k == style ? 0.3f : 0.1f));
+					if (has && GUI.Button(sr, GUIContent.none, GUIStyle.none)) { style = k; FixDifficulty(1); }
+					GUI.Label(sr, (k == 0 ? "STANDARD" : "ACTIVE") + (k == style ? "  (F2)" : ""), sCenter);
+				}
+				py += 52 * s;
+			}
 			float bw = (pw - 30 * s) / 4f;
 			for (int d = 0; d < 4; d++) {
 				Rect br = new Rect(px + d * (bw + 10 * s), py, bw, 64 * s);
-				bool has = cur.Info.HasChart(d);
+				bool has = cur.Info.HasChart(style * 4 + d);
 				Box(br, DiffColor(d, !has ? 0.08f : d == diff ? 0.95f : 0.3f));
 				if (has && GUI.Button(br, GUIContent.none, GUIStyle.none)) diff = d;
-				GUI.Label(br, dn[d] + "\n" + (has ? cur.Info.Level(d).ToString() : "–"), sCenter);
+				GUI.Label(br, dn[d] + "\n" + (has ? cur.Info.Level(style * 4 + d).ToString() : "–"), sCenter);
 			}
 			py += 76 * s;
 			st.autoplay = GUI.Toggle(new Rect(px, py, pw * 0.5f - 10 * s, 56 * s), st.autoplay, "  Autoplay (Tab)", sButton);
-			if (GUI.Button(new Rect(px + pw * 0.5f, py, pw * 0.5f, 56 * s), "PLAY  (Enter)", sButton)) StartPlay(cur, diff, st.autoplay);
+			if (GUI.Button(new Rect(px + pw * 0.5f, py, pw * 0.5f, 56 * s), "PLAY  (Enter)", sButton)) StartPlay(cur, Slot, st.autoplay);
 			py += 64 * s;
 			if (!string.IsNullOrEmpty(playError)) GUI.Label(new Rect(px, py, pw, 60 * s), "<color=#ff8080>" + playError + "</color>", sSmall);
 
@@ -483,12 +502,12 @@ namespace Ugcc
 			if (GUI.Button(new Rect(px + pw - 160 * s, py, 160 * s, 40 * s), "Change", sButton)) CycleAspect();
 			py += 48 * s;
 			bool vs = GUI.Toggle(new Rect(px, py, pw * 0.5f - 10 * s, 40 * s), st.vsync, "  VSync", sButton);
-			if (vs != st.vsync) { st.vsync = vs; ApplyFrameRate(); st.Save(); }
+			if (vs != st.vsync) { st.vsync = vs; ApplyFrameRate(); SaveSettings(); }
 			int ci = Array.IndexOf(FpsCaps, st.fpsCap);
 			if (GUI.Button(new Rect(px + pw * 0.5f, py, pw * 0.5f, 40 * s), "Frame cap: " + (st.fpsCap > 0 ? st.fpsCap + " fps" : "none"), sButton)) {
 				st.fpsCap = FpsCaps[(Math.Max(ci, 0) + 1) % FpsCaps.Length];
 				ApplyFrameRate();
-				st.Save();
+				SaveSettings();
 			}
 			py += 48 * s;
 			st.audioOffsetMs = Stepper(new Rect(px, py, pw, 40 * s), "Audio offset", st.audioOffsetMs, " ms", s);
@@ -502,7 +521,7 @@ namespace Ugcc
 
 			// footer
 			GUI.Label(new Rect(40 * s, H - 100 * s, W - 80 * s, 36 * s),
-				"↑↓ song   ←→ difficulty   Enter play   Tab autoplay   F1 screen mode   Esc quit      " +
+				"↑↓ song   ←→ difficulty   F2 style   Enter play   Tab autoplay   F1 screen mode   Esc quit      " +
 				"Play: F / Space + W A S D (left),  J / Enter + arrows (right),  or a gamepad", sSmall);
 			GUI.Label(new Rect(40 * s, H - 60 * s, W - 80 * s, 36 * s), string.Format("{0:F0} fps", fps), sSmall);
 		}
@@ -518,6 +537,23 @@ namespace Ugcc
 			if (GUI.Button(new Rect(rx, r.y, b, r.height), "+1", sButton)) value += 1;
 			if (GUI.Button(new Rect(rx + b + g, r.y, b, r.height), "+5", sButton)) value += 5;
 			return Mathf.Clamp(value, -500, 500);
+		}
+
+		/// <summary>"HARD", "MASTER (Active)" ...</summary>
+		string ChartName(int slot)
+		{
+			bool wwp = game != null && game.Info.Kind == GameKind.WaiWaiParty;
+			return (wwp ? DiffNamesWwp : DiffNames)[slot & 3] + (wwp ? ((slot >> 2) != 0 ? " (Active)" : " (Standard)") : "");
+		}
+
+		/// <summary>The jacket square inside the game's menu atlas (UV, bottom-up): the arcade's
+		/// 512 x 256 DDS has it at (0, 0) 160 x 160, Wai Wai Party's 512 x 512 BNTX at (2, 0) 336 x 336.</summary>
+		Rect JacketRect()
+		{
+			float x = 0f, size = 160f;
+			if (game != null && game.Info.Kind == GameKind.WaiWaiParty) { x = 2f; size = 336f; }
+			size = Mathf.Min(size, Mathf.Min(jacket.width - x, jacket.height));
+			return new Rect(x / jacket.width, (jacket.height - size) / jacket.height, size / jacket.width, size / jacket.height);
 		}
 
 		static Color DiffColor(int d, float a)
@@ -578,7 +614,7 @@ namespace Ugcc
 			Box(new Rect(g.x + g.width * 0.7f, g.y - 4 * vs, 2 * vs, g.height + 8 * vs), new Color(1, 1, 1, 0.6f));
 			GUI.Label(new Rect(g.x, g.yMax + 4 * vs, g.width, 30 * vs), string.Format("{0:F0}%", ps.Gauge), sSmall);
 
-			string head = lastSong.Title + "  ·  " + (game.Info.Kind == GameKind.WaiWaiParty ? DiffNamesWwp : DiffNames)[lastDiff] + (play.Autoplay ? "  ·  AUTOPLAY" : "");
+			string head = lastSong.Title + "  ·  " + ChartName(lastSlot) + (play.Autoplay ? "  ·  AUTOPLAY" : "");
 			GUI.Label(new Rect(vp.x + 24 * vs, vp.yMax - 50 * vs, vp.width - 48 * vs, 40 * vs), head, sSmall);
 
 			if (diag) {
@@ -598,7 +634,7 @@ namespace Ugcc
 			string[] ranks = { "S", "A", "B", "C", "D", "E" };
 			string rank = r.RankSS == 2 ? "SSS" : r.RankSS == 1 ? "SS" : ranks[Mathf.Clamp(r.RankIdx, 0, 5)];
 			float cx = Screen.width * 0.5f, y = 90 * s;
-			GUI.Label(new Rect(0, y, Screen.width, 50 * s), lastSong.Title + "  ·  " + dn[lastDiff], new GUIStyle(sTitle) { alignment = TextAnchor.MiddleCenter });
+			GUI.Label(new Rect(0, y, Screen.width, 50 * s), lastSong.Title + "  ·  " + ChartName(lastSlot), new GUIStyle(sTitle) { alignment = TextAnchor.MiddleCenter });
 			y += 90 * s;
 			GUI.Label(new Rect(0, y, Screen.width, 140 * s), ((int)r.Total).ToString("0000000"), sHuge);
 			y += 150 * s;
@@ -627,7 +663,9 @@ namespace Ugcc
 			int idx = 0;
 			for (int i = 0; i < game.Songs.Length; i++) if (game.Songs[i].Short == atSong) idx = i;
 			sel = idx;
-			diff = atDiff >= 0 ? atDiff : 3;
+			int want = atDiff >= 0 ? atDiff : 3;
+			diff = want & 3;
+			style = (want >> 2) & 1;
 			FixDifficulty(-1);
 			st.vsync = false;
 			st.fpsCap = 0;
@@ -641,9 +679,9 @@ namespace Ugcc
 			if (atStep == 0) {
 				if (atFrame == 20) ScreenCapture.CaptureScreenshot(Path.Combine(atShots, "00_select.png"));
 				if (atFrame == 40) {
-					StartPlay(game.Songs[sel], diff, true);
+					StartPlay(game.Songs[sel], Slot, true);
 					if (play == null) { Log("play: " + playError); AutotestEnd(); return; }
-					Log(string.Format("play {0} ({1}) {2}: {3} notes, end {4} ms", lastSong.Title, lastSong.Short, DiffNames[diff],
+					Log(string.Format("play {0} ({1}) {2}: {3} notes, end {4} ms", lastSong.Title, lastSong.Short, ChartName(lastSlot),
 						play.Notes.Length, play.Chart.Info.EndMs));
 					double len = atSeconds > 0 ? Math.Min(atSeconds, play.Chart.Info.EndMs / 1000.0) : play.Chart.Info.EndMs / 1000.0;
 					atMarks.Clear();
