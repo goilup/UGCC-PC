@@ -27,7 +27,9 @@ namespace Ugcc
 			public Vector3 World;
 		}
 
-		/// <summary>The judgement shown at its fixed place, and the timing hint at the rider.</summary>
+		/// <summary>Something the HUD shows for a while from Born: the judgement (its fixed place),
+		/// the timing hint and AD-LIB (at the rider), the chain tier (FEVER / TRANCE), the
+		/// chain's hundreds, and the end (every mark judged).</summary>
 		public struct Shown
 		{
 			public double Born;            // song seconds; NaN = nothing yet
@@ -54,6 +56,10 @@ namespace Ugcc
 		public readonly List<Popup> Popups = new List<Popup>();
 		public Shown Judge = new Shown { Born = double.NaN };
 		public Shown Timing = new Shown { Born = double.NaN };
+		public Shown Adlib = new Shown { Born = double.NaN };
+		public Shown Tier = new Shown { Born = double.NaN };           // Result: 1 FEVER (chain > 9, x2), 2 TRANCE (> 99, x4)
+		public Shown Hundred = new Shown { Born = double.NaN };        // Result: the chain's hundred reached
+		public Shown Done = new Shown { Born = double.NaN };           // Result: 3 PERFECT, 2 FULL CHAIN, 1 CLEAR, 0 FAILED
 		public readonly SongClock Clock = new SongClock();
 		public readonly HitSounds Hits;
 
@@ -75,6 +81,7 @@ namespace Ugcc
 		readonly int endMs;
 		double mixerAtPause;
 		double driftFrom;                  // (realtime) no drift samples before: a resume's lead-in
+		int tierWas, hundredWas;
 		float lastReal;
 
 		public PlaySession(Game game, Song song, int slot, bool autoplay, AudioSource src, PlayInput inp, Settings st, GameObject host)
@@ -143,6 +150,7 @@ namespace Ugcc
 			DrainEvents();
 			Native.ugcc_play_state(out State);
 			Hits.OnState(State, dt);
+			ChainMarks();
 
 			if (source.isPlaying && clip != null && Time.realtimeSinceStartupAsDouble >= driftFrom) {
 				double audio = source.timeSamples / (double)clip.frequency;
@@ -187,15 +195,33 @@ namespace Ugcc
 					p.Adlib = e.Adlib != 0;
 					p.World = new Vector3(note.X, note.Y, note.Z);
 					Popups.Add(p);
-					Judge.Born = NowSeconds;
+					Judge.Born = NowSeconds;                                            // an AD-LIB hit's grade too: AD-LIB is its own field
 					Judge.Result = p.Result;
 					Judge.Adlib = p.Adlib;
+					if (p.Adlib) Adlib.Born = NowSeconds;
 					if (!miss && !p.Adlib && e.Result != Judgement.Great) {
 						Timing.Born = NowSeconds;
 						Timing.Result = e.Result;
 						Timing.Fast = e.DeltaMs < 0;
 					}
 				}
+			}
+		}
+
+		/// <summary>FEVER / TRANCE as the chain's multiplier steps up (score.c: chain &gt; 9 x2, &gt; 99 x4),
+		/// the chain's hundreds, and the end once every mark is judged.</summary>
+		void ChainMarks()
+		{
+			int tier = State.Chain > 99 ? 2 : State.Chain > 9 ? 1 : 0;
+			if (tier > tierWas) { Tier.Born = NowSeconds; Tier.Result = tier; }
+			tierWas = tier;
+			int hundred = State.Chain / 100;
+			if (hundred > hundredWas) { Hundred.Born = NowSeconds; Hundred.Result = hundred * 100; }
+			hundredWas = hundred;
+			if (double.IsNaN(Done.Born) && State.NextUnjudged >= Notes.Length && State.SustainActive == 0 && Notes.Length > 0) {
+				Done.Born = NowSeconds;
+				bool noMiss = State.Miss == 0;
+				Done.Result = noMiss && State.Good == 0 && State.Cool == 0 ? 3 : noMiss && State.Chain == State.MaxChain ? 2 : State.Gauge >= 70f ? 1 : 0;
 			}
 		}
 

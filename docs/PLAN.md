@@ -182,6 +182,29 @@ others.
   * The way (rail) now uses the chart's own window in beats, colours and
     beat-pulsed alpha; marks appear at their own approach time.
 
+* **Round 4 (2026-09-29): the arcade's flow, measured on a recorded arcade
+  PERFECT run of Play merrily EXTRA.**
+  * **HUD** in LED lettering (`DotFont.cs`, UGCC's own 5 x 7 dot font):
+    GREAT / COOL / GOOD / MISS at the fixed place (30 % down, right), the
+    chain under it with a burst every hundred; **AD-LIB** beside the rider
+    (its own field, apart from FAST / SLOW above it); **FEVER / CHAIN x2**
+    at chain > 9 and a rainbow **TRANCE / CHAIN x4** at chain > 99 -- the
+    core's chain tiers (`score.c`), which already scored as the arcade
+    (autoplay: 1,000,000, max chain 2460 like the recording); the title
+    wiped in and out over the lead-in; PERFECT / FULL CHAIN / CLEAR /
+    FAILED once every mark is judged.
+  * **Menus** (`Ui.cs`: GL shapes and OS-font text in OnGUI): SELECT MUSIC
+    (`SongSelect.cs`: sort tabs new / genre / level / title / artist / score
+    / plays / favourites / random, foldable folders, type-to-search over
+    titles, artists and readings, favourites, a rank badge per chart, the
+    song's card with each chart's level, high score, clear and rate),
+    SELECT MODE (`ModeSelect.cs`), "Let's GROOVE!", HOW TO PLAY
+    (`HowToPlay.cs`: a tile per kind of mark in the chart, drawn with
+    NoteArt, and the player's keys), RESULT (`ResultScreen.cs`: the stamp,
+    the counts, AD-LIB %, max chain, the score's parts, total and rate).
+  * **Records** (`Records.cs`, `records.json`): per chart the best score,
+    max chain, clear and plays; favourites; the player's name.
+
 ## 6. Milestones
 
 | | milestone | done when |
@@ -191,7 +214,7 @@ others.
 | M2 | Unity bootstrap: native plugin, audio clock, timestamped input, rail + notes at uncapped fps, the three aspect modes -- **done** | a song plays start to end at 540 fps with no drift |
 | M3 | the full play field look: UGCC's own marks in the games' style, HUD, effects, hit sounds -- **first version** | side by side with the arcade reference |
 | M4 | the 3D stage (models, camera, colours, fog) -- **first version**; open: section 5 (spawned effects), section 6 (screen effects), skinned props at rest pose, line width | the stage matches the 3DS port's frame for frame |
-| M5 | PC menus: pause, options, key / pad rebinding -- **first version**; open: title, a better song select (search, sort, preview), offset calibration, results, save data, a folder picker | playable without a controller or a manual |
+| M5 | PC menus: pause, options, key / pad rebinding, the arcade's select music / mode / how to play / result with sorts, folders, search, favourites and records -- **first version**; open: title, song preview audio, offset calibration, a folder picker | playable without a controller or a manual |
 | M6 | packaging, settings persistence, Linux build, CI | a zip that runs on a clean PC |
 | later | **bundled songs**: the game ships free songs with their own charts (the user's plan, like osu!), and reads any supported game's folder beside them; several folders at once | -- |
 | later | **chart editor** (once the main game works) -- the native readers and the `.wch` writer are its foundation | -- |

@@ -22,6 +22,21 @@ content from a folder you point it at, reading the files as they are:
 Nothing is copied or converted. Choose the folder on the first start, or pass
 `-game "C:/path/to/GC1EX"` on the command line.
 
+## Playing
+
+The menus follow the arcade's flow: SELECT MUSIC, SELECT MODE, "Let's
+GROOVE!", HOW TO PLAY (can be turned off in the options), the play, RESULT.
+
+| Where | Keys | Pad |
+| --- | --- | --- |
+| SELECT MUSIC | ↑↓ song, ←→ sort (new, genre, level, title, artist, score, plays, favourites, random), Enter decide / fold a folder, type to search (Backspace, Esc clears), Ctrl+D favourite, Tab autoplay, Ctrl+O options, F2 chart set | d-pad, LB/RB sort, A decide, Y favourite, X autoplay, B back, View options |
+| SELECT MODE | ↑↓ difficulty, ←→ chart set (Wai Wai Party), Tab autoplay, Enter start, Esc back | d-pad, A, X, B |
+| Play | left hand F / Space + W A S D, right hand J / Enter + arrows (rebindable), Esc pause | sticks / d-pad, shoulders / triggers / A B |
+| Anywhere | F1 screen mode (1:1, 9:16, free), F3 timing info | |
+
+Records (best score, max chain, clear, plays) and favourites are kept per
+chart in `records.json` beside `settings.json`; autoplay is never recorded.
+
 ## Building
 
 The core (Windows, LLVM clang). libopus is a submodule: clone with
@@ -49,5 +64,5 @@ py -3 tools/test_wwp_reader.py --game D:/WWP          # the Wai Wai Party reader
 py -3 tools/test_all_charts_game.py <folder>          # every chart of a game folder at every frame rate
 py -3 tools/test_all_charts.py                        # every chart gives the same result at every frame rate
 powershell -File tools/bindings_test/run.ps1 <folder> # the C# bindings against the DLL, outside Unity
-UGCC-PC.exe -game <folder> -autotest -song merrily -diff 3 -shots <dir>   # a muted autoplay with screenshots and a log
+UGCC-PC.exe -game <folder> -autotest -song merrily -diff 3 -shots <dir>   # walks the menus, then a muted autoplay, with screenshots and a log
 ```

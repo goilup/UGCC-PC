@@ -1,11 +1,17 @@
-// Hud.cs -- the play screen's overlay in the arcade's layout (a 720 x 1280
-// portrait frame): the song and chart across the top, SCORE right-aligned
-// over the GROOVE gauge, the judgement word at a fixed place on the right a
-// third of the way down with the CHAIN under it, and FAST / SLOW at the rider
-// for a hit that was not GREAT (an option).  In the 1:1 and free modes the
-// same layout sits in the play area's centre, at most as wide as it is tall.
-// Every size is in frame units (u = the box's width / 720), so nothing clips
-// whatever the window.
+// Hud.cs -- the play screen's overlay in the arcade's layout (its 720 x 1280
+// portrait frame, measured on a GROOVE COASTER arcade capture):
+//   the top band   PLAYER and name, then the title (centre) with the chart
+//                  (right), SCORE right-aligned, the GROOVE gauge across
+//   30 % down      the judgement word in LED letters at a fixed place on the
+//                  right, the CHAIN under it
+//   48 % down      FEVER (CHAIN x2) / TRANCE (CHAIN x4) as the chain's
+//                  multiplier steps up (the core's chain tiers: > 9 and > 99)
+//   at the rider   AD-LIB beside it for an ad-lib hit; FAST / SLOW above it
+//                  for a hit that was not GREAT (an option) -- separate fields
+//   the start      the song's title and artist over the first seconds
+//   the end        PERFECT / FULL CHAIN / CLEAR / FAILED once every mark is judged
+// In the 1:1 and free modes the same layout sits in the play area's centre,
+// at most as wide as it is tall.  Sizes are frame units (u = width / 720).
 using System;
 using UnityEngine;
 using Ugcc.Core;
@@ -17,9 +23,9 @@ namespace Ugcc
 		static GUIStyle text;
 		static Texture2D white;
 
-		static readonly Color CGreat = new Color(1f, 0.9f, 0.25f), CCool = new Color(1f, 0.35f, 0.9f);
-		static readonly Color CGood = new Color(0.3f, 0.82f, 1f), CMiss = new Color(0.45f, 0.5f, 1f);
-		static readonly Color CAdlib = new Color(1f, 0.45f, 0.25f), CFast = new Color(0.3f, 0.9f, 1f), CSlow = new Color(1f, 0.35f, 0.75f);
+		public static readonly Color CGreat = new Color(0.86f, 1f, 0.22f), CCool = new Color(1f, 0.3f, 0.92f);
+		public static readonly Color CGood = new Color(0.3f, 0.88f, 1f), CMiss = new Color(0.38f, 0.42f, 1f);
+		public static readonly Color CAdlib = new Color(1f, 0.55f, 0.15f), CFast = new Color(0.3f, 0.9f, 1f), CSlow = new Color(1f, 0.35f, 0.75f);
 
 		static void Init()
 		{
@@ -29,6 +35,8 @@ namespace Ugcc
 			white.SetPixel(0, 0, Color.white);
 			white.Apply();
 		}
+
+		public static Texture2D White { get { Init(); return white; } }
 
 		public static void Box(Rect r, Color c)
 		{
@@ -59,7 +67,7 @@ namespace Ugcc
 			GUI.color = o;
 		}
 
-		static string Score(float v)
+		public static string Score(float v)
 		{
 			int s = Mathf.Clamp((int)v, 0, 9999999);
 			return (s / 1000000) + "," + ((s / 1000) % 1000).ToString("000") + "," + (s % 1000).ToString("000");
@@ -72,60 +80,153 @@ namespace Ugcc
 			return new Rect(vp.x + (vp.width - w) * 0.5f, vp.y, w, vp.height);
 		}
 
+		public static Color JudgeColor(int result)
+		{
+			return result == Judgement.Great ? CGreat : result == Judgement.Cool ? CCool : result == Judgement.Good ? CGood : CMiss;
+		}
+
+		public static string JudgeWord(int result)
+		{
+			return result == Judgement.Great ? "GREAT" : result == Judgement.Cool ? "COOL" : result == Judgement.Good ? "GOOD" : "MISS";
+		}
+
+		const double IntroIn = -1.45, IntroOut = 1.7;       // song seconds: the wipe in, the wipe out
+
+		/// <summary>The title in the lead-in (the arcade's): the title large and narrow at mid-height,
+		/// the artist under it on a rule, the player below; a white bar reveals it left to right, and
+		/// later a white block sweeps over it the same way.</summary>
+		static void Intro(Rect b, float u, double t, string player, string title, string artist)
+		{
+			float pin = Mathf.Clamp01((float)(t - IntroIn) / 0.4f), pout = Mathf.Clamp01((float)(t - IntroOut) / 0.4f);
+			if (pin <= 0f || pout >= 1f) return;
+			float x0 = b.x, w = b.width, bar = 70 * u;
+			float from = x0 + w * Mathf.SmoothStep(0f, 1f, pout), to = x0 + w * Mathf.SmoothStep(0f, 1f, pin) + (pin < 1f ? 0f : bar);
+			Rect clip = new Rect(from, b.y, Mathf.Max(0f, to - from), b.height);
+			float ty = b.y + b.height * 0.47f;
+			if (clip.width > 0f) {
+				GUI.BeginClip(clip);
+				float ox = -clip.x, oy = -clip.y;
+				Ui.Text(new Rect(x0 + ox, ty - 50 * u + oy, w, 100 * u), title, 84 * u, Color.white, TextAnchor.MiddleCenter, false, 1.5f * u, new Color(0f, 0f, 0f, 0.6f), true);
+				Ui.Text(new Rect(x0 + ox, ty + 44 * u + oy, w - 46 * u, 50 * u), artist, 38 * u, Color.white, TextAnchor.MiddleRight, false, 1.2f * u, new Color(0f, 0f, 0f, 0.6f), true);
+				Ui.Text(new Rect(x0 + 34 * u + ox, b.y + b.height * 0.64f - 16 * u + oy, 400 * u, 32 * u), "Player   " + player, 24 * u, Color.white, TextAnchor.MiddleLeft,
+				        false, 1f * u, new Color(0f, 0f, 0f, 0.6f));
+				GUI.EndClip();
+				// the rule under the title, from the left edge
+				float ruleEnd = x0 + w * 0.62f;
+				if (ruleEnd > from) Ui.Fill(new Rect(Mathf.Max(from, x0 + 24 * u), ty + 60 * u, Mathf.Min(to, ruleEnd) - Mathf.Max(from, x0 + 24 * u), 2 * u), Color.white);
+			}
+			// the white bar at the reveal's edge, and the block that sweeps it away
+			if (pin < 1f) Ui.Fill(new Rect(to - bar, ty - 50 * u, bar, 100 * u), Color.white);
+			if (pout > 0f) {
+				float bx = Mathf.Max(x0, from - 160 * u * (1f - pout));
+				Ui.Fill(new Rect(bx, ty - 50 * u, from - bx, 100 * u), Color.white);
+				Ui.Fill(new Rect(bx, ty + 46 * u, from - bx, 30 * u), Color.white);
+				Ui.Fill(new Rect(x0, b.y + b.height * 0.64f - 12 * u, from - x0, 24 * u), new Color(1f, 1f, 1f, 0.9f * (1f - pout)));
+			}
+		}
+
+		static Color Rainbow(int i, float t, float sat)
+		{
+			return Color.HSVToRGB(Mathf.Repeat(i * 0.11f + t * 0.25f, 1f), sat, 1f);
+		}
+
 		/// <summary>The overlay of one frame of play.  vp: the play area in GUI space;
 		/// rider: the rider's GUI position (NaN when off screen).</summary>
-		public static void Play(PlaySession play, Rect vp, Vector2 rider, string title, string chart, Color chartColor, Settings st)
+		public static void Play(PlaySession play, Rect vp, Vector2 rider, string player, string title, string artist,
+		                        string chart, Color chartColor, Settings st)
 		{
 			Rect b = Frame(vp);
 			float u = b.width / 720f;
 			PlayState ps = play.State;
+			double t = play.NowSeconds;
+			Color dim = new Color(0.78f, 0.8f, 0.84f);
 
-			// the top band
-			Text(new Rect(b.x, b.y + 10 * u, b.width, 34 * u), title, (int)(26 * u), Color.white, TextAnchor.MiddleCenter);
-			Text(new Rect(b.x, b.y + 10 * u, b.width - 20 * u, 34 * u), chart, (int)(24 * u), chartColor, TextAnchor.MiddleRight, FontStyle.BoldAndItalic);
-			Text(new Rect(b.x, b.y + 46 * u, b.width - 20 * u, 40 * u), "SCORE : " + Score(ps.Score), (int)(30 * u), Color.white, TextAnchor.MiddleRight, FontStyle.BoldAndItalic);
-			Text(new Rect(b.x + 18 * u, b.y + 88 * u, 120 * u, 26 * u), "GROOVE", (int)(20 * u), Color.white, TextAnchor.MiddleLeft, FontStyle.BoldAndItalic);
-			Rect g = new Rect(b.x + 120 * u, b.y + 95 * u, b.width - 140 * u, 12 * u);
-			Box(new Rect(g.x - u, g.y - u, g.width + 2 * u, g.height + 2 * u), new Color(0f, 0f, 0f, 0.6f));
-			Box(g, new Color(1f, 1f, 1f, 0.15f));
+			// ---- the top band ----
+			DotFont.Draw(b.x + 250 * u, b.y + 44 * u, 14 * u, "PLAYER", dim, DotFont.Style.Dots, TextAnchor.MiddleLeft);
+			Text(new Rect(b.x + 262 * u, b.y + 52 * u, 300 * u, 26 * u), player, (int)(22 * u), Color.white, TextAnchor.MiddleLeft, FontStyle.Normal, 1f);
+			Box(new Rect(b.x, b.y + 80 * u, b.width, Mathf.Max(1f, u)), new Color(1f, 1f, 1f, 0.35f));
+			Text(new Rect(b.x + 150 * u, b.y + 80 * u, b.width - 300 * u, 34 * u), title, (int)(28 * u), Color.white, TextAnchor.MiddleCenter, FontStyle.Normal, 1.5f);
+			DotFont.Draw(b.xMax - 18 * u, b.y + 97 * u, 20 * u, chart, chartColor, DotFont.Style.Dots, TextAnchor.MiddleRight);
+			DotFont.Draw(b.xMax - 32 * u, b.y + 131 * u, 17 * u, "SCORE:" + Score(ps.Score), Color.white, DotFont.Style.Dots, TextAnchor.MiddleRight);
+			DotFont.Draw(b.x + 30 * u, b.y + 153 * u, 17 * u, "GROOVE", Color.white, DotFont.Style.Dots, TextAnchor.MiddleLeft);
+			Rect g = new Rect(b.x + 130 * u, b.y + 145 * u, b.width - 162 * u, 15 * u);
+			Box(new Rect(g.x - u, g.y - u, g.width + 2 * u, g.height + 2 * u), new Color(0f, 0f, 0f, 0.5f));
+			Box(g, new Color(0.45f, 0.47f, 0.5f, 0.55f));
 			float gauge = Mathf.Clamp01(ps.Gauge / 100f);
 			bool clear = ps.Gauge >= 70f;
-			Box(new Rect(g.x, g.y, g.width * gauge, g.height), clear ? Color.HSVToRGB((float)(play.NowSeconds * 0.4 % 1.0), 0.55f, 1f) : new Color(0.45f, 0.85f, 1f));
-			Box(new Rect(g.x + g.width * 0.7f - u, g.y - 3 * u, 2 * u, g.height + 6 * u), new Color(1f, 1f, 1f, 0.8f));
+			Box(new Rect(g.x, g.y, g.width * gauge, g.height), clear ? new Color(0.72f, 1f, 0.35f) : new Color(0.45f, 0.9f, 1f));
+			for (int k = 1; k < 5; k++)                                    // the gauge's segments
+				Box(new Rect(g.x + g.width * k / 5f - u * 0.5f, g.y, Mathf.Max(1f, u), g.height), new Color(0.15f, 0.16f, 0.2f, 0.7f));
+			Box(new Rect(g.x + g.width * 0.7f - u, g.y - 3 * u, 2 * u, g.height + 6 * u), Color.white);
 
-			// the judgement: fixed, right of centre, a third of the way down
-			double t = play.NowSeconds;
+			// ---- the song's title over the lead-in: wiped in and out by a white bar ----
+			if (t < IntroOut + 0.45) Intro(b, u, t, player, title, artist);
+
+			// ---- the judgement, fixed ----
 			if (!double.IsNaN(play.Judge.Born) && t - play.Judge.Born < 0.8) {
 				float age = (float)(t - play.Judge.Born);
-				float pop = 1f + 0.22f * Mathf.Clamp01(1f - age / 0.08f);
-				float alpha = Mathf.Clamp01((0.8f - age) / 0.2f);
-				string word; Color c;
-				if (play.Judge.Adlib) { word = "AD-LIB"; c = CAdlib; }
-				else switch (play.Judge.Result) {
-					case Judgement.Great: word = "GREAT"; c = CGreat; break;
-					case Judgement.Cool: word = "COOL"; c = CCool; break;
-					case Judgement.Good: word = "GOOD"; c = CGood; break;
-					default: word = "MISS"; c = CMiss; break;
-				}
-				c.a = alpha;
-				float h = 80 * u * pop;
-				Text(new Rect(b.x + b.width * 0.45f, b.y + b.height * 0.29f - h * 0.5f, b.width * 0.53f, h), word, (int)(70 * u * pop), c,
-				     TextAnchor.MiddleRight, FontStyle.BoldAndItalic, 3f * u);
+				float pop = 1f + 0.18f * Mathf.Clamp01(1f - age / 0.07f);
+				Color c = JudgeColor(play.Judge.Result);
+				c.a = Mathf.Clamp01((0.8f - age) / 0.2f);
+				DotFont.Draw(b.xMax - 8 * u, b.y + b.height * 0.305f, 64 * u * pop, JudgeWord(play.Judge.Result), c, DotFont.Style.Dots,
+				             TextAnchor.MiddleRight, null, 0.35f);
 			}
 			if (ps.Chain > 0) {
-				float y = b.y + b.height * 0.29f + 40 * u;
-				string n = ps.Chain.ToString();
-				Text(new Rect(b.x + b.width * 0.3f, y, b.width * 0.68f - 118 * u, 56 * u), n, (int)(48 * u), Color.white, TextAnchor.MiddleRight, FontStyle.BoldAndItalic, 2.5f * u);
-				Text(new Rect(b.xMax - 114 * u, y + 12 * u, 110 * u, 40 * u), "CHAIN", (int)(24 * u), Color.white, TextAnchor.MiddleLeft, FontStyle.BoldAndItalic, 2f * u);
+				float y = b.y + b.height * 0.379f;
+				DotFont.Draw(b.xMax - 128 * u, y, 42 * u, ps.Chain.ToString(), Color.white, DotFont.Style.Blocks, TextAnchor.MiddleRight);
+				DotFont.Draw(b.xMax - 112 * u, y + 5 * u, 17 * u, "CHAIN", Color.white, DotFont.Style.Dots, TextAnchor.MiddleLeft);
+				// every hundred: the number large over it, shrinking away
+				if (!double.IsNaN(play.Hundred.Born) && t - play.Hundred.Born < 0.45) {
+					float k = 1f - (float)(t - play.Hundred.Born) / 0.45f;
+					DotFont.Draw(b.xMax - 128 * u + 40 * u * k, y, 42 * u * (1f + 1.8f * k), play.Hundred.Result.ToString(), new Color(1f, 1f, 1f, 0.75f * k),
+					             DotFont.Style.Blocks, TextAnchor.MiddleRight);
+				}
 			}
 
-			// FAST / SLOW at the rider
-			if (st.showFastSlow && !float.IsNaN(rider.x) && !double.IsNaN(play.Timing.Born) && t - play.Timing.Born < 0.45) {
-				float age = (float)(t - play.Timing.Born);
-				Color c = play.Timing.Fast ? CFast : CSlow;
-				c.a = Mathf.Clamp01((0.45f - age) / 0.15f);
-				Text(new Rect(rider.x - 100 * u, rider.y - 92 * u - age * 30 * u, 200 * u, 40 * u), play.Timing.Fast ? "FAST" : "SLOW",
-				     (int)(28 * u), c, TextAnchor.MiddleCenter, FontStyle.BoldAndItalic, 2f * u);
+			// ---- FEVER / TRANCE ----
+			if (!double.IsNaN(play.Tier.Born) && t - play.Tier.Born < 2.4 && play.Tier.Result > 0) {
+				float age = (float)(t - play.Tier.Born);
+				float a = Mathf.Clamp01(age / 0.15f) * Mathf.Clamp01((2.4f - age) / 0.6f);
+				float y = b.y + b.height * 0.48f;
+				bool trance = play.Tier.Result >= 2;
+				float tt = (float)t;
+				Func<int, Color> col = null;
+				if (trance) col = i => Rainbow(i, tt, 0.6f);
+				DotFont.Draw(b.x + b.width * 0.5f, y, 70 * u, trance ? "TRANCE" : "FEVER", new Color(0.85f, 0.87f, 0.9f, a * 0.85f),
+				             DotFont.Style.Dots, TextAnchor.MiddleCenter, col, 0.25f);
+				DotFont.Draw(b.x + b.width * 0.5f, y + 72 * u, 32 * u, trance ? "CHAIN x4" : "CHAIN x2", new Color(0.8f, 0.82f, 0.86f, a * 0.8f),
+				             DotFont.Style.Dots, TextAnchor.MiddleCenter);
+			}
+
+			// ---- at the rider: AD-LIB beside it, FAST / SLOW above it ----
+			if (!float.IsNaN(rider.x)) {
+				if (!double.IsNaN(play.Adlib.Born) && t - play.Adlib.Born < 0.6) {
+					float age = (float)(t - play.Adlib.Born);
+					Color c = CAdlib;
+					c.a = Mathf.Clamp01((0.6f - age) / 0.2f);
+					DotFont.Draw(rider.x + 38 * u, rider.y + 34 * u, 28 * u, "AD-LIB", new Color(0f, 0f, 0f, 0.7f * c.a), DotFont.Style.Dots, TextAnchor.MiddleLeft);
+					DotFont.Draw(rider.x + 36 * u, rider.y + 32 * u, 28 * u, "AD-LIB", c, DotFont.Style.Dots, TextAnchor.MiddleLeft, null, 0.3f);
+				}
+				if (st.showFastSlow && !double.IsNaN(play.Timing.Born) && t - play.Timing.Born < 0.45) {
+					float age = (float)(t - play.Timing.Born);
+					Color c = play.Timing.Fast ? CFast : CSlow;
+					c.a = Mathf.Clamp01((0.45f - age) / 0.15f);
+					DotFont.Draw(rider.x, rider.y - 64 * u - age * 24 * u, 22 * u, play.Timing.Fast ? "FAST" : "SLOW", c, DotFont.Style.Dots,
+					             TextAnchor.MiddleCenter, null, 0.3f);
+				}
+			}
+
+			// ---- the end: once every mark is judged ----
+			if (!double.IsNaN(play.Done.Born)) {
+				float age = (float)(t - play.Done.Born);
+				float a = Mathf.Clamp01(age / 0.3f);
+				string word = play.Done.Result == 3 ? "PERFECT" : play.Done.Result == 2 ? "FULL CHAIN" : play.Done.Result == 1 ? "CLEAR" : "FAILED";
+				float tt = (float)t;
+				Func<int, Color> col = null;
+				if (play.Done.Result >= 2) col = i => Rainbow(i, tt, play.Done.Result == 3 ? 0.55f : 0.35f);
+				DotFont.Draw(b.x + b.width * 0.5f, b.y + b.height * 0.5f, 62 * u, word,
+				             play.Done.Result == 0 ? new Color(0.6f, 0.62f, 0.7f, a) : new Color(1f, 1f, 1f, a), DotFont.Style.Dots,
+				             TextAnchor.MiddleCenter, col, 0.3f);
 			}
 		}
 	}

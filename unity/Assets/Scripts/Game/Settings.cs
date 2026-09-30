@@ -29,6 +29,8 @@ namespace Ugcc
 		public int lastDifficulty = 1;
 		public int lastStyle = 0;              // 0 Standard, 1 Active (Wai Wai Party)
 		public bool autoplay = false;
+		public int sortMode = 1;               // SELECT MUSIC's sort (SongSelect.Sort: genre)
+		public bool howToPlay = true;          // the HOW TO PLAY page before a play
 
 		static string FilePath { get { return Path.Combine(Application.persistentDataPath, "settings.json"); } }
 

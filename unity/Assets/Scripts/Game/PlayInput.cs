@@ -96,6 +96,28 @@ namespace Ugcc
 
 		public string Describe(Binding b) { return b.Action.GetBindingDisplayString(b.Index); }
 
+		/// <summary>The keyboard controls in one line ("LEFT  F / Space + W A S D  ...").</summary>
+		public string Summary()
+		{
+			string[] sideName = { "LEFT", "RIGHT" };
+			System.Text.StringBuilder sb = new System.Text.StringBuilder();
+			for (int s = 0; s < 2; s++) {
+				if (s > 0) sb.Append("        ");
+				sb.Append(sideName[s]).Append("   ");
+				bool first = true;
+				for (int b = 0; b < press[s].bindings.Count; b++) {
+					string p = press[s].bindings[b].effectivePath ?? "";
+					if (!p.StartsWith("<Keyboard>")) continue;
+					if (!first) sb.Append(" / ");
+					sb.Append(press[s].GetBindingDisplayString(b));
+					first = false;
+				}
+				sb.Append("  +  ");
+				for (int k = 1; k <= 4; k++) sb.Append(dir[s].GetBindingDisplayString(k)).Append(k < 4 ? " " : "");
+			}
+			return sb.ToString();
+		}
+
 		public bool Rebinding { get { return rebinding != null; } }
 
 		/// <summary>Listen for the next key / button for slot b (Escape cancels); done(true)
