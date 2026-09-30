@@ -244,6 +244,33 @@ static const char* read_scene(const u8* d, size_t n, StageScene* sc)
 		for (i = 0; i < sc->n1; i++) { sc->s1[i].time_ms = (s32)rd32(&r); sc->s1[i].beats = rdf(&r); }
 	}
 
+	/* section 5: the spawner track (44-byte records, chart-sections.md 6) */
+	r.p = offs[5];
+	sc->n5 = rd32(&r);
+	if (sc->n5 > 65536 || !need(&r, (size_t)sc->n5 * 44)) return "section 5 truncated";
+	if (sc->n5) {
+		sc->s5 = (StS5*)calloc(sc->n5, sizeof *sc->s5);
+		if (!sc->s5) return "out of memory";
+		for (i = 0; i < sc->n5; i++) {
+			StS5* s = &sc->s5[i];
+			s->time_ms = (s32)rd32(&r);
+			s->a = rd32(&r); s->mode = rd32(&r); s->res = rd32(&r); s->rgba = rd32(&r);
+			for (k = 0; k < 3; k++) s->drift[k] = rdf(&r);
+			s->every = rdf(&r); s->life = rdf(&r);
+			s->arc = (s32)((float)(s32)rd32(&r) * 1.8f);           /* the loader's (int)(d x 1.8), 0x4d64c */
+		}
+	}
+
+	/* section 6: the screen effects (12-byte records, chart-sections.md 7) */
+	r.p = offs[6];
+	sc->n6 = rd32(&r);
+	if (sc->n6 > 65536 || !need(&r, (size_t)sc->n6 * 12)) return "section 6 truncated";
+	if (sc->n6) {
+		sc->s6 = (StS6*)calloc(sc->n6, sizeof *sc->s6);
+		if (!sc->s6) return "out of memory";
+		for (i = 0; i < sc->n6; i++) { sc->s6[i].time_ms = (s32)rd32(&r); sc->s6[i].kind = rd32(&r); sc->s6[i].rgba = rd32(&r); }
+	}
+
 	/* section 8 */
 	r.p = offs[8];
 	sc->n8 = rd32(&r);
@@ -771,6 +798,31 @@ float stage_way_beats(const StageScene* sc, s32 t)
 	return i >= 0 ? sc->s1[i].beats : sc->t1;
 }
 
+/* 0x6e020: the section-6 event at t (0x51540: the last with time <= t), its alpha
+ * (the colour's low byte) faded in over the beat after it and out over the beat
+ * before the next -- the game's bound is count - 2, so the last-but-one event never
+ * fades out; under 1 nothing draws, and kind 0 is "none" (the dispatcher 0x7cd80) */
+bool stage_fx(const StageScene* sc, s32 t, float beat_ms, u32* kind, float rgba[4])
+{
+	s32 lo = 0, hi = (s32)sc->n6 - 1, i = -1;
+	float a;
+	*kind = 0;
+	while (lo <= hi) { s32 mid = (lo + hi) / 2; if (sc->s6[mid].time_ms <= t) { i = mid; lo = mid + 1; } else hi = mid - 1; }
+	if (i < 0 || sc->s6[i].kind == 0) return false;
+	a = (float)(sc->s6[i].rgba & 0xffu);
+	if (beat_ms > 0.0f && (float)(t - sc->s6[i].time_ms) < beat_ms)
+		a *= (float)(t - sc->s6[i].time_ms) / beat_ms;
+	else if (beat_ms > 0.0f && i < (s32)sc->n6 - 2 && (float)(sc->s6[i + 1].time_ms - t) < beat_ms)
+		a *= (float)(sc->s6[i + 1].time_ms - t) / beat_ms;
+	if (a < 1.0f) return false;
+	*kind = sc->s6[i].kind;
+	rgba[0] = (float)(sc->s6[i].rgba >> 24) / 255.0f;
+	rgba[1] = (float)((sc->s6[i].rgba >> 16) & 0xffu) / 255.0f;
+	rgba[2] = (float)((sc->s6[i].rgba >> 8) & 0xffu) / 255.0f;
+	rgba[3] = a / 255.0f;
+	return true;
+}
+
 /* ---- load / free ------------------------------------------------------------------------------------ */
 
 const char* stage_load(const char* chart_path, StageFind find, void* ctx, StageScene* sc)
@@ -808,7 +860,7 @@ void stage_free(StageScene* sc)
 		}
 	if (sc->names) for (i = 0; i < sc->nnames; i++) free(sc->names[i]);
 	free(sc->names); free(sc->models);
-	free(sc->s1); free(sc->s8); free(sc->obj); free(sc->kb); free(sc->kv); free(sc->kc);
+	free(sc->s1); free(sc->s5); free(sc->s6); free(sc->s8); free(sc->obj); free(sc->kb); free(sc->kv); free(sc->kc);
 	free(sc->own_m); free(sc->own_static); free(sc->own_t); free(sc->own_c); free(sc->own_ct); free(sc->hint);
 	memset(sc, 0, sizeof *sc);
 }

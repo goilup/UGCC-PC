@@ -92,6 +92,7 @@ int32_t ugcc_struct_size(int32_t which)
 	case UGCC_STRUCT_MODEL_INFO:    return (int32_t)sizeof(UgccModelInfo);
 	case UGCC_STRUCT_STAGE_ITEM:    return (int32_t)sizeof(UgccStageItem);
 	case UGCC_STRUCT_STAGE_ENV:     return (int32_t)sizeof(UgccStageEnv);
+	case UGCC_STRUCT_SPAWNER:       return (int32_t)sizeof(UgccSpawner);
 	default:                        return -1;
 	}
 }
@@ -857,4 +858,43 @@ void ugcc_stage_env(const UgccStage* s, int32_t t_ms, UgccStageEnv* out)
 	out->way_alpha_now = a0 / 255.0f;
 	out->way_alpha_ahead_far = a1 / 255.0f;
 	out->way_alpha_behind_far = a2 / 255.0f;
+	out->beat_ms = chart_beat_ms_at(&s->c->chart, t_ms);
+	{
+		float b = chart_beat_at(&s->c->chart, t_ms);
+		out->beat_phase = b - floorf(b);
+	}
+	{
+		u32 kind;
+		if (stage_fx(&s->sc, t_ms, out->beat_ms, &kind, out->fx_rgba)) out->fx_kind = (int32_t)kind;
+	}
+	{
+		/* 0x81490: P = stage+0x08 x 1000, ta = max(min(P, t) - mspb / 2, 0), tb = min(P, ta + mspb / 2),
+		 * i.e. the half beat before t.  The arcade recording of Play merrily (twelve frames of its
+		 * kind-3 events against these charts) matches the half beat CENTRED on t instead: the
+		 * window is taken a quarter beat later here (docs/screen-effects.md, kind 3) */
+		float P = s->sc.p[0] * 1000.0f, half = out->beat_ms * 0.5f;
+		float ta = fminf(P, (float)t_ms + half * 0.5f) - half, tb;
+		if (ta < 0.0f) ta = 0.0f;
+		tb = fminf(P, ta + half);
+		out->fx_rail_from_ms = (int32_t)ta;
+		out->fx_rail_to_ms = (int32_t)tb;
+	}
+}
+
+int32_t ugcc_stage_spawners(const UgccStage* s, UgccSpawner* out, int32_t max)
+{
+	u32 i, k;
+	if (!s) return 0;
+	for (i = 0; out && i < s->sc.n5 && (int32_t)i < max; i++) {
+		const StS5* r = &s->sc.s5[i];
+		UgccSpawner* o = &out[i];
+		o->time_ms = r->time_ms;
+		o->a = (int32_t)r->a; o->mode = (int32_t)r->mode; o->res = (int32_t)r->res;
+		unpack_rgba(r->rgba, o->rgba);
+		for (k = 0; k < 3; k++) o->drift[k] = r->drift[k];
+		o->every_beats = r->every;
+		o->life_beats = r->life;
+		o->arc = r->arc;
+	}
+	return (int32_t)s->sc.n5;
 }

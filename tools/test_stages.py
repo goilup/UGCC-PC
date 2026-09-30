@@ -31,7 +31,8 @@ class Env(C.Structure):
     _fields_ = [('has_bg', C.c_int32), ('bg', C.c_float * 16), ('fog_on', C.c_int32), ('fog_density', C.c_float),
                 ('fog_rgba', C.c_float * 4), ('pulse', C.c_float), ('wbf', C.c_int32), ('wbt', C.c_int32), ('waf', C.c_int32),
                 ('wat', C.c_int32), ('wa_rgba', C.c_float * 4), ('wb_rgba', C.c_float * 4), ('a0', C.c_float), ('a1', C.c_float),
-                ('a2', C.c_float)]
+                ('a2', C.c_float), ('fx_kind', C.c_int32), ('fx_rgba', C.c_float * 4), ('beat_ms', C.c_float),
+                ('beat_phase', C.c_float), ('fx_rail_from', C.c_int32), ('fx_rail_to', C.c_int32)]
 
 
 def main():
@@ -46,6 +47,7 @@ def main():
                             ('ugcc_stage_info', None, [P, C.POINTER(StageInfo)]),
                             ('ugcc_stage_eval', C.c_int32, [P, C.c_int32, C.POINTER(Item), C.c_int32]),
                             ('ugcc_stage_env', None, [P, C.c_int32, C.POINTER(Env)]),
+                            ('ugcc_stage_spawners', C.c_int32, [P, C.c_void_p, C.c_int32]),
                             ('ugcc_struct_size', C.c_int32, [C.c_int32])):
         f = getattr(dll, name)
         f.restype = res
@@ -62,6 +64,8 @@ def main():
     items_max = 0
     missing = {}
     fog = bg = 0
+    fx_seen = set()
+    spawners = with_spawners = 0
     buf = (Item * 65536)()
     n = gi.song_count if not a.limit else min(a.limit, gi.song_count)
     for i in range(n):
@@ -92,6 +96,7 @@ def main():
             dll.ugcc_stage_env(st, t, C.byref(e))
             fog += e.fog_on
             bg += e.has_bg
+            if e.fx_kind: fx_seen.add(e.fx_kind)
         if i < 3:
             e = Env()
             dll.ugcc_stage_env(st, 30000, C.byref(e))
@@ -99,10 +104,14 @@ def main():
             print('  %s: %d objects, %d / %d models; at 30 s %d drawn, bg %s, fog %s %.4f, pulse %.2f, way ahead %d..%d behind %d..%d' % (
                 dll.ugcc_game_song_text(g, i, 3).decode(), inf.object_count, inf.models_loaded, inf.model_count, cnt,
                 [round(x, 2) for x in e.bg[0:4]] if e.has_bg else '-', e.fog_on, e.fog_density, e.pulse, e.waf, e.wat, e.wbf, e.wbt))
+        ns = dll.ugcc_stage_spawners(st, None, 0)
+        spawners += ns
+        with_spawners += 1 if ns else 0
         dll.ugcc_stage_free(st)
         dll.ugcc_chart_free(c)
     print('%d stages read, %d failed; %d objects; models %d / %d read; up to %d drawn at once; fog in %d, background in %d of %d samples'
           % (loaded, failed, objs, models_ok, models, items_max, fog, bg, 3 * loaded))
+    print('section 5: %d spawner records in %d stages; section 6: screen effect kinds seen at the samples %s' % (spawners, with_spawners, sorted(fx_seen)))
     if missing:
         print('songs with unread models:', dict(list(missing.items())[:20]), '...' if len(missing) > 20 else '')
     return 0 if failed == 0 else 1

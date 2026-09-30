@@ -102,6 +102,24 @@ namespace Ugcc
 			}
 		}
 
+		/// <summary>A whole image of the game (e.g. a song's title card) as a texture, or null.</summary>
+		public static Texture2D LoadImage(string path)
+		{
+			if (string.IsNullOrEmpty(path)) return null;
+			try {
+				int w, h;
+				byte[] px = ImageDecoder.Load(path, true, out w, out h);
+				if (px == null) return null;
+				Texture2D t = new Texture2D(w, h, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear };
+				t.SetPixelData(px, 0);
+				t.Apply(true, true);
+				return t;
+			} catch (System.Exception e) {
+				UnityEngine.Debug.LogWarning("image " + path + ": " + e.Message);
+				return null;
+			}
+		}
+
 		/// <summary>Draw the jacket (or a placeholder) in r.</summary>
 		public static void Draw(Rect r, Song s, bool now = false)
 		{

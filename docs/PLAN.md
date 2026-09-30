@@ -120,6 +120,17 @@ others.
 * The arcade's own judgement settings are in `system.cfg` / `score.cfg`
   (`JudgTimeOffset = -32`, `GameTimeOffset = 12`, `MarkMissTime`, ...);
   whether PC should adopt them is an M5 calibration question.
+* **Arcade hold ticks (checked 2026-09-30, left as is).** Play merrily's max
+  chains: the core 1,016 / 1,351 / 1,823 / 2,460 (SIMPLE ... EXTRA); the
+  arcade recording's SELECT MODE records 1,015 / 1,348 / 1,823 / 2,460; the
+  Groove Coaster wiki's AC table 1,016 / 1,347 / 1,838 / 2,460 (its HARD is
+  a different chart, level 5). The charts' own window lists (Unmute / Limit
+  0.45 / 0.35 / 0.3 beats at 170 BPM, game-rules.md 2) instead of Wai Wai
+  Party's 120 ms override would move the ticks' start from t + 30 ms to
+  t + 40 / 31 / 26 ms -- matching none of the three. Only the recording's
+  EXTRA was played on camera (2,460, matched); the other records may be from
+  older chart versions. Revisit with an arcade recording of a SIMPLE or
+  NORMAL play of a chart with holds.
 
 ## 5. Status (2026-09-29)
 
@@ -133,7 +144,7 @@ others.
   autoplay 729 / 740 and 4,208 / 4,214 play PERFECT, the rest lose a few
   points to the autoplay's provisional SCRATCH / BEAT cadence or side choice
   (an autoplay limit, not a judge one).
-* **C# bindings** (API 5, `unity/Assets/Scripts/Core/UgccCore.cs`) are checked
+* **C# bindings** (API 6, `unity/Assets/Scripts/Core/UgccCore.cs`) are checked
   against the real DLL outside Unity (`tools/bindings_test/run.ps1 <folder>`:
   every struct's size matches; a folder's first song, its music and jacket,
   and a PERFECT autoplay at 540 fps through C#, on both games).
@@ -205,6 +216,32 @@ others.
   * **Records** (`Records.cs`, `records.json`): per chart the best score,
     max chain, clear and plays; favourites; the player's name.
 
+* **Round 5 (2026-09-30).**
+  * **The song's title card** at the start of a play: the game's own image
+    (`stage/2d/<short>_start.dds` in the arcade, `stage/2d/(eng/)<asset>_start.bntx`
+    in Wai Wai Party, the song's own romfs first; every song of both games
+    has one), found by the core (`UGCC_TEXT_START_PATH`, API 6) and drawn 1:1
+    in the 720-wide frame at x 40, centred on the frame's middle -- measured
+    on the arcade recording -- wiped in and out by the white bar.
+  * **Preview audio** in SELECT MUSIC / MODE (`Preview.cs`): the song list's
+    preview window, looped with fades, decoded incrementally after the choice
+    settles. The core's Opus seek now skips whole packets (80 ms pre-roll)
+    instead of decoding the song up to the target (2 ms for a seek to 1:00).
+  * **Search on demand**: a click on the box, Ctrl+F or / focuses it; the
+    letters are otherwise free (W S / A D navigate, F J decide, O options).
+  * **Title screen**, **folder dialog** (Windows' IFileOpenDialog in folder
+    mode, `FolderPicker.cs`), **timing calibration** (`Calibration.cs`: a
+    120 BPM click through the song clock and the play input; the mean tap
+    offset becomes the judge offset).
+  * **Stage sections 5 and 6** (`docs/screen-effects.md`): the seven screen
+    effects (`ScreenFx.cs`: spokes, bands, the spectrum along the rail, beat
+    rings, rays, the additive colour wheel, arcs) and the spawner's particles
+    (`Particles.cs`: effect.dat entries 34..38 on the skin sheet, unprojected
+    at mid-life, drifting with the rail's speed), transcribed from the game's
+    code; the core reads both sections (`StS5` / `StS6`, `stage_fx`,
+    `ugcc_stage_spawners`, `UgccStageEnv.fx_*`). Kind 3 checked frame by
+    frame on the arcade recording (its rail window centred on t, see there).
+
 ## 6. Milestones
 
 | | milestone | done when |
@@ -213,7 +250,7 @@ others.
 | M1 | native readers: arcade and Wai Wai Party (song lists incl. update and DLC, charts, Opus, BNTX) -- **done** | both games' folders play without any conversion |
 | M2 | Unity bootstrap: native plugin, audio clock, timestamped input, rail + notes at uncapped fps, the three aspect modes -- **done** | a song plays start to end at 540 fps with no drift |
 | M3 | the full play field look: UGCC's own marks in the games' style, HUD, effects, hit sounds -- **first version** | side by side with the arcade reference |
-| M4 | the 3D stage (models, camera, colours, fog) -- **first version**; open: section 5 (spawned effects), section 6 (screen effects), skinned props at rest pose, line width | the stage matches the 3DS port's frame for frame |
+| M4 | the 3D stage (models, camera, colours, fog, section 6 screen effects, section 5 particles) -- **first version**; open: line width, fog on the particles | the stage matches the 3DS port's frame for frame |
 | M5 | PC menus: pause, options, key / pad rebinding, the arcade's select music / mode / how to play / result with sorts, folders, search, favourites and records -- **first version**; open: title, song preview audio, offset calibration, a folder picker | playable without a controller or a manual |
 | M6 | packaging, settings persistence, Linux build, CI | a zip that runs on a clean PC |
 | later | **bundled songs**: the game ships free songs with their own charts (the user's plan, like osu!), and reads any supported game's folder beside them; several folders at once | -- |

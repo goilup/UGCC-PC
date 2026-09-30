@@ -24,15 +24,21 @@ Nothing is copied or converted. Choose the folder on the first start, or pass
 
 ## Playing
 
-The menus follow the arcade's flow: SELECT MUSIC, SELECT MODE, "Let's
-GROOVE!", HOW TO PLAY (can be turned off in the options), the play, RESULT.
+The menus follow the arcade's flow: the title, SELECT MUSIC (with each song's
+preview playing), SELECT MODE, "Let's GROOVE!", HOW TO PLAY (can be turned off
+in the options), the play (opening on the song's own title card), RESULT.
+The game folder is chosen with Windows' folder dialog (Browse...) or typed.
 
 | Where | Keys | Pad |
 | --- | --- | --- |
-| SELECT MUSIC | ↑↓ song, ←→ sort (new, genre, level, title, artist, score, plays, favourites, random), Enter decide / fold a folder, type to search (Backspace, Esc clears), Ctrl+D favourite, Tab autoplay, Ctrl+O options, F2 chart set | d-pad, LB/RB sort, A decide, Y favourite, X autoplay, B back, View options |
-| SELECT MODE | ↑↓ difficulty, ←→ chart set (Wai Wai Party), Tab autoplay, Enter start, Esc back | d-pad, A, X, B |
+| SELECT MUSIC | ↑↓ or W S song, ←→ or A D sort (new, genre, level, title, artist, score, plays, favourites, random), Enter / Space / F / J decide or fold a folder, / or Ctrl+F (or a click on the box) search -- type, Enter done, Esc clears; Ctrl+D favourite, Tab autoplay, O options, F2 chart set, Esc title | d-pad, LB/RB sort, A decide, Y favourite, X autoplay, B back, View options |
+| SELECT MODE | ↑↓ or W S difficulty, ←→ or A D chart set (Wai Wai Party), Tab autoplay, Enter / F / J start, O options, Esc back | d-pad, A, X, B |
 | Play | left hand F / Space + W A S D, right hand J / Enter + arrows (rebindable), Esc pause | sticks / d-pad, shoulders / triggers / A B |
 | Anywhere | F1 screen mode (1:1, 9:16, free), F3 timing info | |
+
+Options -> Audio -> "Calibrate the judge offset" plays a click at 120 BPM through
+the same clock and input path as a song; tap a hit button on each click and
+the mean of the taps becomes the judge offset.
 
 Records (best score, max chain, clear, plays) and favourites are kept per
 chart in `records.json` beside `settings.json`; autoplay is never recorded.

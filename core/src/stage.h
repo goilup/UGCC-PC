@@ -49,6 +49,23 @@ typedef struct {
 	u8  lerp, pulse;
 } StS8;
 
+/* section 5, the spawner track (chart-sections.md 6): from time_ms on, every `every`
+ * beats spawn effect `res` in `mode`, colour rgba, drifting by drift per beat, living
+ * `life` beats; arc = the file's d x 1.8 (mode 3's arc, degrees) */
+typedef struct {
+	s32   time_ms;
+	u32   a, mode, res, rgba;
+	float drift[3], every, life;
+	s32   arc;
+} StS5;
+
+/* section 6, the screen effects (chart-sections.md 7): from time_ms on, effect `kind`
+ * (0 = none, 1..7 the drawers) in rgba */
+typedef struct {
+	s32 time_ms;
+	u32 kind, rgba;
+} StS6;
+
 typedef struct {
 	float* v;                  /* xyz x vcount */
 	u32    vcount;
@@ -70,6 +87,8 @@ typedef struct {
 	u8         t4;
 	StS1*      s1;   u32 n1;
 	StS8*      s8;   u32 n8;
+	StS5*      s5;   u32 n5;
+	StS6*      s6;   u32 n6;
 	StObject*  obj;  u32 nobj;
 	char**     names; u32 nnames;      /* section 9 name table A = the models */
 	StModel*   models;
@@ -109,5 +128,10 @@ void stage_fog(const StageScene* sc, s32 t_ms, bool* on, float* density, float r
 
 /* The way's lookahead in beats at t (section 1, else t1). */
 float stage_way_beats(const StageScene* sc, s32 t_ms);
+
+/* The screen effect at t (section 6): its kind (0 = none) and colour, the alpha faded in
+ * over the beat after the event and out over the beat before the next; beat_ms = the
+ * length of a beat at t.  False when none shows. */
+bool stage_fx(const StageScene* sc, s32 t_ms, float beat_ms, u32* kind, float rgba[4]);
 
 #endif /* UGCC_STAGE_H */

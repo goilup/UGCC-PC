@@ -45,7 +45,7 @@ namespace Ugcc
 		string query = "";
 		float scroll, repeatAt;
 		int repeatDir;
-		bool listening;
+		bool listening, searching;
 		readonly System.Random rng = new System.Random();
 		static readonly CompareInfo Cmp = CultureInfo.InvariantCulture.CompareInfo;
 		const CompareOptions CmpOpt = CompareOptions.IgnoreCase | CompareOptions.IgnoreKanaType | CompareOptions.IgnoreWidth;
@@ -68,6 +68,7 @@ namespace Ugcc
 		{
 			if (listening && Keyboard.current != null) Keyboard.current.onTextInput -= OnText;
 			listening = false;
+			searching = false;
 		}
 
 		// ---- the list ---------------------------------------------------------------------------
@@ -293,14 +294,21 @@ namespace Ugcc
 
 		void OnText(char c)
 		{
-			if (game == null) return;
+			if (game == null || !searching) return;
 			Keyboard kb = Keyboard.current;
 			if (kb != null && (kb.ctrlKey.isPressed || kb.altKey.isPressed)) return;
 			if (char.IsControl(c)) return;
-			if (c == ' ' && query.Length == 0) return;                           // Space decides
 			if (query.Length >= 40) return;
 			query += c;
 			Rebuild();
+		}
+
+		/// <summary>The search box takes the keyboard (a click on it, Ctrl+F or /) until Enter or Esc.</summary>
+		public bool Searching { get { return searching; } }
+
+		void Search(bool on)
+		{
+			searching = on;
 		}
 
 		// ---- input --------------------------------------------------------------------------------
@@ -310,26 +318,35 @@ namespace Ugcc
 			if (game == null) return;
 			int v = 0, tab = 0;
 			bool go = false, fav = false;
-			if (kb != null) {
+			if (kb != null && searching) {
+				// the box has the keys: typing edits, the arrows still move through the results
 				bool ctrl = kb.ctrlKey.isPressed;
 				if (kb.upArrowKey.isPressed) v = -1;
 				if (kb.downArrowKey.isPressed) v = 1;
-				if (kb.leftArrowKey.wasPressedThisFrame) tab = -1;
-				if (kb.rightArrowKey.wasPressedThisFrame) tab = 1;
-				if (kb.pageUpKey.wasPressedThisFrame) Page(-1);
-				if (kb.pageDownKey.wasPressedThisFrame) Page(1);
+				if (kb.backspaceKey.wasPressedThisFrame && query.Length > 0) { query = ctrl ? "" : query.Substring(0, query.Length - 1); Rebuild(); }
+				if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame) Search(false);
+				if (kb.escapeKey.wasPressedThisFrame) { query = ""; Rebuild(); Search(false); }
+			} else if (kb != null) {
+				bool ctrl = kb.ctrlKey.isPressed;
+				if (kb.upArrowKey.isPressed || kb.wKey.isPressed) v = -1;
+				if (kb.downArrowKey.isPressed || kb.sKey.isPressed) v = 1;
+				if (kb.leftArrowKey.wasPressedThisFrame || kb.aKey.wasPressedThisFrame) tab = -1;
+				if (kb.rightArrowKey.wasPressedThisFrame || (kb.dKey.wasPressedThisFrame && !ctrl)) tab = 1;
+				if (kb.pageUpKey.wasPressedThisFrame || kb.qKey.wasPressedThisFrame) Page(-1);
+				if (kb.pageDownKey.wasPressedThisFrame || kb.eKey.wasPressedThisFrame) Page(1);
 				if (kb.homeKey.wasPressedThisFrame) { sel = 0; SyncSong(); }
 				if (kb.endKey.wasPressedThisFrame) { sel = entries.Count - 1; SyncSong(); }
-				if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame) go = true;
-				if (kb.spaceKey.wasPressedThisFrame && query.Length == 0) go = true;
-				if (kb.backspaceKey.wasPressedThisFrame && query.Length > 0) { query = ctrl ? "" : query.Substring(0, query.Length - 1); Rebuild(); }
+				// decide: Enter, Space, or a hit key (F / J, the arcade's buttons)
+				if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame ||
+				    (!ctrl && (kb.fKey.wasPressedThisFrame || kb.jKey.wasPressedThisFrame))) go = true;
+				if (kb.backspaceKey.wasPressedThisFrame && query.Length > 0) { query = query.Substring(0, query.Length - 1); Rebuild(); }
 				if (kb.escapeKey.wasPressedThisFrame) {
 					if (query.Length > 0) { query = ""; Rebuild(); }
 					else if (Back != null) Back();
 				}
+				if ((ctrl && kb.fKey.wasPressedThisFrame) || kb.slashKey.wasPressedThisFrame) Search(true);
 				if (ctrl && kb.dKey.wasPressedThisFrame) fav = true;
-				if (ctrl && kb.oKey.wasPressedThisFrame && Options != null) Options();
-				if (ctrl && kb.fKey.wasPressedThisFrame) { query = ""; Rebuild(); }
+				if (kb.oKey.wasPressedThisFrame && Options != null) Options();
 			}
 			if (pad != null) {
 				Vector2 s = pad.leftStick.ReadValue();
@@ -387,11 +404,13 @@ namespace Ugcc
 				if (GUI.Button(r, GUIContent.none, GUIStyle.none)) { st.sortMode = i; Rebuild(); }
 			}
 			Rect sr = tall ? new Rect(30 * u, ty + th + 12 * u, searchW, 46 * u) : new Rect(W - searchW - 30 * u, ty, searchW, th);
+			if (searching) Ui.Fill(new Rect(sr.x - 3 * u, sr.y - 3 * u, sr.width + 6 * u, sr.height + 6 * u), new Color(1f, 0.62f, 0.2f, 0.35f));
 			Ui.Fill(sr, new Color(1f, 1f, 1f, 0.95f));
-			Ui.Frame(sr, query.Length > 0 ? Ui.Orange : new Color(0.85f, 0.6f, 0.7f), 2f * u);
+			Ui.Frame(sr, searching || query.Length > 0 ? Ui.Orange : new Color(0.85f, 0.6f, 0.7f), (searching ? 3f : 2f) * u);
 			bool blink = (t % 1.0f) < 0.55f;
-			string shown = query.Length > 0 ? query + (blink ? "|" : "") : "type to search";
-			Ui.Fit(new Rect(sr.x + 44 * u, sr.y, sr.width - 56 * u, sr.height), shown, 22 * u, query.Length > 0 ? Ui.Ink : new Color(0.6f, 0.55f, 0.58f), TextAnchor.MiddleLeft);
+			string shown = searching ? query + (blink ? "|" : "") : query.Length > 0 ? query : "search  (click, Ctrl+F or /)";
+			Ui.Fit(new Rect(sr.x + 44 * u, sr.y, sr.width - 56 * u, sr.height), shown, 22 * u, searching || query.Length > 0 ? Ui.Ink : new Color(0.6f, 0.55f, 0.58f), TextAnchor.MiddleLeft);
+			if (GUI.Button(sr, GUIContent.none, GUIStyle.none)) Search(true);
 			Ui.Ring(new Vector2(sr.x + 22 * u, sr.center.y - 2 * u), 8 * u, 2.5f * u, new Color(0.7f, 0.45f, 0.55f));
 			Ui.Line(new Vector2(sr.x + 28 * u, sr.center.y + 4 * u), new Vector2(sr.x + 34 * u, sr.center.y + 10 * u), new Color(0.7f, 0.45f, 0.55f), 3f * u);
 			float top = (tall ? sr.yMax : ty + th) + 18 * u, bottom = H - 132 * u;
@@ -414,7 +433,8 @@ namespace Ugcc
 			foreach (Entry e in entries) if (e.Kind == 0) found++;
 			string count = query.Length > 0 ? found + (found == 1 ? " song" : " songs") + " found" : "";
 			Ui.HelpBar("Choose a song to play." + (count.Length > 0 ? "   (" + count + ")" : "") + (Status.Length > 0 ? "      " + Status : ""),
-				"↑↓ select   ←→ sort   Enter decide / fold   type to search   Ctrl+D favourite   Tab autoplay   Ctrl+O options   F1 screen   Esc back", u);
+				searching ? "Type to search titles, artists and readings   ↑↓ move through the results   Enter done   Esc clear"
+				          : "↑↓ / W S select   ←→ / A D sort   Enter / F / J decide, fold   / or Ctrl+F search   Ctrl+D favourite   Tab autoplay   O options   Esc back", u);
 		}
 
 		void DrawList(Rect area, float u, float dt)
@@ -445,6 +465,7 @@ namespace Ugcc
 				else if (e.Kind == 2) RandomRow(r, on, u);
 				else SongRow(r, e, on, u);
 				if (GUI.Button(r, GUIContent.none, GUIStyle.none)) {
+					Search(false);
 					if (on) Activate(k);
 					else { sel = k; SyncSong(); }
 				}

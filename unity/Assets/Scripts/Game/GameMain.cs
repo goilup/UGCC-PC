@@ -13,6 +13,7 @@
 //                         window shapes and a log, then quit.  With it:
 //   -song <short> -diff <slot 0..7: style * 4 + difficulty> -seconds <s> -shots <folder>
 //   -aspect <square|arcade|free>   the screen mode of the run
+//   -shotat <s,s,...>     also a screenshot at each of these song times
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -26,7 +27,7 @@ namespace Ugcc
 {
 	public sealed class GameMain : MonoBehaviour
 	{
-		enum State { Folder, Select, Mode, Groove, HowTo, Play, Results }
+		enum State { Title, Folder, Select, Mode, Groove, HowTo, Play, Results, Calibrate }
 
 		[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
 		static void Boot()
@@ -64,6 +65,8 @@ namespace Ugcc
 		string nameText = "";
 		MenuList quitMenu;
 		float lastFrameReal;
+		Preview preview;
+		Calibration calib;
 
 		UnityEngine.Camera bgCam, playCam;
 		AudioSource music;
@@ -74,6 +77,7 @@ namespace Ugcc
 		StageRenderer stageR;
 		string stageNote = "";
 		Result lastResult;
+		Texture2D startCard;                   // the playing song's title card
 		Song lastSong;
 		int lastSlot;
 		bool lastAuto;
@@ -98,6 +102,7 @@ namespace Ugcc
 		double atSeconds = 0;
 		readonly List<double> atMarks = new List<double>();
 		readonly HashSet<string> atShot = new HashSet<string>();
+		readonly List<double> atShotAt = new List<double>();   // -shotat: song seconds to shoot
 		int atStep, atFrame;
 		double atPauseUntil = -1;
 		bool atPaused;
@@ -120,6 +125,12 @@ namespace Ugcc
 				else if (a == "-seconds") double.TryParse(next, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out atSeconds);
 				else if (a == "-shots") atShots = next;
 				else if (a == "-aspect") atAspect = next.ToLowerInvariant();
+				else if (a == "-shotat") {
+					foreach (string part in next.Split(',')) {
+						double sec;
+						if (double.TryParse(part, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out sec)) atShotAt.Add(sec);
+					}
+				}
 			}
 			rec.Persist = persist;
 			// a short audio buffer (the default is sized for throughput, not latency)
@@ -157,6 +168,7 @@ namespace Ugcc
 			BuildPauseMenu();
 			BuildOptions();
 			BuildScreens();
+			preview = new Preview(gameObject);
 			if (Keyboard.current != null) Keyboard.current.onTextInput += OnNameText;
 
 			string bad = Native.Check();
@@ -172,6 +184,7 @@ namespace Ugcc
 			ApplyVolume();
 			fpsStart = Time.realtimeSinceStartupAsDouble;
 
+			if (!autotest) SetState(State.Title);
 			if (autotest) AutotestBegin();
 		}
 
@@ -257,7 +270,7 @@ namespace Ugcc
 				SetState(State.Mode);
 			};
 			select.Options = () => { optionsOpen = true; FillOptions(); };
-			select.Back = () => { quitOpen = true; quitMenu.Sel = 1; };
+			select.Back = () => SetState(State.Title);
 			mode.Back = GoSelect;
 			mode.Options = select.Options;
 			mode.Start = slot => {
@@ -269,7 +282,7 @@ namespace Ugcc
 			};
 			quitMenu = new MenuList { Title = "QUIT UGCC-PC?", Hint = "Enter select    Esc back" };
 			quitMenu.Items.Add(MenuRow.Act("Quit", () => { SaveSettings(); if (!Application.isEditor) Application.Quit(); quitOpen = false; }));
-			quitMenu.Items.Add(MenuRow.Act("Back to the songs", () => quitOpen = false));
+			quitMenu.Items.Add(MenuRow.Act("Back", () => quitOpen = false));
 		}
 
 		/// <summary>After "Let's GROOVE!": HOW TO PLAY (if on), else the play.</summary>
@@ -319,6 +332,8 @@ namespace Ugcc
 		{
 			select.Close();
 			if (Keyboard.current != null) Keyboard.current.onTextInput -= OnNameText;
+			if (preview != null) preview.Dispose();
+			if (calib != null) calib.Dispose();
 			if (play != null) play.Dispose();
 			if (game != null) game.Dispose();
 			if (input != null) { SaveSettings(); input.Dispose(); }
@@ -362,6 +377,7 @@ namespace Ugcc
 					d => st.audioOffsetMs = Mathf.Clamp(st.audioOffsetMs + d, -500, 500)));
 				m.Items.Add(MenuRow.Choice("Judge offset", () => st.judgeOffsetMs + " ms  (+ = presses judged later)",
 					d => st.judgeOffsetMs = Mathf.Clamp(st.judgeOffsetMs + d, -500, 500)));
+				m.Items.Add(new MenuRow { Label = "Calibrate the judge offset (tap to a click)", Disabled = play != null, Activate = StartCalibration });
 				break;
 			case 1:
 				m.Items.Add(MenuRow.Choice("Screen mode", () => ViewFraming.Name(st.aspect), d => st.aspect = (AspectMode)(((int)st.aspect + d + 3) % 3)));
@@ -433,6 +449,8 @@ namespace Ugcc
 			if (kb != null && kb.f3Key.wasPressedThisFrame) { st.showTimingInfo = !st.showTimingInfo; SaveSettings(); }
 
 			Jackets.Pump(4f);
+			preview.Want(state == State.Select ? select.Selected : state == State.Mode ? mode.Song : null);   // it stops at Let's GROOVE
+			preview.Update(autotest ? 0f : st.musicVolume * 0.85f);
 			if (nameEdit) {
 				NameKeys(kb);
 			} else if (optionsOpen) {
@@ -450,6 +468,9 @@ namespace Ugcc
 				break;
 			case State.Mode:
 				mode.Input(kb, pad);
+				break;
+			case State.Calibrate:
+				if (calib != null) CalibrateKeys(kb, pad);
 				break;
 			case State.Groove:
 				if (StateTime >= GrooveSeconds) AfterGroove();
@@ -474,12 +495,24 @@ namespace Ugcc
 				break;
 			case State.Results:
 				if (StateTime > 0.5f &&
-				    ((kb != null && (kb.enterKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame)) ||
+				    ((kb != null && (kb.enterKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame ||
+				                    kb.fKey.wasPressedThisFrame || kb.jKey.wasPressedThisFrame)) ||
 				     (pad != null && (pad.buttonSouth.wasPressedThisFrame || pad.buttonEast.wasPressedThisFrame))))
 					GoSelect();
 				break;
 			case State.Folder:
 				if (game != null && kb != null && kb.escapeKey.wasPressedThisFrame) GoSelect();
+				break;
+			case State.Title:
+				if (StateTime > 0.4f) {
+					bool start = titleClicked ||
+					    (kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame ||
+					                    kb.fKey.wasPressedThisFrame || kb.jKey.wasPressedThisFrame)) ||
+					    (pad != null && (pad.startButton.wasPressedThisFrame || pad.buttonSouth.wasPressedThisFrame));
+					if (start) { if (game != null && game.Songs.Length > 0) GoSelect(); else SetState(State.Folder); }
+					else if ((kb != null && kb.escapeKey.wasPressedThisFrame) || (pad != null && pad.buttonEast.wasPressedThisFrame)) { quitOpen = true; quitMenu.Sel = 1; }
+				}
+				titleClicked = false;
 				break;
 			}
 			if (autotest) AutotestStep();
@@ -494,10 +527,21 @@ namespace Ugcc
 				StageEnv env = default(StageEnv);
 				if (stage != null) {
 					env = stage.Env(play.NowMs);
-					if (stageR != null) stageR.Draw(play.NowMs, env);
+					if (stageR != null) stageR.Draw(play.NowMs, env, FxView(env, view), view);
 				}
 				field.Build(play, play.NowMs, cc, view, th, viewportPx.height, stage != null, env);
 			}
+		}
+
+		/// <summary>The screen effects' view of this frame: the viewport, the time and beat, kind 3's direction.</summary>
+		ScreenFx.View FxView(StageEnv env, Matrix4x4 view)
+		{
+			ScreenFx.View v = new ScreenFx.View { W = viewportPx.width, H = viewportPx.height, TMs = play.NowMs, BeatMs = env.BeatMs, BeatPhase = env.BeatPhase };
+			// kind 3: the rail's travel over the last half beat, in view space (x right, y up; no perspective)
+			Vector3 a = view.MultiplyPoint3x4(play.RailAt(env.FxRailFromMs)), b = view.MultiplyPoint3x4(play.RailAt(env.FxRailToMs));
+			Vector2 d = new Vector2(b.x - a.x, b.y - a.y);
+			v.RailDir = d.sqrMagnitude > 1e-12f ? d.normalized : Vector2.zero;
+			return v;
 		}
 
 		/// <summary>The camera for `mode` in a w x h target; returns the vertical half-extent tangent.</summary>
@@ -521,6 +565,84 @@ namespace Ugcc
 			SaveSettings();
 		}
 
+		// ---- the timing calibration --------------------------------------------------------
+
+		State calibFrom;
+
+		void StartCalibration()
+		{
+			if (play != null) return;
+			CloseOptions();
+			calibFrom = state == State.Calibrate ? State.Select : state;
+			if (calib != null) calib.Dispose();
+			calib = new Calibration(gameObject, input, st);
+			SetState(State.Calibrate);
+		}
+
+		void EndCalibration(bool apply)
+		{
+			if (calib == null) return;
+			if (apply && !double.IsNaN(calib.MeanMs)) {
+				st.judgeOffsetMs = Mathf.Clamp(-(int)Math.Round(calib.MeanMs), -500, 500);
+				SaveSettings();
+			}
+			calib.Dispose();
+			calib = null;
+			if (calibFrom == State.Select || game == null) { if (game != null) GoSelect(); else SetState(State.Folder); }
+			else SetState(calibFrom);
+		}
+
+		void CalibrateKeys(Keyboard kb, Gamepad pad)
+		{
+			calib.Update();
+			bool esc = (kb != null && kb.escapeKey.wasPressedThisFrame) || (pad != null && pad.buttonEast.wasPressedThisFrame && calib.Done);
+			bool ok = calib.Done && ((kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)) ||
+			                         (pad != null && pad.startButton.wasPressedThisFrame));
+			bool again = calib.Done && kb != null && kb.rKey.wasPressedThisFrame;
+			if (esc) EndCalibration(false);
+			else if (ok) EndCalibration(calib.Taps >= 8);
+			else if (again) { calib.Dispose(); calib = new Calibration(gameObject, input, st); }
+		}
+
+		void CalibrateGUI()
+		{
+			if (calib == null) return;
+			float u = Ui.Unit, W = Screen.width, H = Screen.height;
+			Ui.Page(Time.realtimeSinceStartup);
+			Ui.Header("TIMING", "CALIBRATION", u);
+			float frac;
+			int b = calib.BeatAt(out frac);
+			Vector2 c = new Vector2(W * 0.5f, H * 0.45f);
+			float r = 110 * u;
+			// the beat: a disc that flashes on the click and shrinks through the beat
+			bool live = b >= 0 && b < calib.TotalBeats && !calib.Done;
+			float k = live ? Mathf.Clamp01(1f - frac * 2.5f) : 0f;
+			Ui.Disc(c, r * (0.55f + 0.45f * k), new Color(1f, 0.45f, 0.55f, 0.25f + 0.6f * k), 48);
+			Ui.Ring(c, r, 4f * u, new Color(0.93f, 0.25f, 0.4f, 0.9f), 64);
+			Ui.Text(new Rect(c.x - r, c.y - r, 2 * r, 2 * r), live ? ((b % 4) + 1).ToString() : "", 70 * u, Color.white, TextAnchor.MiddleCenter, true, 2f * u, new Color(0.6f, 0.1f, 0.2f));
+			string line1, line2;
+			if (!calib.Done) {
+				line1 = b < 4 ? "Listen to the clicks, then tap a hit button (F / J, Space / Enter, a pad button) on every one." : "Keep tapping on the clicks.";
+				line2 = "Esc cancels.";
+			} else {
+				line1 = calib.Taps >= 8 ? "Done: Enter uses the new judge offset.  R tries again.  Esc keeps the old one." : "Too few taps landed near the clicks.  R tries again, Esc goes back.";
+				line2 = "";
+			}
+			Ui.Text(new Rect(0, c.y + r + 30 * u, W, 40 * u), line1, 26 * u, Ui.Ink, TextAnchor.MiddleCenter);
+			if (line2.Length > 0) Ui.Text(new Rect(0, c.y + r + 70 * u, W, 34 * u), line2, 20 * u, new Color(0.45f, 0.38f, 0.42f), TextAnchor.MiddleCenter);
+			// the last tap and the running result
+			if (!double.IsNaN(calib.LastDeltaMs) && calib.NowSeconds - calib.LastAt < 0.6) {
+				double d = calib.LastDeltaMs;
+				string s = Math.Abs(d) < 0.5 ? "0 ms" : (d > 0 ? "+" : "") + Math.Round(d) + " ms  " + (d > 0 ? "late" : "early");
+				Ui.Text(new Rect(0, c.y - r - 70 * u, W, 50 * u), s, 34 * u, d > 0 ? Hud.CSlow : Hud.CFast, TextAnchor.MiddleCenter, true, 1.5f * u, new Color(0.2f, 0.1f, 0.15f, 0.6f));
+			}
+			double mean = calib.MeanMs, spread = calib.SpreadMs;
+			string res = calib.Taps == 0 ? "no taps yet" :
+				string.Format("{0} taps   mean {1:+0;-0;0} ms   spread {2} ms   ->   judge offset {3:+0;-0;0} ms  (now {4:+0;-0;0})", calib.Taps, mean,
+				              double.IsNaN(spread) ? "-" : Math.Round(spread).ToString(), -Math.Round(mean), st.judgeOffsetMs);
+			Ui.HelpBar(res, "The judge offset moves when presses count; the audio offset (Options) moves when the music is heard.", u);
+		}
+
 		// ---- play ---------------------------------------------------------------------------
 
 		void StartPlay(Song s, int slot, bool auto)
@@ -531,11 +653,13 @@ namespace Ugcc
 				st.lastDifficulty = slot & 3;
 				st.lastStyle = slot >> 2;
 				SaveSettings();
+				if (startCard != null) Destroy(startCard);
+				startCard = Jackets.LoadImage(s.StartPath);             // before the clock starts
 				play = new PlaySession(game, s, slot, auto, music, input, st, gameObject);
 				stageNote = "";
 				if (st.showStage) {
 					stage = Stage.Load(game, play.Chart);
-					if (stage != null) stageR = new StageRenderer(playCam, stage);
+					if (stage != null) stageR = new StageRenderer(playCam, stage, new Particles(game, stage, play));
 					else stageNote = "no stage: " + Native.LastError;
 				}
 				lastSong = s;
@@ -582,6 +706,7 @@ namespace Ugcc
 			if (stage != null) { stage.Dispose(); stage = null; }
 			play.Dispose();
 			play = null;
+			if (startCard != null) { Destroy(startCard); startCard = null; }
 			field.SetVisible(false);
 			playCam.enabled = false;
 			if (showResults) SetState(State.Results);
@@ -622,6 +747,7 @@ namespace Ugcc
 			if (UnityEngine.Event.current.type == EventType.Repaint) lastFrameReal = real;
 			else dt = 0f;
 			switch (state) {
+			case State.Title: TitleGUI(); break;
 			case State.Folder: FolderGUI(s); break;
 			case State.Select: select.Draw(real, dt); break;
 			case State.Mode: mode.Draw(real, dt); break;
@@ -629,6 +755,7 @@ namespace Ugcc
 			case State.HowTo: howTo.Draw(StateTime); break;
 			case State.Play: PlayGUI(s); break;
 			case State.Results: result.Draw(StateTime); break;
+			case State.Calibrate: CalibrateGUI(); break;
 			}
 			if (state != State.Play && state != State.Folder && !string.IsNullOrEmpty(playError))
 				Ui.Text(new Rect(20 * s, 20 * s, Screen.width - 40 * s, 30 * s), playError, 22 * s, new Color(0.85f, 0.1f, 0.2f), TextAnchor.MiddleLeft, true);
@@ -648,22 +775,78 @@ namespace Ugcc
 
 		void FolderGUI(float s)
 		{
-			Box(new Rect(0, 0, Screen.width, Screen.height), new Color(0.03f, 0.035f, 0.07f));
-			float x = 80 * s, y = 80 * s, w = Screen.width - 160 * s;
-			GUI.Label(new Rect(x, y, w, 60 * s), "UGCC-PC", sTitle);
-			y += 80 * s;
-			GUI.Label(new Rect(x, y, w, 120 * s),
-				"Choose the game data to play: the folder of a GROOVE COASTER arcade install (GC1EX, or its <b>data</b> folder), " +
-				"or a Wai Wai Party dump (a romfs, or the folder holding the base game, its update and DLC).  The files are read as they are; nothing is copied.", sText);
-			y += 130 * s;
-			folderText = GUI.TextField(new Rect(x, y, w - 220 * s, 50 * s), folderText, sButton);
+			float u = Ui.Unit, W = Screen.width, H = Screen.height;
+			Ui.Page(Time.realtimeSinceStartup);
+			float y = Ui.Header("GAME DATA", "UGCC-PC", u) + 40 * u;
+			float x = 80 * u, w = W - 160 * u;
+			Ui.Text(new Rect(x, y, w, 40 * u), "Choose the game data to play:", 30 * u, Ui.Ink, TextAnchor.MiddleLeft, true);
+			y += 50 * u;
+			Ui.Text(new Rect(x, y, w, 34 * u), "* a GROOVE COASTER arcade install (GC1EX, or its data folder), or", 24 * u, Ui.Ink, TextAnchor.MiddleLeft);
+			y += 36 * u;
+			Ui.Text(new Rect(x, y, w, 34 * u), "* a Wai Wai Party dump (a romfs, or the folder holding the base game, its update and the DLC).", 24 * u, Ui.Ink, TextAnchor.MiddleLeft);
+			y += 36 * u;
+			Ui.Text(new Rect(x, y, w, 34 * u), "The files are read as they are; nothing is copied or converted.", 22 * u, new Color(0.45f, 0.38f, 0.42f), TextAnchor.MiddleLeft);
+			y += 60 * u;
+			GUIStyle field = new GUIStyle(GUI.skin.textField) { fontSize = (int)(24 * u), alignment = TextAnchor.MiddleLeft, padding = new RectOffset((int)(12 * u), (int)(12 * u), 0, 0) };
+			field.normal.background = field.focused.background = field.hover.background = Hud.White;
+			field.normal.textColor = field.focused.textColor = field.hover.textColor = Ui.Ink;
+			Ui.Frame(new Rect(x - 2 * u, y - 2 * u, w - 436 * u, 58 * u), new Color(0.9f, 0.55f, 0.65f), 2f * u);
+			folderText = GUI.TextField(new Rect(x, y, w - 440 * u, 54 * u), folderText, field);
 			bool enter = UnityEngine.Event.current.type == EventType.KeyDown &&
 			             (UnityEngine.Event.current.keyCode == KeyCode.Return || UnityEngine.Event.current.keyCode == KeyCode.KeypadEnter);
-			if (GUI.Button(new Rect(x + w - 200 * s, y, 200 * s, 50 * s), "Open", sButton) || enter) OpenGame(folderText);
-			y += 70 * s;
-			if (!string.IsNullOrEmpty(folderError)) GUI.Label(new Rect(x, y, w, 200 * s), "<color=#ff8080>" + folderError + "</color>", sText);
-			if (game != null && GUI.Button(new Rect(x, Screen.height - 110 * s, 260 * s, 50 * s), "Back to the songs", sButton)) GoSelect();
+			if (MenuButton(new Rect(x + w - 420 * u, y, 200 * u, 54 * u), "Browse...", u)) {
+				string picked = FolderPicker.Pick("Choose the game data folder", string.IsNullOrEmpty(folderText) ? null : folderText.Trim().Trim('"'));
+				if (!string.IsNullOrEmpty(picked)) { folderText = picked; OpenGame(folderText); }
+			}
+			if (MenuButton(new Rect(x + w - 200 * u, y, 200 * u, 54 * u), "Open", u) || enter) OpenGame(folderText);
+			y += 80 * u;
+			if (!string.IsNullOrEmpty(folderError))
+				Ui.Text(new Rect(x, y, w, 40 * u), folderError, 24 * u, new Color(0.85f, 0.1f, 0.2f), TextAnchor.MiddleLeft, true);
+			if (game != null && MenuButton(new Rect(x, H - 150 * u, 300 * u, 54 * u), "Back to the songs", u)) GoSelect();
 		}
+
+		/// <summary>A button in the menus' look (a pale hexagon); true when clicked.</summary>
+		static bool MenuButton(Rect r, string label, float u)
+		{
+			bool hover = r.Contains(UnityEngine.Event.current.mousePosition);
+			Ui.Hex(r, 16 * u, hover ? new Color(1f, 0.86f, 0.45f) : new Color(1f, 0.95f, 0.95f), hover ? new Color(1f, 0.62f, 0.2f) : new Color(0.97f, 0.82f, 0.86f));
+			Ui.Text(r, label, 24 * u, hover ? new Color(0.45f, 0.2f, 0f) : Ui.Ink, TextAnchor.MiddleCenter, true);
+			return GUI.Button(r, GUIContent.none, GUIStyle.none);
+		}
+
+		/// <summary>The title: the name over the menus' page, a rail drawn across it, PRESS START.</summary>
+		void TitleGUI()
+		{
+			float u = Ui.Unit, W = Screen.width, H = Screen.height, t = StateTime;
+			Ui.Page(Time.realtimeSinceStartup);
+			// a rail sweeping across, the rider on it
+			int n = 48;
+			Vector2 prev = Vector2.zero;
+			for (int i = 0; i <= n; i++) {
+				float f = i / (float)n;
+				Vector2 p = new Vector2(W * (f * 1.1f - 0.05f), H * (0.62f + 0.08f * Mathf.Sin(f * 6.28f + t * 0.8f)));
+				if (i > 0) Ui.Line(prev, p, new Color(0.18f, 0.75f, 0.85f, 0.85f), 4f * u);
+				prev = p;
+			}
+			float rf = Mathf.Repeat(t * 0.12f, 1f);
+			Vector2 rider = new Vector2(W * (rf * 1.1f - 0.05f), H * (0.62f + 0.08f * Mathf.Sin(rf * 6.28f + t * 0.8f)));
+			Ui.Sprite(rider, 60 * u, 0f, Art.Glow, new Color(0.5f, 0.85f, 1f, 0.7f), true);
+			Ui.Sprite(rider, 22 * u, 0f, Art.Avatar, Color.white);
+			// the name
+			float cy = H * 0.34f;
+			DotFont.Draw(W * 0.5f + 6 * u, cy + 6 * u, 150 * u, "UGCC", new Color(0.55f, 0.1f, 0.2f, 0.35f), DotFont.Style.Blocks, TextAnchor.MiddleCenter);
+			float tt = Time.realtimeSinceStartup;
+			DotFont.Draw(W * 0.5f, cy, 150 * u, "UGCC", Color.white, DotFont.Style.Blocks, TextAnchor.MiddleCenter,
+			             i => Color.HSVToRGB(Mathf.Repeat(0.93f + i * 0.04f + tt * 0.03f, 1f), 0.65f, 1f));
+			Ui.Text(new Rect(0, cy + 90 * u, W, 50 * u), "UNTITLED  GROOVE  COASTER  CLONE", 30 * u, new Color(0.55f, 0.35f, 0.42f), TextAnchor.MiddleCenter, true);
+			float blink = 0.55f + 0.45f * Mathf.Sin(t * 4f);
+			Ui.Text(new Rect(0, H * 0.78f, W, 60 * u), "PRESS  ENTER  /  START", 40 * u, new Color(0.93f, 0.2f, 0.36f, blink), TextAnchor.MiddleCenter, true, 2f * u, new Color(1f, 1f, 1f, 0.8f * blink));
+			string data = game != null ? game.KindName + "   ·   " + game.Songs.Length + " songs   ·   " + game.Root : "no game data chosen yet";
+			Ui.Text(new Rect(0, H - 80 * u, W, 34 * u), data, 20 * u, new Color(0.45f, 0.38f, 0.42f), TextAnchor.MiddleCenter);
+			if (UnityEngine.Event.current.type == EventType.MouseDown) titleClicked = true;
+		}
+
+		bool titleClicked;
 
 		/// <summary>"Let's GROOVE!": a dark band across the page, the words in pink, then NOW LOADING.</summary>
 		void GrooveGUI()
@@ -702,7 +885,7 @@ namespace Ugcc
 				rider = new Vector2(viewportPx.x + (c.x / c.w * 0.5f + 0.5f) * viewportPx.width,
 				                    Screen.height - (viewportPx.y + (c.y / c.w * 0.5f + 0.5f) * viewportPx.height));
 			Hud.Play(play, vp, rider, rec.playerName, lastSong.Title, lastSong.Artist, ChartName(lastSlot) + (play.Autoplay ? "  AUTO" : ""),
-			         Color.Lerp(Ui.DiffColor(lastSlot), Color.white, 0.35f), st);
+			         Color.Lerp(Ui.DiffColor(lastSlot), Color.white, 0.35f), st, startCard);
 
 			if (st.showTimingInfo) {
 				PlayState ps = play.State;
@@ -741,14 +924,28 @@ namespace Ugcc
 			ApplyFrameRate();
 			st.autoplay = true;
 			st.howToPlay = true;
-			GoSelect();
-			atStep = 0;
+			SetState(State.Title);
+			atStep = -1;                         // first the title, the folder screen and the calibration
 			atFrame = 0;
 		}
 
 		void AutotestStep()
 		{
 			atFrame++;
+			if (atStep == -1) {
+				if (atFrame == 25) Shot("000_title.png");
+				if (atFrame == 27) SetState(State.Folder);
+				if (atFrame == 40) Shot("001_folder.png");
+				if (atFrame == 42) StartCalibration();
+				if (state == State.Calibrate && StateTime >= 2.3f && !atShot.Contains("calib")) { atShot.Add("calib"); Shot("002_calibrate.png"); }
+				if (state == State.Calibrate && StateTime >= 2.5f) {
+					EndCalibration(false);
+					GoSelect();
+					atStep = 0;
+					atFrame = 0;
+				}
+				return;
+			}
 			if (atStep == 0) {
 				// the menus as a player walks them: select music, select mode, Let's GROOVE, how to play
 				if (state == State.Select) {
@@ -771,6 +968,7 @@ namespace Ugcc
 					Log(string.Format("play {0} ({1}) {2}: {3} notes, end {4} ms; hit sounds: {5}", lastSong.Title, lastSong.Short, ChartName(lastSlot),
 						play.Notes.Length, play.Chart.Info.EndMs, play.Hits.HasTrack ? "the hit track" : play.Hits.HasSet ? "sound set " + lastSong.Info.SeSet : "none"));
 					Log(stage != null ? string.Format("stage: {0} objects, {1} of {2} model slots read", stage.Info.ObjectCount, stage.Info.ModelsLoaded, stage.Info.ModelCount) : "stage: " + stageNote);
+					if (stageR != null) Log(string.Format("stage effects: {0} spawner records, {1} particles planned", stage.Spawners().Length, stageR.ParticlesPlanned));
 					double len = atSeconds > 0 ? Math.Min(atSeconds, play.Chart.Info.EndMs / 1000.0) : play.Chart.Info.EndMs / 1000.0;
 					atMarks.Clear();
 					atMarks.Add(Math.Min(8.0, len * 0.3));
@@ -791,6 +989,8 @@ namespace Ugcc
 				if (!double.IsNaN(play.Tier.Born) && play.Tier.Result == 2 && play.NowSeconds - play.Tier.Born > 0.4 && !atShot.Contains("trance")) { atShot.Add("trance"); Shot("08_trance.png"); }
 				if (!double.IsNaN(play.Hundred.Born) && play.Hundred.Result >= 200 && play.NowSeconds - play.Hundred.Born > 0.12 && !atShot.Contains("hundred")) { atShot.Add("hundred"); Shot("09_hundred.png"); }
 				if (!double.IsNaN(play.Done.Born) && play.NowSeconds - play.Done.Born > 0.8 && !atShot.Contains("done")) { atShot.Add("done"); Shot("85_end.png"); }
+				for (int k = 0; k < atShotAt.Count; k++)
+					if (play.NowSeconds >= atShotAt[k] && !atShot.Contains("at" + k)) { atShot.Add("at" + k); Shot(string.Format("30_at_{0:000.0}s.png", atShotAt[k])); if (stageR != null) Log(string.Format("  shot at {0:F1} s: screen effect kind {1}, particles {2}", play.NowSeconds, stageR.FxKind, stageR.ParticlesDrawn)); break; }
 				// a pause in the middle: one second, then on
 				if (!atPaused && play.NowSeconds >= Math.Min(12.0, (atSeconds > 0 ? atSeconds : 1e9) * 0.5)) {
 					atPaused = true;
@@ -807,7 +1007,7 @@ namespace Ugcc
 					int n = 2 - atMarks.Count + 1;
 					ScreenCapture.CaptureScreenshot(Path.Combine(atShots, string.Format("{0:00}_window.png", n * 10)));
 					AutotestShots(n);
-					if (stageR != null) Log("  stage objects drawn: " + stageR.Drawn);
+					if (stageR != null) Log("  stage objects drawn: " + stageR.Drawn + ", particles " + stageR.ParticlesDrawn + ", screen effect kind " + stageR.FxKind);
 					Log(string.Format("t {0:F2} s: {1:F0} fps, clock-audio {2:+0.00;-0.00} ms (last second's minimum), dsp stale {3:F2} ms, score {4:F0}, chain {5}",
 						play.NowSeconds, fps, play.DriftSecMs, play.Clock.StaleMs, play.State.Score, play.State.Chain));
 					atMarks.RemoveAt(0);

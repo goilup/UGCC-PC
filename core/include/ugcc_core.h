@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define UGCC_API_VERSION 5
+#define UGCC_API_VERSION 6
 
 /* -------------------------------------------------------------------------
  * general
@@ -45,7 +45,7 @@ enum {
 	UGCC_STRUCT_INPUT, UGCC_STRUCT_REPLAY_RECORD, UGCC_STRUCT_EVENT, UGCC_STRUCT_MARK_STATE,
 	UGCC_STRUCT_PLAY_STATE, UGCC_STRUCT_RESULT, UGCC_STRUCT_GAME_INFO, UGCC_STRUCT_SONG,
 	UGCC_STRUCT_AUDIO_INFO, UGCC_STRUCT_IMAGE_INFO, UGCC_STRUCT_STAGE_INFO, UGCC_STRUCT_MODEL_INFO,
-	UGCC_STRUCT_STAGE_ITEM, UGCC_STRUCT_STAGE_ENV, UGCC_STRUCT_COUNT
+	UGCC_STRUCT_STAGE_ITEM, UGCC_STRUCT_STAGE_ENV, UGCC_STRUCT_SPAWNER, UGCC_STRUCT_COUNT
 };
 UGCC_API int32_t     ugcc_struct_size(int32_t which);
 
@@ -289,7 +289,8 @@ enum {
 	UGCC_TEXT_CHART_STEM = 16,   /* + slot */
 	UGCC_TEXT_HIT_TRACK = 24,    /* + slot: the arcade's hit-sound track, played with the music and
 	                                muted after a miss until the next hit; "" when none */
-	UGCC_TEXT_COUNT = 32
+	UGCC_TEXT_START_PATH = 32,   /* the title card the game shows as a play starts (white on clear, 1024 x 256); "" when none */
+	UGCC_TEXT_COUNT = 33
 };
 
 /* `folder` in UTF-8.  NULL on failure (ugcc_last_error says why). */
@@ -393,7 +394,24 @@ typedef struct {
 	float   way_ahead_rgba[4];                /* at the rider; lerped by time to *_far */
 	float   way_behind_rgba[4];
 	float   way_alpha_now, way_alpha_ahead_far, way_alpha_behind_far;
+	int32_t fx_kind;         /* the screen effect now (section 6): 0 none, 1..7 the drawers */
+	float   fx_rgba[4];      /* its colour, the alpha with its one-beat fades */
+	float   beat_ms;         /* a beat's length at t */
+	float   beat_phase;      /* where t is in its beat, 0..1 */
+	int32_t fx_rail_from_ms, fx_rail_to_ms;   /* kind 3's direction: the rail from .. to (the half beat before t, clamped at the rail's end) */
 } UgccStageEnv;
+
+/* A spawner record (section 5): from time_ms on, every every_beats spawn effect `res`
+ * of the game's effect list in `mode` (0 none, 1 scattered, 2, 3 a ring over `arc`
+ * degrees), colour rgba, drifting by drift per beat, living life_beats. */
+typedef struct {
+	int32_t time_ms;
+	int32_t a, mode, res;
+	float   rgba[4];
+	float   drift[3];
+	float   every_beats, life_beats;
+	int32_t arc;
+} UgccSpawner;
 
 UGCC_API UgccStage* ugcc_stage_load(const UgccGame* g, const UgccChart* c);
 UGCC_API void       ugcc_stage_free(UgccStage* s);
@@ -404,6 +422,8 @@ UGCC_API int32_t    ugcc_stage_model_data(const UgccStage* s, int32_t model, flo
 /* The objects to draw at t, in the game's order; returns the count (<= max). */
 UGCC_API int32_t    ugcc_stage_eval(UgccStage* s, int32_t t_ms, UgccStageItem* out, int32_t max);
 UGCC_API void       ugcc_stage_env(const UgccStage* s, int32_t t_ms, UgccStageEnv* out);
+/* The spawner records (out may be NULL); returns how many there are. */
+UGCC_API int32_t    ugcc_stage_spawners(const UgccStage* s, UgccSpawner* out, int32_t max);
 
 #ifdef __cplusplus
 }

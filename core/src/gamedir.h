@@ -34,7 +34,8 @@ enum {
 	GD_TEXT_CHART_PATH = 8,     /* + slot */
 	GD_TEXT_CHART_STEM = 16,    /* + slot */
 	GD_TEXT_HIT_TRACK = 24,     /* + slot: the arcade's hit-sound track (<bgm>[suffix]_SHOT.wav), "" in Wai Wai Party */
-	GD_TEXT_COUNT = 32
+	GD_TEXT_START_PATH = 32,    /* the title card shown as a play starts (<short>_start.dds, <asset>_start.bntx) */
+	GD_TEXT_COUNT = 33
 };
 
 typedef struct {

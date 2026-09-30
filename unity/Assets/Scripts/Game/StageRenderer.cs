@@ -1,5 +1,5 @@
 // StageRenderer.cs -- the chart's 3D stage behind the play field: the
-// section-8 background, then every stage object in the game's order (the
+// section-8 background, the section-6 screen effect (ScreenFx), then every stage object in the game's order (the
 // core evaluates the scene per frame: ugcc_stage_eval), each a .tumo model in
 // its flat colour with depth and the stage's fog (Resources/UgccStage.shader).
 // One mesh per model: submesh 0 its triangles, 1 its line layers, 2 its edge
@@ -29,14 +29,20 @@ namespace Ugcc
 		readonly CommandBuffer cb;
 		readonly MaterialPropertyBlock mpb = new MaterialPropertyBlock();
 		readonly StageItem[] items;
+		readonly ScreenFx fx = new ScreenFx();
+		readonly Particles particles;                            // section 5 (null: none)
 		readonly Color[] bgColors = new Color[4];
 		static readonly int ColorId = Shader.PropertyToID("_Color");
 		static readonly int FogColorId = Shader.PropertyToID("_UgccFogColor");
 		static readonly int FogDensityId = Shader.PropertyToID("_UgccFogDensity");
 		public int Drawn;
+		public int ParticlesPlanned { get { return particles != null ? particles.Count : 0; } }
+		public int ParticlesDrawn { get { return particles != null ? particles.Drawn : 0; } }
+		public int FxKind { get { return fx.LastKind; } }
 
-		public StageRenderer(UCamera camera, Stage s)
+		public StageRenderer(UCamera camera, Stage s, Particles p)
 		{
+			particles = p;
 			stage = s;
 			cam = camera;
 			int n = Math.Max(0, s.Info.ModelCount);
@@ -78,7 +84,7 @@ namespace Ugcc
 		}
 
 		/// <summary>Record the stage at tMs (the env from the same instant).</summary>
-		public void Draw(int tMs, StageEnv env)
+		public void Draw(int tMs, StageEnv env, ScreenFx.View view, Matrix4x4 viewMatrix)
 		{
 			cb.Clear();
 			if (env.HasBg != 0) {
@@ -89,6 +95,7 @@ namespace Ugcc
 				bgQuad.colors = bgColors;
 				cb.DrawMesh(bgQuad, Matrix4x4.identity, bgMat, 0, 0);
 			}
+			fx.Record(cb, env, view);                                // section 6, after the background (0x6d4d0)
 			cb.SetGlobalFloat(FogDensityId, env.FogOn != 0 ? env.FogDensity : 0f);
 			cb.SetGlobalColor(FogColorId, new Color(env.FogR * Brightness, env.FogG * Brightness, env.FogB * Brightness, 1f));
 			int n = stage.Eval(tMs, items);
@@ -110,6 +117,7 @@ namespace Ugcc
 					if (hasLine[it.Model]) cb.DrawMesh(mesh, m, objMat, 1, 0, mpb);
 				}
 			}
+			if (particles != null) particles.Record(cb, tMs, viewMatrix);        // section 5, after the scene objects (0x6e404)
 		}
 
 		public void Clear() { cb.Clear(); }
@@ -122,6 +130,8 @@ namespace Ugcc
 			UnityEngine.Object.Destroy(bgQuad);
 			UnityEngine.Object.Destroy(objMat);
 			UnityEngine.Object.Destroy(bgMat);
+			fx.Dispose();
+			if (particles != null) particles.Dispose();
 		}
 	}
 }

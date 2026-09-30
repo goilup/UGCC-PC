@@ -92,36 +92,47 @@ namespace Ugcc
 
 		const double IntroIn = -1.45, IntroOut = 1.7;       // song seconds: the wipe in, the wipe out
 
-		/// <summary>The title in the lead-in (the arcade's): the title large and narrow at mid-height,
-		/// the artist under it on a rule, the player below; a white bar reveals it left to right, and
-		/// later a white block sweeps over it the same way.</summary>
-		static void Intro(Rect b, float u, double t, string player, string title, string artist)
+		/// <summary>The title in the lead-in, as the arcade shows it: the song's title card (its own
+		/// image, white on clear, drawn 1:1 in the 720-wide frame at x 40, centred on the frame's
+		/// middle), or the title and artist in text when there is none; the player below.  A white
+		/// bar reveals it left to right, and later a white block sweeps over it the same way.</summary>
+		static void Intro(Rect b, float u, double t, string player, string title, string artist, Texture2D card)
 		{
 			float pin = Mathf.Clamp01((float)(t - IntroIn) / 0.4f), pout = Mathf.Clamp01((float)(t - IntroOut) / 0.4f);
 			if (pin <= 0f || pout >= 1f) return;
 			float x0 = b.x, w = b.width, bar = 70 * u;
 			float from = x0 + w * Mathf.SmoothStep(0f, 1f, pout), to = x0 + w * Mathf.SmoothStep(0f, 1f, pin) + (pin < 1f ? 0f : bar);
-			Rect clip = new Rect(from, b.y, Mathf.Max(0f, to - from), b.height);
-			float ty = b.y + b.height * 0.47f;
+			Rect clip = new Rect(from, b.y, Mathf.Max(0f, Mathf.Min(to, b.xMax) - from), b.height);
+			float cy = b.center.y;                                   // the card's middle (the arcade's 640 of 1280)
+			float py = cy + 180 * u;                                 // the player's line (the arcade's 820)
 			if (clip.width > 0f) {
 				GUI.BeginClip(clip);
 				float ox = -clip.x, oy = -clip.y;
-				Ui.Text(new Rect(x0 + ox, ty - 50 * u + oy, w, 100 * u), title, 84 * u, Color.white, TextAnchor.MiddleCenter, false, 1.5f * u, new Color(0f, 0f, 0f, 0.6f), true);
-				Ui.Text(new Rect(x0 + ox, ty + 44 * u + oy, w - 46 * u, 50 * u), artist, 38 * u, Color.white, TextAnchor.MiddleRight, false, 1.2f * u, new Color(0f, 0f, 0f, 0.6f), true);
-				Ui.Text(new Rect(x0 + 34 * u + ox, b.y + b.height * 0.64f - 16 * u + oy, 400 * u, 32 * u), "Player   " + player, 24 * u, Color.white, TextAnchor.MiddleLeft,
+				if (card != null) {
+					if (UnityEngine.Event.current.type == EventType.Repaint)
+						GUI.DrawTexture(new Rect(x0 + 40 * u + ox, cy - card.height * 0.5f * u + oy, card.width * u, card.height * u), card, ScaleMode.StretchToFill, true);
+				} else {
+					Ui.Text(new Rect(x0 + ox, cy - 90 * u + oy, w, 100 * u), title, 84 * u, Color.white, TextAnchor.MiddleCenter, false, 1.5f * u, new Color(0f, 0f, 0f, 0.6f), true);
+					Ui.Text(new Rect(x0 + ox, cy + 4 * u + oy, w - 46 * u, 50 * u), artist, 38 * u, Color.white, TextAnchor.MiddleRight, false, 1.2f * u, new Color(0f, 0f, 0f, 0.6f), true);
+				}
+				Ui.Text(new Rect(x0 + 34 * u + ox, py - 16 * u + oy, 400 * u, 32 * u), "Player   " + player, 24 * u, Color.white, TextAnchor.MiddleLeft,
 				        false, 1f * u, new Color(0f, 0f, 0f, 0.6f));
 				GUI.EndClip();
-				// the rule under the title, from the left edge
+				// the text version's rule under the title, from the left edge (a card has its own)
 				float ruleEnd = x0 + w * 0.62f;
-				if (ruleEnd > from) Ui.Fill(new Rect(Mathf.Max(from, x0 + 24 * u), ty + 60 * u, Mathf.Min(to, ruleEnd) - Mathf.Max(from, x0 + 24 * u), 2 * u), Color.white);
+				if (card == null && ruleEnd > from)
+					Ui.Fill(new Rect(Mathf.Max(from, x0 + 24 * u), cy + 20 * u, Mathf.Min(to, ruleEnd) - Mathf.Max(from, x0 + 24 * u), 2 * u), Color.white);
 			}
-			// the white bar at the reveal's edge, and the block that sweeps it away
-			if (pin < 1f) Ui.Fill(new Rect(to - bar, ty - 50 * u, bar, 100 * u), Color.white);
+			// the white bar at the reveal's edge (over the title's rows and the artist's), and the block that sweeps it away
+			if (pin < 1f) {
+				Ui.Fill(new Rect(to - bar, cy - 100 * u, bar, 130 * u), Color.white);
+				Ui.Fill(new Rect(to - bar, cy + 40 * u, bar, 56 * u), Color.white);
+			}
 			if (pout > 0f) {
 				float bx = Mathf.Max(x0, from - 160 * u * (1f - pout));
-				Ui.Fill(new Rect(bx, ty - 50 * u, from - bx, 100 * u), Color.white);
-				Ui.Fill(new Rect(bx, ty + 46 * u, from - bx, 30 * u), Color.white);
-				Ui.Fill(new Rect(x0, b.y + b.height * 0.64f - 12 * u, from - x0, 24 * u), new Color(1f, 1f, 1f, 0.9f * (1f - pout)));
+				Ui.Fill(new Rect(bx, cy - 100 * u, from - bx, 130 * u), Color.white);
+				Ui.Fill(new Rect(bx, cy + 40 * u, from - bx, 56 * u), Color.white);
+				Ui.Fill(new Rect(x0, py - 12 * u, from - x0, 24 * u), new Color(1f, 1f, 1f, 0.9f * (1f - pout)));
 			}
 		}
 
@@ -133,7 +144,7 @@ namespace Ugcc
 		/// <summary>The overlay of one frame of play.  vp: the play area in GUI space;
 		/// rider: the rider's GUI position (NaN when off screen).</summary>
 		public static void Play(PlaySession play, Rect vp, Vector2 rider, string player, string title, string artist,
-		                        string chart, Color chartColor, Settings st)
+		                        string chart, Color chartColor, Settings st, Texture2D card)
 		{
 			Rect b = Frame(vp);
 			float u = b.width / 720f;
@@ -160,7 +171,7 @@ namespace Ugcc
 			Box(new Rect(g.x + g.width * 0.7f - u, g.y - 3 * u, 2 * u, g.height + 6 * u), Color.white);
 
 			// ---- the song's title over the lead-in: wiped in and out by a white bar ----
-			if (t < IntroOut + 0.45) Intro(b, u, t, player, title, artist);
+			if (t < IntroOut + 0.45) Intro(b, u, t, player, title, artist, card);
 
 			// ---- the judgement, fixed ----
 			if (!double.IsNaN(play.Judge.Born) && t - play.Judge.Born < 0.8) {

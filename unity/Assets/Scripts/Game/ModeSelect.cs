@@ -25,6 +25,7 @@ namespace Ugcc
 		Func<int, string> diffName;
 
 		public int Slot { get { return style * 4 + diff; } }
+		public Song Song { get { return song; } }
 
 		public void Open(Game g, Records r, Settings s, Song so, int slot, int wantStyle, int wantDiff, Func<int, string> names)
 		{
@@ -69,13 +70,15 @@ namespace Ugcc
 			int v = 0;
 			bool go = false, back = false;
 			if (kb != null) {
-				if (kb.upArrowKey.isPressed) v = -1;
-				if (kb.downArrowKey.isPressed) v = 1;
-				if (kb.leftArrowKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame || kb.f2Key.wasPressedThisFrame) SwapStyle();
-				if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame) go = true;
+				if (kb.upArrowKey.isPressed || kb.wKey.isPressed) v = -1;
+				if (kb.downArrowKey.isPressed || kb.sKey.isPressed) v = 1;
+				if (kb.leftArrowKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame || kb.aKey.wasPressedThisFrame ||
+				    kb.dKey.wasPressedThisFrame || kb.f2Key.wasPressedThisFrame) SwapStyle();
+				if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame ||
+				    kb.fKey.wasPressedThisFrame || kb.jKey.wasPressedThisFrame) go = true;
 				if (kb.escapeKey.wasPressedThisFrame || kb.backspaceKey.wasPressedThisFrame) back = true;
 				if (kb.tabKey.wasPressedThisFrame) st.autoplay = !st.autoplay;
-				if (kb.ctrlKey.isPressed && kb.oKey.wasPressedThisFrame && Options != null) Options();
+				if (kb.oKey.wasPressedThisFrame && Options != null) Options();
 			}
 			if (pad != null) {
 				Vector2 s = pad.leftStick.ReadValue();
@@ -153,7 +156,7 @@ namespace Ugcc
 			}
 
 			Ui.HelpBar("Choose a difficulty." + (st.autoplay ? "      AUTOPLAY is on (Tab): the play is not recorded." : ""),
-				"↑↓ difficulty   ←→ chart set" + (song.Info.HasStyle(1) ? "" : " (Wai Wai Party)") + "   Tab autoplay   Enter start   Esc back   Ctrl+O options", u);
+				"↑↓ / W S difficulty   ←→ / A D chart set" + (song.Info.HasStyle(1) ? "" : " (Wai Wai Party)") + "   Tab autoplay   Enter / F / J start   Esc back   O options", u);
 		}
 
 		static string OneLine(string s) { return s == null ? "" : s.Replace("\r", "").Replace('\n', ' '); }

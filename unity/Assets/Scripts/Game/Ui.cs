@@ -128,9 +128,12 @@ namespace Ugcc
 
 		// ---- shapes -----------------------------------------------------------------------------
 
-		static void Begin(Material m, int mode)
+		const int ColorMat = 0, SpriteMat = 1, SpriteAdd = 2;
+
+		static void Begin(int which, int mode)
 		{
-			Init();
+			Init();                                  // before the material is chosen: the first draw creates them
+			Material m = which == SpriteMat ? spriteMat : which == SpriteAdd ? spriteAdd : colorMat;
 			m.SetPass(0);
 			GL.PushMatrix();
 			GL.LoadPixelMatrix(0, Screen.width, Screen.height, 0);
@@ -147,7 +150,7 @@ namespace Ugcc
 		public static void Quad(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color ca, Color cb, Color cc, Color cd)
 		{
 			if (!Repaint) return;
-			Begin(colorMat, GL.QUADS);
+			Begin(ColorMat, GL.QUADS);
 			GL.Color(ca); GL.Vertex3(a.x, a.y, 0);
 			GL.Color(cb); GL.Vertex3(b.x, b.y, 0);
 			GL.Color(cc); GL.Vertex3(c.x, c.y, 0);
@@ -179,7 +182,7 @@ namespace Ugcc
 			if (!Repaint) return;
 			float my = r.center.y;
 			Color mid = Color.Lerp(top, bottom, 0.5f);
-			Begin(colorMat, GL.TRIANGLES);
+			Begin(ColorMat, GL.TRIANGLES);
 			Vector2 l = new Vector2(r.xMin, my), a = new Vector2(r.xMin + tip, r.yMin), b = new Vector2(r.xMax - tip, r.yMin);
 			Vector2 rr = new Vector2(r.xMax, my), c = new Vector2(r.xMax - tip, r.yMax), d = new Vector2(r.xMin + tip, r.yMax);
 			Tri(l, a, d, mid, top, bottom); Tri(a, b, c, top, top, bottom); Tri(a, c, d, top, bottom, bottom); Tri(b, rr, c, top, mid, bottom);
@@ -196,7 +199,7 @@ namespace Ugcc
 		public static void Triangle(Vector2 a, Vector2 b, Vector2 c, Color col)
 		{
 			if (!Repaint) return;
-			Begin(colorMat, GL.TRIANGLES);
+			Begin(ColorMat, GL.TRIANGLES);
 			Tri(a, b, c, col, col, col);
 			End();
 		}
@@ -229,7 +232,7 @@ namespace Ugcc
 		public static void Disc(Vector2 c, float r, Color col, int seg = 32)
 		{
 			if (!Repaint) return;
-			Begin(colorMat, GL.TRIANGLES);
+			Begin(ColorMat, GL.TRIANGLES);
 			for (int i = 0; i < seg; i++) {
 				float a0 = i * Mathf.PI * 2f / seg, a1 = (i + 1) * Mathf.PI * 2f / seg;
 				Tri(c, c + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * r, c + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * r, col, col, col);
@@ -240,7 +243,7 @@ namespace Ugcc
 		public static void Ring(Vector2 c, float r, float t, Color col, int seg = 48)
 		{
 			if (!Repaint) return;
-			Begin(colorMat, GL.QUADS);
+			Begin(ColorMat, GL.QUADS);
 			for (int i = 0; i < seg; i++) {
 				float a0 = i * Mathf.PI * 2f / seg, a1 = (i + 1) * Mathf.PI * 2f / seg;
 				Vector2 d0 = new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)), d1 = new Vector2(Mathf.Cos(a1), Mathf.Sin(a1));
@@ -267,7 +270,7 @@ namespace Ugcc
 			if (!Repaint) return;
 			Init();
 			Rect t = NoteArt.Uv(art);
-			Begin(additive ? spriteAdd : spriteMat, GL.QUADS);
+			Begin(additive ? SpriteAdd : SpriteMat, GL.QUADS);
 			GL.Color(col);
 			// the atlas's v runs up, GUI y runs down: the sprite's top (+v) goes to -y
 			GL.TexCoord2(t.xMin, t.yMax); GL.Vertex3(c.x - ax.x - ay.x, c.y - ax.y - ay.y, 0);

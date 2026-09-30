@@ -166,7 +166,8 @@ namespace Ugcc.Core
 	public static class SongText
 	{
 		public const int Title = 0, Artist = 1, Sort = 2, Short = 3, Bpm = 4, Duration = 5, MusicPath = 6,
-			JacketPath = 7, ChartPath = 8, ChartStem = 16, HitTrack = 24;   // + slot
+			JacketPath = 7, ChartPath = 8, ChartStem = 16, HitTrack = 24,   // + slot
+			StartPath = 32;
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
@@ -214,6 +215,22 @@ namespace Ugcc.Core
 		public int WayBehindFrom, WayBehindTo, WayAheadFrom, WayAheadTo;
 		public float AheadR, AheadG, AheadB, AheadA, BehindR, BehindG, BehindB, BehindA;
 		public float AlphaNow, AlphaAheadFar, AlphaBehindFar;
+		public int FxKind;                                   // the screen effect now (section 6): 0 none, 1..7
+		public float FxR, FxG, FxB, FxA;                     // its colour, the alpha with its one-beat fades
+		public float BeatMs, BeatPhase;                      // a beat's length at t; where t is in its beat, 0..1
+		public int FxRailFromMs, FxRailToMs;                 // kind 3's direction: the rail from .. to
+	}
+
+	/// <summary>A spawner record (section 5): from TimeMs on, every EveryBeats spawn effect Res in
+	/// Mode (0 none, 1 scattered, 2, 3 a ring over Arc degrees), colour, drifting per beat, living LifeBeats.</summary>
+	[StructLayout(LayoutKind.Sequential)]
+	public struct Spawner
+	{
+		public int TimeMs, A, Mode, Res;
+		public float R, G, B, Alpha;
+		public float DriftX, DriftY, DriftZ;
+		public float EveryBeats, LifeBeats;
+		public int Arc;
 	}
 
 	public static class Judgement
@@ -280,13 +297,14 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_stage_model_data(IntPtr s, int model, [Out] float[] verts, [Out] int[] tris, [Out] int[] lines, [Out] int[] edges);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_stage_eval(IntPtr s, int tMs, [Out] StageItem[] items, int max);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_stage_env(IntPtr s, int tMs, out StageEnv env);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_stage_spawners(IntPtr s, [Out] Spawner[] outList, int max);
 
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_image_load(byte[] utf8Path);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_image_info(IntPtr im, out ImageInfo info);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_image_pixels(IntPtr im, byte[] outRgba, int cap, int bottomUp);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_image_free(IntPtr im);
 
-		public const int ApiVersion = 5;
+		public const int ApiVersion = 6;
 
 		public static string LastError { get { return Utf8(ugcc_last_error()); } }
 
@@ -318,7 +336,7 @@ namespace Ugcc.Core
 			Type[] types = { typeof(ChartInfo), typeof(Note), typeof(RailPoint), typeof(Camera), typeof(Input),
 			                 typeof(ReplayRecord), typeof(Event), typeof(MarkState), typeof(PlayState), typeof(Result),
 			                 typeof(GameInfo), typeof(SongInfo), typeof(AudioInfo), typeof(ImageInfo), typeof(StageInfo), typeof(ModelInfo),
-			                 typeof(StageItem), typeof(StageEnv) };
+			                 typeof(StageItem), typeof(StageEnv), typeof(Spawner) };
 			for (int i = 0; i < types.Length; i++) {
 				int native = ugcc_struct_size(i), managed = Marshal.SizeOf(types[i]);
 				if (native != managed) return types[i].Name + ": " + managed + " bytes here, " + native + " in the core";
@@ -365,6 +383,9 @@ namespace Ugcc.Core
 			return a;
 		}
 
+		/// <summary>The BPM in force at tMs.</summary>
+		public int BpmAt(int tMs) { return Native.ugcc_chart_bpm_at(h, tMs); }
+
 		public Camera CameraAt(int judgeMs)
 		{
 			Camera c;
@@ -395,6 +416,7 @@ namespace Ugcc.Core
 		public int Index;
 		public SongInfo Info;
 		public string Title, Artist, Sort, Short, Bpm, Duration, MusicPath, JacketPath;
+		public string StartPath;                                   // the title card shown as a play starts, "" when none
 		public string[] ChartStem = new string[SongInfo.Slots];
 		public string[] HitTrack = new string[SongInfo.Slots];   // the arcade's _SHOT.wav per chart, "" when none
 	}
@@ -428,6 +450,7 @@ namespace Ugcc.Core
 				s.Duration = Text(i, SongText.Duration);
 				s.MusicPath = Text(i, SongText.MusicPath);
 				s.JacketPath = Text(i, SongText.JacketPath);
+				s.StartPath = Text(i, SongText.StartPath);
 				for (int k = 0; k < SongInfo.Slots; k++) {
 					s.ChartStem[k] = Text(i, SongText.ChartStem + k);
 					s.HitTrack[k] = Text(i, SongText.HitTrack + k);
@@ -545,6 +568,15 @@ namespace Ugcc.Core
 			StageEnv e;
 			Native.ugcc_stage_env(h, tMs, out e);
 			return e;
+		}
+
+		/// <summary>The chart's spawner records (section 5).</summary>
+		public Spawner[] Spawners()
+		{
+			int n = Native.ugcc_stage_spawners(h, null, 0);
+			Spawner[] a = new Spawner[Math.Max(0, n)];
+			if (n > 0) Native.ugcc_stage_spawners(h, a, n);
+			return a;
 		}
 
 		public void Dispose()

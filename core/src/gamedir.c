@@ -191,6 +191,8 @@ static const char* arcade_read(GameDir* g)
 			s->text[GD_TEXT_JACKET_PATH] = tmp;
 			s->has_jacket = true;
 		}
+		snprintf(rel, sizeof rel, "stage/2d/%s_start.dds", shrt);
+		if (shrt[0]) s->text[GD_TEXT_START_PATH] = find_file(g, &order, 1, rel);
 		for (k = 0; k < 4; k++) {
 			if (chart[k][0]) {
 				snprintf(rel, sizeof rel, "stage/%s.dat", chart[k]);
@@ -497,6 +499,13 @@ static const char* wwp_read(GameDir* g)
 			if (w->asset[0]) {
 				s->text[GD_TEXT_JACKET_PATH] = find_jacket(g, &jd, order, no, w->asset);
 				s->has_jacket = s->text[GD_TEXT_JACKET_PATH] != NULL;
+				/* the title card: an English one first, in the song's own romfs first */
+				snprintf(rel, sizeof rel, "stage/2d/eng/%s_start.bntx", w->asset);
+				s->text[GD_TEXT_START_PATH] = find_file(g, order, no, rel);
+				if (!s->text[GD_TEXT_START_PATH]) {
+					snprintf(rel, sizeof rel, "stage/2d/%s_start.bntx", w->asset);
+					s->text[GD_TEXT_START_PATH] = find_file(g, order, no, rel);
+				}
 			}
 			for (k = 0; k < GD_SLOTS; k++) {
 				u32 d = k & 3u, style = k >> 2;
