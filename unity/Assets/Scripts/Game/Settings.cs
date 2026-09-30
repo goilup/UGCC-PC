@@ -17,7 +17,14 @@ namespace Ugcc
 		public int fpsCap = 0;                 // 0 = uncapped
 		public int audioOffsetMs = 0;          // + = the music is heard later than the device reports
 		public int judgeOffsetMs = 0;          // + = presses are judged later
+		public float masterVolume = 1f;
 		public float musicVolume = 0.8f;
+		public float hitVolume = 0.8f;         // the hit sounds (the arcade's hit track, Wai Wai Party's sound set)
+		public bool showFastSlow = true;       // FAST / SLOW at the rider for a hit that was not GREAT
+		public bool showTimingInfo = false;    // the clock / frame-rate line (F3)
+		public bool fullscreen = false;
+		public bool showStage = true;          // the 3D stage behind the play field
+		public string bindings = "";           // the control overrides (Input System JSON)
 		public int lastSong = 0;
 		public int lastDifficulty = 1;
 		public int lastStyle = 0;              // 0 Standard, 1 Active (Wai Wai Party)

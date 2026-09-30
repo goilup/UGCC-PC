@@ -44,6 +44,7 @@ namespace Ugcc.Core
 		public int TimeMs, EndMs, Type, Flags, Dual;
 		public float DirDeg, ThetaDeg;
 		public float X, Y, Z;
+		public int AppearMs, VanishMs;   // the mark's time on screen (its approach length in beats; its window + 4 beats)
 		public bool IsAdlib { get { return (Flags & 2) != 0; } }
 	}
 
@@ -136,6 +137,7 @@ namespace Ugcc.Core
 		public int HasChart0, HasChart1, HasChart2, HasChart3, HasChart4, HasChart5, HasChart6, HasChart7;
 		public int PreviewStartMs, PreviewEndMs, HasJacket;
 		public float CamDistScale;
+		public int SeSet;          // Wai Wai Party's judgement sound set 1..8, 0 in the arcade
 
 		public const int Slots = 8;
 
@@ -164,7 +166,7 @@ namespace Ugcc.Core
 	public static class SongText
 	{
 		public const int Title = 0, Artist = 1, Sort = 2, Short = 3, Bpm = 4, Duration = 5, MusicPath = 6,
-			JacketPath = 7, ChartPath = 8, ChartStem = 16;   // + slot
+			JacketPath = 7, ChartPath = 8, ChartStem = 16, HitTrack = 24;   // + slot
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
@@ -177,6 +179,41 @@ namespace Ugcc.Core
 	public struct ImageInfo
 	{
 		public int Width, Height;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	public struct StageInfo
+	{
+		public int ObjectCount, ModelCount, ModelsLoaded;
+		public float EndS;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	public struct ModelInfo
+	{
+		public int Ok, VertexCount, TriIndexCount, LineIndexCount, EdgeIndexCount;
+		public float MinX, MinY, MinZ, MaxX, MaxY, MaxZ;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	public struct StageItem
+	{
+		public int Model, Wire;
+		public float M00, M01, M02, M03, M10, M11, M12, M13, M20, M21, M22, M23, M30, M31, M32, M33;   // row-major: world = M . v
+		public float R, G, B, A;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	public struct StageEnv
+	{
+		public int HasBg;
+		public float Bg00, Bg01, Bg02, Bg03, Bg10, Bg11, Bg12, Bg13, Bg20, Bg21, Bg22, Bg23, Bg30, Bg31, Bg32, Bg33;   // TL TR BL BR
+		public int FogOn;
+		public float FogDensity, FogR, FogG, FogB, FogA;
+		public float Pulse;
+		public int WayBehindFrom, WayBehindTo, WayAheadFrom, WayAheadTo;
+		public float AheadR, AheadG, AheadB, AheadA, BehindR, BehindG, BehindB, BehindA;
+		public float AlphaNow, AlphaAheadFar, AlphaBehindFar;
 	}
 
 	public static class Judgement
@@ -227,7 +264,8 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_layer(IntPtr g, int index);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_song(IntPtr g, int index, out SongInfo song);
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_song_text(IntPtr g, int index, int which);
-		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_chart_load(IntPtr g, int index, int difficulty);
+		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_chart_load(IntPtr g, int index, int slot);
+		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_find(IntPtr g, byte[] utf8Rel);
 
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_audio_open(byte[] utf8Path);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_audio_info(IntPtr a, out AudioInfo info);
@@ -235,12 +273,20 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_audio_seek(IntPtr a, int frame);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_audio_close(IntPtr a);
 
+		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_stage_load(IntPtr game, IntPtr chart);
+		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_stage_free(IntPtr s);
+		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_stage_info(IntPtr s, out StageInfo info);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_stage_model_info(IntPtr s, int model, out ModelInfo info);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_stage_model_data(IntPtr s, int model, [Out] float[] verts, [Out] int[] tris, [Out] int[] lines, [Out] int[] edges);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_stage_eval(IntPtr s, int tMs, [Out] StageItem[] items, int max);
+		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_stage_env(IntPtr s, int tMs, out StageEnv env);
+
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_image_load(byte[] utf8Path);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_image_info(IntPtr im, out ImageInfo info);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_image_pixels(IntPtr im, byte[] outRgba, int cap, int bottomUp);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_image_free(IntPtr im);
 
-		public const int ApiVersion = 3;
+		public const int ApiVersion = 5;
 
 		public static string LastError { get { return Utf8(ugcc_last_error()); } }
 
@@ -271,7 +317,8 @@ namespace Ugcc.Core
 			if (v != ApiVersion) return "ugcc_core API " + v + ", the bindings are for " + ApiVersion;
 			Type[] types = { typeof(ChartInfo), typeof(Note), typeof(RailPoint), typeof(Camera), typeof(Input),
 			                 typeof(ReplayRecord), typeof(Event), typeof(MarkState), typeof(PlayState), typeof(Result),
-			                 typeof(GameInfo), typeof(SongInfo), typeof(AudioInfo), typeof(ImageInfo) };
+			                 typeof(GameInfo), typeof(SongInfo), typeof(AudioInfo), typeof(ImageInfo), typeof(StageInfo), typeof(ModelInfo),
+			                 typeof(StageItem), typeof(StageEnv) };
 			for (int i = 0; i < types.Length; i++) {
 				int native = ugcc_struct_size(i), managed = Marshal.SizeOf(types[i]);
 				if (native != managed) return types[i].Name + ": " + managed + " bytes here, " + native + " in the core";
@@ -349,6 +396,7 @@ namespace Ugcc.Core
 		public SongInfo Info;
 		public string Title, Artist, Sort, Short, Bpm, Duration, MusicPath, JacketPath;
 		public string[] ChartStem = new string[SongInfo.Slots];
+		public string[] HitTrack = new string[SongInfo.Slots];   // the arcade's _SHOT.wav per chart, "" when none
 	}
 
 	/// <summary>A game's own data folder, read as it ships (arcade / Wai Wai Party). Dispose it.</summary>
@@ -380,12 +428,17 @@ namespace Ugcc.Core
 				s.Duration = Text(i, SongText.Duration);
 				s.MusicPath = Text(i, SongText.MusicPath);
 				s.JacketPath = Text(i, SongText.JacketPath);
-				for (int k = 0; k < SongInfo.Slots; k++) s.ChartStem[k] = Text(i, SongText.ChartStem + k);
+				for (int k = 0; k < SongInfo.Slots; k++) {
+					s.ChartStem[k] = Text(i, SongText.ChartStem + k);
+					s.HitTrack[k] = Text(i, SongText.HitTrack + k);
+				}
 				Songs[i] = s;
 			}
 		}
 
 		string Text(int i, int which) { return Native.Utf8(Native.ugcc_game_song_text(h, i, which)); }
+
+		public IntPtr Handle { get { return h; } }
 
 		public static Game Open(string folder)
 		{
@@ -400,6 +453,9 @@ namespace Ugcc.Core
 		}
 
 		/// <summary>The chart in `slot` (style * 4 + difficulty); play it at difficulty slot &amp; 3.</summary>
+		/// <summary>A file of the game by its path under a data root, or "".</summary>
+		public string Find(string rel) { return Native.Utf8(Native.ugcc_game_find(h, Native.Utf8Z(rel))); }
+
 		public Chart LoadChart(Song s, int slot)
 		{
 			IntPtr p = Native.ugcc_game_chart_load(h, s.Index, slot);
@@ -453,6 +509,47 @@ namespace Ugcc.Core
 			width = info.Width;
 			height = info.Height;
 			return px;
+		}
+	}
+}
+
+namespace Ugcc.Core
+{
+	/// <summary>A chart's 3D stage (its scene, models, background, fog, way). Dispose it before the chart.</summary>
+	public sealed class Stage : IDisposable
+	{
+		IntPtr h;
+		public StageInfo Info;
+		public int ModelCount;
+
+		Stage(IntPtr handle) { h = handle; Native.ugcc_stage_info(h, out Info); }
+
+		/// <summary>The stage of a chart loaded from `game`, or null (with the reason in Native.LastError).</summary>
+		public static Stage Load(Game game, Chart chart)
+		{
+			IntPtr p = Native.ugcc_stage_load(game.Handle, chart.Handle);
+			return p == IntPtr.Zero ? null : new Stage(p);
+		}
+
+		public bool Model(int i, out ModelInfo info) { return Native.ugcc_stage_model_info(h, i, out info) != 0; }
+
+		public bool ModelData(int i, float[] verts, int[] tris, int[] lines, int[] edges)
+		{
+			return Native.ugcc_stage_model_data(h, i, verts, tris, lines, edges) != 0;
+		}
+
+		public int Eval(int tMs, StageItem[] items) { return Native.ugcc_stage_eval(h, tMs, items, items.Length); }
+
+		public StageEnv Env(int tMs)
+		{
+			StageEnv e;
+			Native.ugcc_stage_env(h, tMs, out e);
+			return e;
+		}
+
+		public void Dispose()
+		{
+			if (h != IntPtr.Zero) { Native.ugcc_stage_free(h); h = IntPtr.Zero; }
 		}
 	}
 }

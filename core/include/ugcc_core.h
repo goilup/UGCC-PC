@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define UGCC_API_VERSION 3
+#define UGCC_API_VERSION 5
 
 /* -------------------------------------------------------------------------
  * general
@@ -44,7 +44,8 @@ enum {
 	UGCC_STRUCT_CHART_INFO = 0, UGCC_STRUCT_NOTE, UGCC_STRUCT_RAIL_POINT, UGCC_STRUCT_CAMERA,
 	UGCC_STRUCT_INPUT, UGCC_STRUCT_REPLAY_RECORD, UGCC_STRUCT_EVENT, UGCC_STRUCT_MARK_STATE,
 	UGCC_STRUCT_PLAY_STATE, UGCC_STRUCT_RESULT, UGCC_STRUCT_GAME_INFO, UGCC_STRUCT_SONG,
-	UGCC_STRUCT_AUDIO_INFO, UGCC_STRUCT_IMAGE_INFO, UGCC_STRUCT_COUNT
+	UGCC_STRUCT_AUDIO_INFO, UGCC_STRUCT_IMAGE_INFO, UGCC_STRUCT_STAGE_INFO, UGCC_STRUCT_MODEL_INFO,
+	UGCC_STRUCT_STAGE_ITEM, UGCC_STRUCT_STAGE_ENV, UGCC_STRUCT_COUNT
 };
 UGCC_API int32_t     ugcc_struct_size(int32_t which);
 
@@ -93,6 +94,8 @@ typedef struct {
 	float   dir_deg;         /* the chart's direction (fB) */
 	float   theta_deg;       /* the arrow's screen angle, 0 = up, clockwise; valid while a play is bound, else NAN */
 	float   pos[3];          /* the rail at time_ms, world units */
+	int32_t appear_ms;       /* when the mark comes on screen: t - its approach length (fD beats) */
+	int32_t vanish_ms;       /* and when it is gone: its window's end + 4 beats (render_mark_lifetime) */
 } UgccNote;
 
 typedef struct {
@@ -275,6 +278,8 @@ typedef struct {
 	int32_t preview_end_ms;
 	int32_t has_jacket;
 	float   cam_dist_scale;
+	int32_t se_set;          /* Wai Wai Party's judgement sound set 1..8 (game drum perc synth japan
+	                            china invader darius: sound/se_<name>_<role>.wav.opus), 0 in the arcade */
 } UgccSong;
 
 enum {
@@ -282,7 +287,9 @@ enum {
 	UGCC_TEXT_DURATION, UGCC_TEXT_MUSIC_PATH, UGCC_TEXT_JACKET_PATH,
 	UGCC_TEXT_CHART_PATH = 8,    /* + slot */
 	UGCC_TEXT_CHART_STEM = 16,   /* + slot */
-	UGCC_TEXT_COUNT = 24
+	UGCC_TEXT_HIT_TRACK = 24,    /* + slot: the arcade's hit-sound track, played with the music and
+	                                muted after a miss until the next hit; "" when none */
+	UGCC_TEXT_COUNT = 32
 };
 
 /* `folder` in UTF-8.  NULL on failure (ugcc_last_error says why). */
@@ -297,6 +304,9 @@ UGCC_API int32_t     ugcc_game_song(const UgccGame* g, int32_t index, UgccSong* 
 UGCC_API const char* ugcc_game_song_text(const UgccGame* g, int32_t index, int32_t which);
 /* The chart in `slot` (style * 4 + difficulty); play it with ugcc_play_begin(c, slot & 3, ...). */
 UGCC_API UgccChart*  ugcc_game_chart_load(const UgccGame* g, int32_t index, int32_t slot);
+/* A file of the game by its path under a data root ("sound/SEList.csv"), from the
+ * first root that has it; "" when none.  Valid until the next call on this game. */
+UGCC_API const char* ugcc_game_find(const UgccGame* g, const char* rel);
 
 /* -------------------------------------------------------------------------
  * music: decoded to float PCM (WAV; the Switch's Nintendo Opus)
@@ -335,6 +345,65 @@ UGCC_API void       ugcc_image_info(const UgccImage* im, UgccImageInfo* out);
  * order Unity's textures use).  Returns the size; copies only if cap >= size. */
 UGCC_API int32_t    ugcc_image_pixels(const UgccImage* im, uint8_t* out, int32_t cap, int32_t bottom_up);
 UGCC_API void       ugcc_image_free(UgccImage* im);
+
+/* -------------------------------------------------------------------------
+ * the 3D stage: the chart's scene (section 9: objects placing the game's
+ * .tumo models, animated by key channels), its background colours and fog,
+ * and the way (the rail's window, colours and beat pulse) -- evaluated per
+ * frame in the game's order (wwp3ds render_stage.c; docs of wwp3ds:
+ * stage.md, chart-sections.md, tumo.md).  Loaded for a chart that came from
+ * a game folder (ugcc_game_chart_load); the chart must outlive the stage.
+ * ------------------------------------------------------------------------- */
+
+typedef struct UgccStage UgccStage;
+
+typedef struct {
+	int32_t object_count;
+	int32_t model_count;     /* section 9's model name slots (an object's model indexes them; an empty name = none) */
+	int32_t models_loaded;   /* ... whose .tumo was found and read */
+	float   end_s;           /* p2: the stage fades out 100 ms after it */
+} UgccStageInfo;
+
+typedef struct {
+	int32_t ok;              /* 0: the model could not be read (nothing to draw) */
+	int32_t vertex_count;
+	int32_t tri_index_count;   /* 3 per triangle (quads split along 1-3, as the game) */
+	int32_t line_index_count;  /* 2 per segment: the line layers */
+	int32_t edge_index_count;  /* 2 per edge: drawn instead for a wireframe object */
+	float   bbox_min[3];
+	float   bbox_max[3];
+} UgccModelInfo;
+
+typedef struct {
+	int32_t model;
+	int32_t wire;            /* draw the model's edge list as lines, not its faces */
+	float   m[16];           /* row-major, column vectors: world = m . v */
+	float   rgba[4];         /* flat colour (the stage's models are untextured), alpha blended */
+} UgccStageItem;
+
+typedef struct {
+	int32_t has_bg;
+	float   bg[16];          /* the background's corners TL TR BL BR, RGBA each (opaque) */
+	int32_t fog_on;
+	float   fog_density;     /* f = 1 - exp(-(density x view depth)^2) towards fog_rgba */
+	float   fog_rgba[4];
+	float   pulse;           /* the beat pulse: 1 on every beat, 0 half-way */
+	int32_t way_behind_from, way_behind_to;   /* the rail's two strips, ms */
+	int32_t way_ahead_from, way_ahead_to;
+	float   way_ahead_rgba[4];                /* at the rider; lerped by time to *_far */
+	float   way_behind_rgba[4];
+	float   way_alpha_now, way_alpha_ahead_far, way_alpha_behind_far;
+} UgccStageEnv;
+
+UGCC_API UgccStage* ugcc_stage_load(const UgccGame* g, const UgccChart* c);
+UGCC_API void       ugcc_stage_free(UgccStage* s);
+UGCC_API void       ugcc_stage_info(const UgccStage* s, UgccStageInfo* out);
+UGCC_API int32_t    ugcc_stage_model_info(const UgccStage* s, int32_t model, UgccModelInfo* out);
+/* Copy a model's vertices (xyz) and index lists (any may be NULL); 1 if it has any. */
+UGCC_API int32_t    ugcc_stage_model_data(const UgccStage* s, int32_t model, float* verts, int32_t* tris, int32_t* lines, int32_t* edges);
+/* The objects to draw at t, in the game's order; returns the count (<= max). */
+UGCC_API int32_t    ugcc_stage_eval(UgccStage* s, int32_t t_ms, UgccStageItem* out, int32_t max);
+UGCC_API void       ugcc_stage_env(const UgccStage* s, int32_t t_ms, UgccStageEnv* out);
 
 #ifdef __cplusplus
 }

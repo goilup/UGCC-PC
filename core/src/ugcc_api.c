@@ -26,6 +26,7 @@
 #include "render_project.h"
 #include "score.h"
 #include "src_chart.h"
+#include "stage.h"
 
 extern const char* chart_last_reason;   /* chart.c */
 
@@ -35,6 +36,7 @@ struct UgccChart {
 	u32           key_count;
 	float         dist_scale;
 	char          stem[32];
+	char          path[1024];      /* the game's chart file (a stage reads it again), "" for a .wch */
 };
 
 #define UGCC_EVENT_Q 4096u
@@ -86,6 +88,10 @@ int32_t ugcc_struct_size(int32_t which)
 	case UGCC_STRUCT_SONG:          return (int32_t)sizeof(UgccSong);
 	case UGCC_STRUCT_AUDIO_INFO:    return (int32_t)sizeof(UgccAudioInfo);
 	case UGCC_STRUCT_IMAGE_INFO:    return (int32_t)sizeof(UgccImageInfo);
+	case UGCC_STRUCT_STAGE_INFO:    return (int32_t)sizeof(UgccStageInfo);
+	case UGCC_STRUCT_MODEL_INFO:    return (int32_t)sizeof(UgccModelInfo);
+	case UGCC_STRUCT_STAGE_ITEM:    return (int32_t)sizeof(UgccStageItem);
+	case UGCC_STRUCT_STAGE_ENV:     return (int32_t)sizeof(UgccStageEnv);
 	default:                        return -1;
 	}
 }
@@ -128,6 +134,7 @@ static UgccChart* chart_from_source(const char* path, const char* stem, float di
 	c->keys = s.keys;
 	c->key_count = s.key_count;
 	c->dist_scale = dist_scale > 0.0f ? dist_scale : 1.0f;
+	snprintf(c->path, sizeof c->path, "%s", path);
 	memcpy(c->stem, c->chart.hdr->stem, sizeof c->stem);
 	c->stem[sizeof c->stem - 1] = '\0';
 	return c;
@@ -232,6 +239,14 @@ static void note_out(const UgccChart* c, const WchNote* n, UgccNote* o)
 	o->theta_deg = (P.active && P.c == c) ? judge_slide_theta_deg(n) : NAN;
 	chart_rail_at(&c->chart, (s32)n->time_ms, xyz);
 	o->pos[0] = xyz[0]; o->pos[1] = xyz[1]; o->pos[2] = xyz[2];
+	{
+		/* the mark's time on screen: its window ends t + 120 (+ 34 for a SLIDE) at retail
+		 * settings, or at the hold's end (wwp3ds render_mark_lifetime) */
+		s32 we = chart_note_is_sustained(n) ? (s32)n->end_ms : (s32)n->time_ms + 120 + (n->type == WCH_TYPE_SLIDE ? 34 : 0), ap, va;
+		render_mark_lifetime(n, chart_beat_ms_at(&c->chart, (s32)n->time_ms), we, &ap, &va);
+		o->appear_ms = ap;
+		o->vanish_ms = va;
+	}
 }
 
 int32_t ugcc_chart_notes(const UgccChart* c, int32_t first, int32_t count, UgccNote* out)
@@ -514,6 +529,7 @@ void ugcc_play_end(void)
 
 struct UgccGame {
 	GameDir d;
+	char    found[1400];     /* ugcc_game_find's answer */
 };
 
 UgccGame* ugcc_game_open(const char* folder)
@@ -575,6 +591,7 @@ int32_t ugcc_game_song(const UgccGame* g, int32_t index, UgccSong* out)
 	out->preview_end_ms = (int32_t)s->preview_end_ms;
 	out->has_jacket = s->has_jacket ? 1 : 0;
 	out->cam_dist_scale = s->cam_dist_scale;
+	out->se_set = (int32_t)s->se_set;
 	return 1;
 }
 
@@ -582,6 +599,13 @@ const char* ugcc_game_song_text(const UgccGame* g, int32_t index, int32_t which)
 {
 	if (!g || index < 0 || index >= (int32_t)g->d.count || which < 0 || which >= GD_TEXT_COUNT) return "";
 	return g->d.songs[index].text[which];
+}
+
+const char* ugcc_game_find(const UgccGame* g, const char* rel)
+{
+	UgccGame* m = (UgccGame*)g;
+	if (!m || !gamedir_find(&m->d, rel, m->found, sizeof m->found)) return "";
+	return m->found;
 }
 
 UgccChart* ugcc_game_chart_load(const UgccGame* g, int32_t index, int32_t slot)
@@ -690,4 +714,147 @@ void ugcc_image_free(UgccImage* im)
 	if (!im) return;
 	media_image_free(&im->m);
 	free(im);
+}
+
+/* ---- the 3D stage --------------------------------------------------------------- */
+
+struct UgccStage {
+	StageScene      sc;
+	const UgccChart* c;
+	StageItem*      items;
+	u32             cap;
+};
+
+static bool stage_find(const char* rel, char* out, size_t n, void* ctx)
+{
+	return gamedir_find(&((const UgccGame*)ctx)->d, rel, out, n);
+}
+
+UgccStage* ugcc_stage_load(const UgccGame* g, const UgccChart* c)
+{
+	UgccStage* s;
+	const char* e;
+	g_err[0] = '\0';
+	if (!g || !c || !c->path[0]) { set_err("stage", "no game chart"); return NULL; }
+	s = (UgccStage*)calloc(1, sizeof *s);
+	if (!s) { set_err("stage", "out of memory"); return NULL; }
+	e = stage_load(c->path, stage_find, (void*)g, &s->sc);
+	if (e) { set_err(c->path, e); free(s); return NULL; }
+	s->c = c;
+	s->cap = s->sc.nobj ? s->sc.nobj : 1;
+	s->items = (StageItem*)malloc(s->cap * sizeof *s->items);
+	if (!s->items) { stage_free(&s->sc); free(s); set_err("stage", "out of memory"); return NULL; }
+	return s;
+}
+
+void ugcc_stage_free(UgccStage* s)
+{
+	if (!s) return;
+	stage_free(&s->sc);
+	free(s->items);
+	free(s);
+}
+
+void ugcc_stage_info(const UgccStage* s, UgccStageInfo* out)
+{
+	u32 i;
+	if (!out) return;
+	memset(out, 0, sizeof *out);
+	if (!s) return;
+	out->object_count = (int32_t)s->sc.nobj;
+	out->model_count = (int32_t)s->sc.nnames;
+	for (i = 0; i < s->sc.nnames; i++) if (s->sc.models[i].ok) out->models_loaded++;
+	out->end_s = s->sc.p[2];
+}
+
+int32_t ugcc_stage_model_info(const UgccStage* s, int32_t model, UgccModelInfo* out)
+{
+	const StModel* m;
+	if (!out) return 0;
+	memset(out, 0, sizeof *out);
+	if (!s || model < 0 || model >= (int32_t)s->sc.nnames) return 0;
+	m = &s->sc.models[model];
+	if (!m->ok) return 0;
+	out->ok = 1;
+	out->vertex_count = (int32_t)m->vcount;
+	out->tri_index_count = (int32_t)m->ntri_idx;
+	out->line_index_count = (int32_t)m->nline_idx;
+	out->edge_index_count = (int32_t)m->nedge_idx;
+	memcpy(out->bbox_min, m->bmin, sizeof out->bbox_min);
+	memcpy(out->bbox_max, m->bmax, sizeof out->bbox_max);
+	return 1;
+}
+
+int32_t ugcc_stage_model_data(const UgccStage* s, int32_t model, float* verts, int32_t* tris, int32_t* lines, int32_t* edges)
+{
+	const StModel* m;
+	if (!s || model < 0 || model >= (int32_t)s->sc.nnames) return 0;
+	m = &s->sc.models[model];
+	if (!m->ok) return 0;
+	if (verts) memcpy(verts, m->v, (size_t)m->vcount * 3 * sizeof(float));
+	if (tris && m->ntri_idx) memcpy(tris, m->tri, (size_t)m->ntri_idx * sizeof(u32));
+	if (lines && m->nline_idx) memcpy(lines, m->line, (size_t)m->nline_idx * sizeof(u32));
+	if (edges && m->nedge_idx) memcpy(edges, m->edge, (size_t)m->nedge_idx * sizeof(u32));
+	return 1;
+}
+
+/* the beat pulse at t (render_beat_pulse over the chart's BPM map) */
+static float stage_pulse(const Chart* ch, s32 t)
+{
+	u32 i, k = 0;
+	for (i = 0; i < ch->bpm_count; i++) if ((s32)ch->bpm[i].time_ms <= t) k = i;
+	return render_beat_pulse(t, (s32)ch->bpm[k].time_ms, chart_beat_ms_at(ch, t));
+}
+
+int32_t ugcc_stage_eval(UgccStage* s, int32_t t_ms, UgccStageItem* out, int32_t max)
+{
+	u32 n, i;
+	float pulse;
+	if (!s || !out || max <= 0) return 0;
+	pulse = stage_pulse(&s->c->chart, t_ms);
+	n = stage_eval(&s->sc, t_ms, pulse, s->items, (u32)max < s->cap ? (u32)max : s->cap);
+	for (i = 0; i < n; i++) {
+		out[i].model = (int32_t)s->items[i].model;
+		out[i].wire = s->items[i].wire ? 1 : 0;
+		memcpy(out[i].m, s->items[i].m, sizeof out[i].m);
+		memcpy(out[i].rgba, s->items[i].rgba, sizeof out[i].rgba);
+	}
+	return (int32_t)n;
+}
+
+static void unpack_rgba(u32 u, float out[4])
+{
+	out[0] = (float)((u >> 24) & 0xffu) / 255.0f;
+	out[1] = (float)((u >> 16) & 0xffu) / 255.0f;
+	out[2] = (float)((u >> 8) & 0xffu) / 255.0f;
+	out[3] = (float)(u & 0xffu) / 255.0f;
+}
+
+void ugcc_stage_env(const UgccStage* s, int32_t t_ms, UgccStageEnv* out)
+{
+	float bg[4][4], beats;
+	bool on;
+	RenderWayWindow w;
+	u8 a0, a1, a2;
+	int k;
+	if (!out) return;
+	memset(out, 0, sizeof *out);
+	if (!s) return;
+	out->pulse = stage_pulse(&s->c->chart, t_ms);
+	out->has_bg = stage_bg(&s->sc, t_ms, out->pulse, bg) ? 1 : 0;
+	for (k = 0; k < 4; k++) memcpy(out->bg + k * 4, bg[k], 4 * sizeof(float));
+	stage_fog(&s->sc, t_ms, &on, &out->fog_density, out->fog_rgba);
+	out->fog_on = on ? 1 : 0;
+	beats = stage_way_beats(&s->sc, t_ms);
+	render_way_window(beats, chart_beat_ms_at(&s->c->chart, t_ms), t_ms, (s32)(s->sc.p[0] * 1000.0f), &w);
+	out->way_behind_from = w.behind_from;
+	out->way_behind_to = w.behind_to;
+	out->way_ahead_from = w.ahead_from;
+	out->way_ahead_to = w.ahead_to;
+	unpack_rgba(s->sc.t2, out->way_ahead_rgba);
+	unpack_rgba(s->sc.t3, out->way_behind_rgba);
+	render_way_alpha(out->pulse, &a0, &a1, &a2);
+	out->way_alpha_now = a0 / 255.0f;
+	out->way_alpha_ahead_far = a1 / 255.0f;
+	out->way_alpha_behind_far = a2 / 255.0f;
 }

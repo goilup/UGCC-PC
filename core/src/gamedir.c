@@ -137,7 +137,7 @@ static const char* arcade_read(GameDir* g)
 
 	for (i = 0; i < count && !r.bad; i++) {
 		GdSong* s = &g->songs[g->count];
-		char *shrt, *bgm, *chart[4], *tmp;
+		char *shrt, *bgm, *chart[4], *alt[4], *tmp;
 		bool any = false, listed;
 
 		memset(s, 0, sizeof *s);
@@ -157,8 +157,8 @@ static const char* arcade_read(GameDir* g)
 		rd_u8(&r);
 		rd_u8(&r);
 		bgm = rd_str(&r);
-		for (k = 0; k < 3; k++) free(rd_str(&r));         /* bgm_alt[3] */
-		free(rd_str(&r));                                 /* variant */
+		for (k = 0; k < 3; k++) alt[k] = rd_str(&r);       /* bgm_alt[3]: the hit track suffix of EASY NORMAL HARD */
+		alt[3] = rd_str(&r);                              /* variant: EXTRA's */
 		for (k = 0; k < 4; k++) chart[k] = rd_str(&r);
 		free(rd_str(&r));                                 /* region */
 		rd_u32(&r);
@@ -171,6 +171,19 @@ static const char* arcade_read(GameDir* g)
 		if (bgm[0]) {
 			snprintf(rel, sizeof rel, "stage/sound/%s_BGM.wav", bgm);
 			s->text[GD_TEXT_MUSIC_PATH] = find_file(g, &order, 1, rel);
+		}
+		for (k = 0; k < 4; k++) {
+			/* the hit-sound track: <bgm><suffix>_SHOT.wav (e.g. _x for EXTRA, _e / _hn for
+			 * one track per difficulty), else the song's <bgm>_SHOT.wav */
+			if (bgm[0]) {
+				snprintf(rel, sizeof rel, "stage/sound/%s%s_SHOT.wav", bgm, alt[k]);
+				s->text[GD_TEXT_HIT_TRACK + k] = find_file(g, &order, 1, rel);
+				if (!s->text[GD_TEXT_HIT_TRACK + k] && alt[k][0]) {
+					snprintf(rel, sizeof rel, "stage/sound/%s_SHOT.wav", bgm);
+					s->text[GD_TEXT_HIT_TRACK + k] = find_file(g, &order, 1, rel);
+				}
+			}
+			free(alt[k]);
 		}
 		free(bgm);
 		snprintf(rel, sizeof rel, "stage/2d/%s_menu.dds", shrt);
@@ -222,7 +235,7 @@ static const char* arcade_read(GameDir* g)
  * camera.md 2.5).
  */
 typedef struct {
-	u32   id, genre, kind;
+	u32   id, genre, kind, se_set;
 	u8    lv[8];
 	u32   preview[2];
 	char* title_jp, *title_en, *asset, *artist_jp, *artist_en, *sort, *duration, *bpm, *bgm, *ver;
@@ -290,7 +303,7 @@ static bool wwp_parse(const u8* b, size_t n, bool detail, WwpList* out)
 		w->preview[0] = rd_u32(&r);
 		w->preview[1] = rd_u32(&r);
 		rd_u8(&r);
-		rd_u8(&r);
+		w->se_set = rd_u8(&r);                            /* StageParam+0xe8, 1..8 (wwp3ds audio.md 5.3) */
 		w->kind = rd_u8(&r);
 		w->bgm = rd_str(&r);
 		skip = rd_str(&r);                                /* alt */
@@ -465,6 +478,7 @@ static const char* wwp_read(GameDir* g)
 			memset(s, 0, sizeof *s);
 			s->id = w->id;
 			s->genre = w->genre;
+			s->se_set = w->se_set;
 			s->preview_start_ms = w->preview[0];
 			s->preview_end_ms = w->preview[1];
 			s->cam_dist_scale = (float)atof(w->ver);
@@ -622,4 +636,14 @@ void gamedir_close(GameDir* g)
 	free(g->songs);
 	for (i = 0; i < g->root_count; i++) free(g->roots[i]);
 	memset(g, 0, sizeof *g);
+}
+
+bool gamedir_find(const GameDir* g, const char* rel, char* out, size_t n)
+{
+	u32 i;
+	if (!g || !rel || !out || !n) return false;
+	for (i = 0; i < g->root_count; i++)
+		if (u_join(out, n, g->roots[i], rel) && u_is_file(out)) return true;
+	out[0] = '\0';
+	return false;
 }

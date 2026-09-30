@@ -51,6 +51,26 @@ namespace Ugcc
 			lastSong = double.NegativeInfinity;
 		}
 
+		/// <summary>After a pause: play `source` again from `mixerPos` (seconds into the clip)
+		/// `lead` seconds from now.  The origin moves by the pause, so the song time carries on
+		/// from where it stopped (and holds still through the lead).  Returns the dsp start.</summary>
+		public double Resume(AudioSource source, double mixerPos, double lead)
+		{
+			double real = Time.realtimeSinceStartupAsDouble, dsp = AudioSettings.dspTime;
+			double start = dsp + lead;
+			StartDsp = start - mixerPos;
+			source.Stop();
+			if (source.clip != null)
+				source.timeSamples = Mathf.Clamp((int)(mixerPos * source.clip.frequency), 0, Math.Max(0, source.clip.samples - 1));
+			source.PlayScheduled(start);
+			offset = estimate = dsp - real;
+			lastDsp = dsp;
+			lastReal = real;
+			bucketStart = real;
+			bucketMax = prevBucketMax = offset;
+			return start;
+		}
+
 		/// <summary>Once per frame, before the time is read.</summary>
 		public void Sample()
 		{

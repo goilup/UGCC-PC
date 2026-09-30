@@ -33,7 +33,8 @@ enum {
 	GD_TEXT_MUSIC_PATH, GD_TEXT_JACKET_PATH,
 	GD_TEXT_CHART_PATH = 8,     /* + slot */
 	GD_TEXT_CHART_STEM = 16,    /* + slot */
-	GD_TEXT_COUNT = 24
+	GD_TEXT_HIT_TRACK = 24,     /* + slot: the arcade's hit-sound track (<bgm>[suffix]_SHOT.wav), "" in Wai Wai Party */
+	GD_TEXT_COUNT = 32
 };
 
 typedef struct {
@@ -44,6 +45,7 @@ typedef struct {
 	u32   preview_start_ms, preview_end_ms;
 	bool  has_jacket;
 	float cam_dist_scale;       /* the song's camera distance multiplier (1 in the arcade) */
+	u32   se_set;               /* Wai Wai Party's judgement sound set 1..8 (game drum perc synth japan china invader darius), 0 in the arcade */
 	char* text[GD_TEXT_COUNT];  /* UTF-8, never NULL ("" when none) */
 } GdSong;
 
@@ -62,5 +64,9 @@ typedef struct {
 /* Detect and read.  NULL on success, else a reason; `g` is then empty. */
 const char* gamedir_open(const char* folder, GameDir* g);
 void        gamedir_close(GameDir* g);
+
+/* `rel` (a path under a data root, "/" separators) in the first root that has
+ * it, in lookup priority; into out (n bytes).  False if none has it. */
+bool gamedir_find(const GameDir* g, const char* rel, char* out, size_t n);
 
 #endif /* UGCC_GAMEDIR_H */

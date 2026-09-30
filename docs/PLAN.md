@@ -133,7 +133,7 @@ others.
   autoplay 729 / 740 and 4,208 / 4,214 play PERFECT, the rest lose a few
   points to the autoplay's provisional SCRATCH / BEAT cadence or side choice
   (an autoplay limit, not a judge one).
-* **C# bindings** (API 3, `unity/Assets/Scripts/Core/UgccCore.cs`) are checked
+* **C# bindings** (API 5, `unity/Assets/Scripts/Core/UgccCore.cs`) are checked
   against the real DLL outside Unity (`tools/bindings_test/run.ps1 <folder>`:
   every struct's size matches; a folder's first song, its music and jacket,
   and a PERFECT autoplay at 540 fps through C#, on both games).
@@ -146,15 +146,52 @@ others.
   same result as the core at any frame rate. Screenshots of the three modes
   at 16:9, 21:9, 9:16 and 5:4 are written by the same run.
 
+* **Round 3 (2026-09-29): the game's look and feel.**
+  * **HUD in the arcade's layout** (`Hud.cs`): the song and chart across the
+    top, SCORE over the GROOVE gauge, the judgement word at a fixed place
+    right of centre a third of the way down with the CHAIN under it,
+    AD-LIB for an ad-lib hit, FAST / SLOW at the rider for a hit that was
+    not GREAT (an option). Sized in frame units: nothing clips in 9:16.
+  * **UGCC's own marks** (`NoteArt.cs`): drawn at start-up from shape
+    functions in the games' visual language -- the white target ring, the
+    blue gear, the magenta nested diamond with its scrolling chevron trail
+    (two trails for a dual slide), the yellow / purple / green / cyan
+    sustained marks and bands (twin orange bands for a dual hold), the
+    scratch's turning chevron ring, the beat's star, approach rings, hit
+    bursts. No game image is used.
+  * **Hit sounds** (`HitSounds.cs`): the arcade's per-chart hit track
+    (`<bgm>[_x|_e|_hn...]_SHOT.wav`, chosen by the song list's per-difficulty
+    suffixes) plays with the music, muted by a miss and back on the next hit;
+    Wai Wai Party's sound set per song (`sound/se_<set>_<role>.wav.opus`,
+    volumes from `SEList.csv`) by mark type and grade, with the sustained
+    runs' voices (wwp3ds main.c's rules). The originals are used for now;
+    free replacements are planned for release.
+  * **Pause** (Esc / Start: resume, retry, options, quit; the music resumes
+    from where the mixer stopped, the clock carries on) and **options**
+    (audio volumes and offsets; display: screen mode, fullscreen, VSync,
+    frame cap, the stage, FAST / SLOW, timing info; controls: every key and
+    pad slot rebindable, saved with the settings; gameplay).
+  * **The 3D stages** (`core/src/stage.c`, `StageRenderer.cs`): the chart's
+    scene read from the originals (sections 0 / 1 / 8 / 9 and the extension
+    blocks, the `.tumo` models) and evaluated per frame by the transcription
+    of wwp3ds `render_stage.c`'s portable half (key search with loops, the
+    T R S matrices, parents, colours, the 250 ms visibility fades, the hue
+    cycle, the end fade, the section-8 background, the exp2 fog); drawn in
+    the game's order under the marks. All 237 arcade and 602 Wai Wai Party
+    stages read, every model found (`tools/test_stages.py`).
+  * The way (rail) now uses the chart's own window in beats, colours and
+    beat-pulsed alpha; marks appear at their own approach time.
+
 ## 6. Milestones
 
 | | milestone | done when |
 |---|---|---|
 | M0 | repo, core DLL, C API, the arcade charts through the engine | an arcade chart plays to a perfect autoplay score through the DLL |
 | M1 | native readers: arcade and Wai Wai Party (song lists incl. update and DLC, charts, Opus, BNTX) -- **done** | both games' folders play without any conversion |
-| M2 | Unity bootstrap: native plugin, audio clock, timestamped input, rail + notes at uncapped fps, the three aspect modes | a song plays start to end at 540 fps with no drift |
-| M3 | the full play field look (rail, marks, rings, effects), the games' own sprites and sounds | side by side with the arcade reference |
-| M4 | the 3D stage (models, camera, colours) | the stage matches the 3DS port's frame for frame |
-| M5 | PC menus: title, song select (mouse / wheel / keys / pad), options, offset calibration, results, key rebinding, save data, a folder picker | playable without a controller or a manual |
+| M2 | Unity bootstrap: native plugin, audio clock, timestamped input, rail + notes at uncapped fps, the three aspect modes -- **done** | a song plays start to end at 540 fps with no drift |
+| M3 | the full play field look: UGCC's own marks in the games' style, HUD, effects, hit sounds -- **first version** | side by side with the arcade reference |
+| M4 | the 3D stage (models, camera, colours, fog) -- **first version**; open: section 5 (spawned effects), section 6 (screen effects), skinned props at rest pose, line width | the stage matches the 3DS port's frame for frame |
+| M5 | PC menus: pause, options, key / pad rebinding -- **first version**; open: title, a better song select (search, sort, preview), offset calibration, results, save data, a folder picker | playable without a controller or a manual |
 | M6 | packaging, settings persistence, Linux build, CI | a zip that runs on a clean PC |
-| later | **chart editor** (the user's plan: once the main game works) -- the native readers and the `.wch` writer are its foundation | -- |
+| later | **bundled songs**: the game ships free songs with their own charts (the user's plan, like osu!), and reads any supported game's folder beside them; several folders at once | -- |
+| later | **chart editor** (once the main game works) -- the native readers and the `.wch` writer are its foundation | -- |

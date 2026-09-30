@@ -1,10 +1,13 @@
 // PlaySession.cs -- one play of one chart: the music, the song clock, the
-// input and the core's judge (docs/PLAN.md 2).
+// input, the core's judge and the hit sounds (docs/PLAN.md 2).
 //
 // Each frame: sample the clock; hand the judge every input change at the
 // song time it happened (PlayInput stamps them from the events); then run it
 // to the frame's time.  The judge advances in 1 ms steps between those times
 // inside the core, so the result does not depend on the frame rate.
+// Pausing stops the music where the mixer is; resuming schedules it again
+// from there and moves the clock's origin by the pause, so the song time
+// carries on from the same instant.
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -19,11 +22,21 @@ namespace Ugcc
 		public struct Popup
 		{
 			public double Born;            // song seconds
-			public int Result, DeltaMs;
+			public int Result, DeltaMs, Type;
+			public bool Adlib;
 			public Vector3 World;
 		}
 
-		public const double LeadSeconds = 1.5;
+		/// <summary>The judgement shown at its fixed place, and the timing hint at the rider.</summary>
+		public struct Shown
+		{
+			public double Born;            // song seconds; NaN = nothing yet
+			public int Result;             // Judgement.*
+			public bool Adlib;
+			public bool Fast;              // (the timing hint) early
+		}
+
+		public const double LeadSeconds = 1.5, ResumeLeadSeconds = 0.3;
 
 		public readonly Song Song;
 		public readonly int Difficulty;       // 0..3
@@ -34,19 +47,22 @@ namespace Ugcc
 		public RailPoint[] Rail;
 		public PlayState State;
 		public Result Result;
-		public bool Finished;
+		public bool Finished, Paused;
 		public double NowSeconds;          // the frame's song time
 		public int NowMs;                  // its whole milliseconds (drawing)
 		public int JudgeOffsetMs;
 		public readonly List<Popup> Popups = new List<Popup>();
+		public Shown Judge = new Shown { Born = double.NaN };
+		public Shown Timing = new Shown { Born = double.NaN };
 		public readonly SongClock Clock = new SongClock();
+		public readonly HitSounds Hits;
 
 		// diagnostics: the clock against the audio source's own position.  That position is
 		// itself stale between the mixer's updates (it only ever lags), so each second's
 		// MINIMUM of clock - position is the true distance; its range over the song is the
 		// drift (it should stay within a millisecond or two).
-		public double DriftMs;                          // this frame, raw
-		public double DriftSecMs = double.NaN;           // the last full second's minimum
+		public double DriftMs;
+		public double DriftSecMs = double.NaN;
 		public double DriftFirstMs = double.NaN, DriftLoMs = double.MaxValue, DriftHiMs = double.MinValue;
 		public int DriftSeconds;
 		double driftWinStart = double.NaN, driftWinMin = double.MaxValue;
@@ -56,9 +72,12 @@ namespace Ugcc
 		readonly AudioSource source;
 		readonly PlayInput input;
 		readonly CoreEvent[] events = new CoreEvent[256];
-		int endMs;
+		readonly int endMs;
+		double mixerAtPause;
+		double driftFrom;                  // (realtime) no drift samples before: a resume's lead-in
+		float lastReal;
 
-		public PlaySession(Game game, Song song, int slot, bool autoplay, AudioSource src, PlayInput inp, Settings st)
+		public PlaySession(Game game, Song song, int slot, bool autoplay, AudioSource src, PlayInput inp, Settings st, GameObject host)
 		{
 			Song = song;
 			Slot = slot;
@@ -79,40 +98,30 @@ namespace Ugcc
 			Rail = Chart.Rail();
 			endMs = Math.Max(Chart.Info.EndMs, Chart.Info.LastNoteMs + 1000);
 
-			clip = LoadClip(song.MusicPath, song.Short);
+			clip = AudioLoad.Clip(song.MusicPath, song.Short);
 			source.clip = clip;
 			source.volume = st.musicVolume;
 			source.loop = false;
+			Hits = new HitSounds(host, game, song, slot, st.hitVolume);
 			Clock.LatencySeconds = SongClock.DeviceLatency() + st.audioOffsetMs / 1000.0;
 			Clock.Begin(source, LeadSeconds);
+			Hits.Schedule(Clock.StartDsp, 0.0);
+			lastReal = Time.realtimeSinceStartup;
 			if (!autoplay) input.Enable();
 		}
 
-		static AudioClip LoadClip(string path, string name)
+		public void SetVolumes(Settings st)
 		{
-			using (AudioDecoder dec = new AudioDecoder(path)) {
-				AudioInfo ai = dec.Info;
-				AudioClip c = AudioClip.Create(name, ai.Frames, ai.Channels, ai.Rate, false);
-				float[] buf = new float[ai.Rate * ai.Channels];
-				int at = 0, got;
-				float[] exact = null;
-				while ((got = dec.Read(buf, ai.Rate)) > 0) {
-					if (got == ai.Rate) {
-						c.SetData(buf, at);
-					} else {
-						if (exact == null || exact.Length != got * ai.Channels) exact = new float[got * ai.Channels];
-						Array.Copy(buf, exact, exact.Length);
-						c.SetData(exact, at);
-					}
-					at += got;
-				}
-				return c;
-			}
+			source.volume = st.musicVolume;
+			Hits.SetVolume(st.hitVolume);
 		}
 
 		/// <summary>One frame: input, judge, events.</summary>
 		public void Update()
 		{
+			float real = Time.realtimeSinceStartup, dt = real - lastReal;
+			lastReal = real;
+			if (Paused || Finished) return;
 			Clock.Sample();
 			input.SyncTimebase();
 			NowSeconds = Clock.Now();
@@ -133,8 +142,9 @@ namespace Ugcc
 			}
 			DrainEvents();
 			Native.ugcc_play_state(out State);
+			Hits.OnState(State, dt);
 
-			if (source.isPlaying && clip != null) {
+			if (source.isPlaying && clip != null && Time.realtimeSinceStartupAsDouble >= driftFrom) {
 				double audio = source.timeSamples / (double)clip.frequency;
 				DriftMs = (Clock.MixerSeconds() - audio) * 1000.0;
 				if (NowSeconds > 1.0) {
@@ -163,17 +173,53 @@ namespace Ugcc
 			while ((n = Native.ugcc_play_events(events, events.Length)) > 0) {
 				for (int i = 0; i < n; i++) {
 					CoreEvent e = events[i];
-					if (e.Kind == 1 || e.Note < 0 || e.Note >= Notes.Length) continue;   // hold ticks
-					if (e.Adlib != 0 && e.Result == Judgement.Miss) continue;          // an AD-LIB let pass
+					if (e.Note < 0 || e.Note >= Notes.Length) continue;
 					Note note = Notes[e.Note];
+					Hits.OnEvent(e, note, note.Dual >= 0);
+					if (e.Kind == 1) continue;                                          // hold ticks
+					bool miss = e.Result == Judgement.Miss || e.Kind == 2;
+					if (e.Adlib != 0 && miss) continue;                                 // an AD-LIB let pass: nothing to show
 					Popup p;
 					p.Born = NowSeconds;
-					p.Result = e.Result;
+					p.Result = miss ? Judgement.Miss : e.Result;
 					p.DeltaMs = e.DeltaMs;
+					p.Type = note.Type;
+					p.Adlib = e.Adlib != 0;
 					p.World = new Vector3(note.X, note.Y, note.Z);
 					Popups.Add(p);
+					Judge.Born = NowSeconds;
+					Judge.Result = p.Result;
+					Judge.Adlib = p.Adlib;
+					if (!miss && !p.Adlib && e.Result != Judgement.Great) {
+						Timing.Born = NowSeconds;
+						Timing.Result = e.Result;
+						Timing.Fast = e.DeltaMs < 0;
+					}
 				}
 			}
+		}
+
+		public void Pause()
+		{
+			if (Paused || Finished) return;
+			Paused = true;
+			mixerAtPause = Math.Max(0.0, Clock.MixerSeconds());
+			source.Pause();
+			Hits.Pause();
+			input.Disable();
+		}
+
+		public void Resume()
+		{
+			if (!Paused || Finished) return;
+			Paused = false;
+			double dspStart = Clock.Resume(source, mixerAtPause, ResumeLeadSeconds);
+			driftFrom = Time.realtimeSinceStartupAsDouble + ResumeLeadSeconds + 0.3;
+			driftWinStart = double.NaN;
+			driftWinMin = double.MaxValue;
+			Hits.Schedule(dspStart, mixerAtPause);
+			lastReal = Time.realtimeSinceStartup;
+			if (!Autoplay) input.Enable();
 		}
 
 		public void Finish()
@@ -183,6 +229,7 @@ namespace Ugcc
 			DrainEvents();
 			Finished = true;
 			source.Stop();
+			Hits.Stop();
 			input.Disable();
 		}
 
@@ -228,6 +275,7 @@ namespace Ugcc
 				source.Stop();
 				input.Disable();
 			}
+			Hits.Dispose();
 			Native.ugcc_play_end();
 			source.clip = null;
 			if (clip != null) UnityEngine.Object.Destroy(clip);

@@ -3,10 +3,12 @@
 // feeds each one to the judge at its own time, so a press is judged when it
 // happened whatever the frame rate.
 //
-// Default layout (key rebinding: M5):
-//   left  press  F, Space, left shoulder / trigger      direction  W A S D, left stick, d-pad
-//   right press  J, Enter, right shoulder / trigger,    direction  arrow keys, right stick
-//                pad A / B
+// The controls are one action map; every key / button slot below can be
+// rebound from the options (Bindings), and the overrides are kept in the
+// settings as JSON.  Defaults:
+//   left  press  F, Space, left shoulder, left trigger     direction  W A S D, left stick, d-pad
+//   right press  J, Enter, right shoulder, right trigger,  direction  arrow keys, right stick
+//                pad A, pad B
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -24,33 +26,61 @@ namespace Ugcc
 			public CoreInput State;
 		}
 
+		/// <summary>One rebindable slot for the options' control list.</summary>
+		public struct Binding
+		{
+			public string Label;
+			public InputAction Action;
+			public int Index;
+			public bool Gamepad;
+		}
+
 		public readonly List<Change> Changes = new List<Change>();
+		public readonly List<Binding> Bindings = new List<Binding>();
 		public CoreInput State;
 
+		readonly InputActionMap map = new InputActionMap("Play");
 		readonly InputAction[] press = new InputAction[2];
 		readonly InputAction[] dir = new InputAction[2];
 		readonly HashSet<InputControl>[] down = { new HashSet<InputControl>(), new HashSet<InputControl>() };
 		double inputToReal;                // realtime - InputState time
+		InputActionRebindingExtensions.RebindingOperation rebinding;
 
 		public PlayInput()
 		{
-			press[0] = new InputAction("LeftPress", InputActionType.PassThrough);
-			foreach (string p in new[] { "<Keyboard>/f", "<Keyboard>/space", "<Gamepad>/leftShoulder", "<Gamepad>/leftTrigger" })
-				press[0].AddBinding(p);
-			press[1] = new InputAction("RightPress", InputActionType.PassThrough);
-			foreach (string p in new[] { "<Keyboard>/j", "<Keyboard>/enter", "<Keyboard>/numpadEnter", "<Gamepad>/rightShoulder",
-			                             "<Gamepad>/rightTrigger", "<Gamepad>/buttonSouth", "<Gamepad>/buttonEast" })
-				press[1].AddBinding(p);
-
-			dir[0] = new InputAction("LeftDirection", InputActionType.Value, expectedControlType: "Vector2");
+			press[0] = map.AddAction("LeftPress", InputActionType.PassThrough);
+			press[1] = map.AddAction("RightPress", InputActionType.PassThrough);
+			string[][] pressPaths = {
+				new[] { "<Keyboard>/f", "<Keyboard>/space", "<Gamepad>/leftShoulder", "<Gamepad>/leftTrigger" },
+				new[] { "<Keyboard>/j", "<Keyboard>/enter", "<Gamepad>/rightShoulder", "<Gamepad>/rightTrigger",
+				        "<Gamepad>/buttonSouth", "<Gamepad>/buttonEast" }
+			};
+			string[] sideName = { "Left", "Right" };
+			for (int s = 0; s < 2; s++) {
+				int keys = 0, pads = 0;
+				for (int b = 0; b < pressPaths[s].Length; b++) {
+					string p = pressPaths[s][b];
+					press[s].AddBinding(p);
+					bool pad = p.StartsWith("<Gamepad>");
+					Bindings.Add(new Binding {
+						Label = sideName[s] + " press  " + (pad ? "pad " + (++pads) : "key " + (++keys)),
+						Action = press[s], Index = b, Gamepad = pad
+					});
+				}
+			}
+			dir[0] = map.AddAction("LeftDirection", InputActionType.Value, expectedControlLayout: "Vector2");
 			dir[0].AddCompositeBinding("2DVector").With("Up", "<Keyboard>/w").With("Down", "<Keyboard>/s")
 				.With("Left", "<Keyboard>/a").With("Right", "<Keyboard>/d");
 			dir[0].AddBinding("<Gamepad>/leftStick");
 			dir[0].AddBinding("<Gamepad>/dpad");
-			dir[1] = new InputAction("RightDirection", InputActionType.Value, expectedControlType: "Vector2");
+			dir[1] = map.AddAction("RightDirection", InputActionType.Value, expectedControlLayout: "Vector2");
 			dir[1].AddCompositeBinding("2DVector").With("Up", "<Keyboard>/upArrow").With("Down", "<Keyboard>/downArrow")
 				.With("Left", "<Keyboard>/leftArrow").With("Right", "<Keyboard>/rightArrow");
 			dir[1].AddBinding("<Gamepad>/rightStick");
+			string[] parts = { "up", "down", "left", "right" };
+			for (int s = 0; s < 2; s++)
+				for (int k = 0; k < 4; k++)
+					Bindings.Add(new Binding { Label = sideName[s] + " " + parts[k] + "  key", Action = dir[s], Index = 1 + k, Gamepad = false });
 
 			for (int s = 0; s < 2; s++) {
 				int side = s;
@@ -62,19 +92,57 @@ namespace Ugcc
 			SyncTimebase();
 		}
 
+		// ---- bindings ----------------------------------------------------------------------------
+
+		public string Describe(Binding b) { return b.Action.GetBindingDisplayString(b.Index); }
+
+		public bool Rebinding { get { return rebinding != null; } }
+
+		/// <summary>Listen for the next key / button for slot b (Escape cancels); done(true)
+		/// once bound.</summary>
+		public void Rebind(Binding b, Action<bool> done)
+		{
+			CancelRebind();
+			bool was = map.enabled;
+			map.Disable();
+			rebinding = b.Action.PerformInteractiveRebinding(b.Index)
+				.WithControlsHavingToMatchPath(b.Gamepad ? "<Gamepad>" : "<Keyboard>")
+				.WithCancelingThrough("<Keyboard>/escape")
+				.WithMatchingEventsBeingSuppressed()
+				.OnComplete(op => { Finish(); if (was) map.Enable(); if (done != null) done(true); })
+				.OnCancel(op => { Finish(); if (was) map.Enable(); if (done != null) done(false); })
+				.Start();
+		}
+
+		void Finish()
+		{
+			if (rebinding != null) { rebinding.Dispose(); rebinding = null; }
+		}
+
+		public void CancelRebind() { if (rebinding != null) rebinding.Cancel(); }
+
+		public string SaveOverrides() { return map.SaveBindingOverridesAsJson(); }
+
+		public void LoadOverrides(string json)
+		{
+			if (string.IsNullOrEmpty(json)) return;
+			try { map.LoadBindingOverridesFromJson(json); } catch (Exception e) { Debug.LogWarning("bindings: " + e.Message); }
+		}
+
+		public void ResetOverrides() { map.RemoveAllBindingOverrides(); }
+
+		// ---- play ----------------------------------------------------------------------------------
+
 		public void Enable()
 		{
 			Changes.Clear();
 			State = new CoreInput();
 			down[0].Clear();
 			down[1].Clear();
-			for (int s = 0; s < 2; s++) { press[s].Enable(); dir[s].Enable(); }
+			map.Enable();
 		}
 
-		public void Disable()
-		{
-			for (int s = 0; s < 2; s++) { press[s].Disable(); dir[s].Disable(); }
-		}
+		public void Disable() { map.Disable(); }
 
 		/// <summary>Once per frame: the input timeline against the realtime one.</summary>
 		public void SyncTimebase()
@@ -124,7 +192,8 @@ namespace Ugcc
 
 		public void Dispose()
 		{
-			for (int s = 0; s < 2; s++) { press[s].Dispose(); dir[s].Dispose(); }
+			CancelRebind();
+			map.Dispose();
 		}
 	}
 }
