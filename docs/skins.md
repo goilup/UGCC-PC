@@ -73,7 +73,7 @@ the picture's own):
 | `hit.png` | HIT | `critical.png` | CRITICAL |
 | `slide.png` | SLIDE | `slide_hold.png` | SLIDE HOLD |
 | `hold.png` | HOLD | `dual_hold.png` | DUAL HOLD |
-| `scratch.png` | SCRATCH | `scratch_ring.png` | the SCRATCH's turning ring |
+| `scratch.png` | SCRATCH | `end.png` | the end of a HOLD's or SCRATCH's run |
 | `beat.png` | BEAT | `multi.png` | a multi-hit |
 | `chevron.png` | one arrow of a slide's trail (pointing right) | `ring.png` | the approach ring |
 | `glow.png` | soft glows | `rider.png` | the rider |

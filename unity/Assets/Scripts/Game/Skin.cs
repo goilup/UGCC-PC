@@ -199,7 +199,7 @@ Pictures (PNG with transparency; any size, square ones for the marks)
   notes/hit.png          a HIT mark        notes/critical.png     CRITICAL
   notes/slide.png        SLIDE             notes/slide_hold.png   SLIDE HOLD
   notes/hold.png         HOLD              notes/dual_hold.png    DUAL HOLD
-  notes/scratch.png      SCRATCH           notes/scratch_ring.png its spinning ring
+  notes/scratch.png      SCRATCH           notes/end.png          a HOLD's / SCRATCH's end
   notes/beat.png         BEAT              notes/multi.png        a multi-hit
   notes/chevron.png      one arrow of a slide (pointing right)
   notes/ring.png         the approach ring and rings

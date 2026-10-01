@@ -1,7 +1,8 @@
 // PlayfieldRenderer.cs -- the play field, rebuilt every frame at the frame's
 // exact song time (nothing advances per frame): the rail (cyan ahead, white
-// behind the rider), the sustained marks' bands, the marks in NoteArt's art
-// with their approach rings, slide chevrons and scratch rings, a hit SLIDE's
+// behind the rider), the runs as the games draw them (a HOLD's band, a
+// SCRATCH's double helix, a BEAT's train of marks, each run's end), the marks
+// in NoteArt's art with their approach rings and slide chevrons, a hit SLIDE's
 // head flying off, and the rider; the hit effects (HitEffects) are drawn
 // with it when a play has them.  One dynamic mesh in world space (the
 // engine's coordinates, unchanged) with two submeshes: premultiplied-alpha
@@ -30,6 +31,12 @@ namespace Ugcc
 		const float EdgeHalf = 0.018f, RimHalf = 0.03f;        // a band's bright edge lines and dark outer lines (half-widths, world)
 		static Color32 COutline { get { return Theme.OutlineColor; } }
 		const float RingThinAt = 0.92f;                   // where NoteArt's RingThin ring sits in its sprite
+		// the runs (the games, note-looks.md 5..8; the arcade's recording): a BEAT's marks every 0.55 units of
+		// rail, a SCRATCH's two strands 0.2 off the rail turning 45 degrees every 0.15 units (a turn per 1.2),
+		// 0.075 wide; a HOLD's / SCRATCH's end a disc ~0.34 across (NoteArt's End reaches 0.92 of its sprite)
+		const float BeatStep = 0.55f, HelixStep = 0.15f, HelixR = 0.2f, StrandHalf = 0.0375f, EndR = 0.17f / 0.92f;
+		// a BEAT mark's size by its frame: the games' four (outlined, solid, smaller, outlined) as a ripple
+		static readonly float[] BeatPulse = { 1f, 0.92f, 0.8f, 0.92f };
 
 		// the games' mark colours (the tints of their white marks)
 		// (the skin's: Theme [Notes])
@@ -54,6 +61,12 @@ namespace Ugcc
 		readonly List<Vector3> strip = new List<Vector3>(512);
 		readonly List<byte> stripAlpha = new List<byte>(512);
 		MarkState[] marks = new MarkState[512];
+
+		// a BEAT's or SCRATCH's run: the rail sampled by its length from the mark's time to its end (the games
+		// sample at chart load), and a SCRATCH's two strands; per play, made when the mark first shows
+		sealed class Run { public Vector3[] P, A, B; public int[] T; }
+		readonly Dictionary<int, Run> runs = new Dictionary<int, Run>();
+		PlaySession runsOf;
 
 		/// <summary>The play's hit effects (null: none), built with the field every frame.</summary>
 		public HitEffects Effects;
@@ -125,6 +138,17 @@ namespace Ugcc
 		}
 
 		static bool Directional(int type) { return type == NoteType.Slide || type == NoteType.SlideHold; }
+
+		/// <summary>A run drawn as a band along the rail (HOLD, DUAL HOLD, SLIDE HOLD); a SCRATCH's is a
+		/// helix and a BEAT's a train of marks.</summary>
+		static bool Banded(int type) { return type == NoteType.Hold || type == NoteType.DualHold || type == NoteType.SlideHold; }
+
+		/// <summary>Whether the items show something of a mark at time t (SUDDEN: from 0.5 s before it,
+		/// HIDDEN: until 0.2 s before it, STEALTH: never; 0x770c4..).</summary>
+		static bool ItemShows(PlayItems.Mods md, int nowMs, int t)
+		{
+			return !(md.HideAll || (md.Sudden && nowMs + 500 < t) || (md.Hidden && nowMs + 200 > t));
+		}
 
 		/// <summary>A mark's sprite half-size: the arcade's visible size (a 32-texel head -- HIT, SLIDE, HOLD,
 		/// SCRATCH, BEAT, SLIDE HOLD -- is ~0.62 units across on the recording: a SLIDE's diamond 32 px at 52 px
@@ -206,28 +230,36 @@ namespace Ugcc
 				RailSegment(s, nowMs, t1, CRailAhead, true, t1);
 			}
 
-			// the marks in view (and a little behind: a held mark, a late one)
-			int first = s.NoteIndexAfter(nowMs - 1500), last = s.NoteIndexAfter(nowMs + 16000);
+			// the marks in view (and a little behind: a late one; and every run not yet over, however long ago it began)
+			int first = s.FirstLiveIndex(nowMs - 1500), last = s.NoteIndexAfter(nowMs + 16000);
 			int count = Math.Min(last - first, 4096);
 			if (count > 0) {
 				if (marks.Length < count) marks = new MarkState[Math.Max(count, marks.Length * 2)];
 				count = Native.ugcc_play_marks(first, count, marks);
 			}
 
-			// sustained bands first (under every mark)
+			// the runs' bands and helices first (under every mark): from the mark's appearance to its end,
+			// shortening from the rider as it is played, whether it is held, let go or missed (the games:
+			// note-looks.md 5, 11)
+			float q = 1f - Mathf.Repeat(s.Chart.BeatAt(nowMs), 1f);      // 1 on each beat, falling to 0 before the next
 			for (int i = 0; i < count; i++) {
 				Note n = s.Notes[first + i];
-				if (!Sustained(n.Type) || n.EndMs <= n.TimeMs || n.EndMs < nowMs) continue;
+				if (!Sustained(n.Type) || n.IsAdlib || n.EndMs <= n.TimeMs || n.EndMs <= nowMs || nowMs < n.AppearMs) continue;
+				if (n.Type == NoteType.Beat) continue;                     // its train is drawn with the marks
 				MarkState m = marks[i];
-				if (m.Judged && m.Held == 0 && m.Open == 0) continue;
-				int a = Math.Max(n.TimeMs, nowMs), b = Math.Min(n.EndMs, t1);
-				// the items: SUDDEN shows the band to 0.5 s ahead, HIDDEN from 0.2 s ahead, STEALTH none (0x74490..)
+				int a = Math.Max(n.TimeMs, nowMs), b = n.EndMs;
+				// the items: SUDDEN shows the run to 0.5 s ahead, HIDDEN from 0.2 s ahead, STEALTH none (0x74490..)
 				if (md.HideAll) continue;
 				if (md.Sudden) b = Math.Min(b, nowMs + 500);
 				else if (md.Hidden) a = Math.Max(a, nowMs + 200);
 				if (b <= a) continue;
 				Color32 c = TypeColor(n.Type);
-				byte alpha = (byte)(m.Held != 0 ? 235 : 190);
+				byte fade = Fade(n, nowMs);
+				if (n.Type == NoteType.Scratch) {
+					Helix(s, first + i, n, a, b, MarkColor(n), fade, q);
+					continue;
+				}
+				byte alpha = (byte)((m.Held != 0 ? 235 : 190) * fade / 255);
 				if (n.Type == NoteType.DualHold) {
 					OutlinedBand(s, a, b, c, alpha, DualBandHalf, -DualBandOff);
 					OutlinedBand(s, a, b, c, alpha, DualBandHalf, DualBandOff);
@@ -237,7 +269,6 @@ namespace Ugcc
 			}
 
 			// the marks, far to near (nearest drawn last)
-			float spin = nowMs * 0.36f;
 			for (int i = count - 1; i >= 0; i--) {
 				Note n = s.Notes[first + i];
 				MarkState m = marks[i];
@@ -248,20 +279,23 @@ namespace Ugcc
 					continue;
 				}
 				// the items: SUDDEN shows a mark from 0.5 s before it, HIDDEN hides it from 0.2 s before, STEALTH always (0x770c4..)
-				bool shown = !(md.HideAll || (md.Sudden && nowMs + 500 < n.TimeMs) || (md.Hidden && nowMs + 200 > n.TimeMs));
-				bool holding = Sustained(n.Type) && m.Held != 0 && nowMs < n.EndMs;
-				if (m.Judged && !holding) {
-					if (shown && m.Result != Judgement.Miss && Directional(n.Type)) HeadShot(s, first + i, n, m, nowMs);
+				bool shown = ItemShows(md, nowMs, n.TimeMs);
+				bool running = Sustained(n.Type) && m.Held != 0 && nowMs < n.EndMs;
+				// a run's end and a BEAT's train stay to the run's end, whatever became of its head
+				if (Sustained(n.Type) && n.EndMs > n.TimeMs && nowMs < n.EndMs && nowMs >= n.AppearMs)
+					RunMarks(s, first + i, n, nowMs, md, q);
+				// the head goes the moment it is judged or its run starts (the games: note-looks.md 11)
+				if (m.Judged || running) {
+					if (!running && shown && m.Result != Judgement.Miss && Directional(n.Type)) HeadShot(s, first + i, n, m, nowMs);
 					continue;
 				}
 				if (!shown) continue;
 				if (nowMs < n.AppearMs) continue;                          // not on screen yet (its approach length)
-				Vector3 p = holding ? s.RailAt(nowMs) : new Vector3(n.X, n.Y, n.Z);
+				Vector3 p = new Vector3(n.X, n.Y, n.Z);
 				Color32 c = MarkColor(n);
 				float r = MarkRadius(n.Type);
 				int dt = n.TimeMs - nowMs;
-				// fade in at the far end of the window
-				byte fade = (byte)(255 * Mathf.Clamp01((nowMs - n.AppearMs) / 150f));   // a short fade in as it appears
+				byte fade = Fade(n, nowMs);
 
 				if (Directional(n.Type)) {
 					float th = float.IsNaN(n.ThetaDeg) ? n.DirDeg : n.ThetaDeg;
@@ -271,12 +305,11 @@ namespace Ugcc
 						Chevrons(p, float.IsNaN(d.ThetaDeg) ? d.DirDeg : d.ThetaDeg, nowMs, MarkColor(d), fade);
 					}
 				}
-				if (n.Type == NoteType.Scratch) Quad(p, r * 1.75f, Art.ChevronRing, Tint(CScratch, (byte)(fade * 0.85f)), spin, false);
 				// the approach ring: on every mark from when it appears, until its time (the games: white, half alpha)
 				if (dt > 0) Quad(p, RingRadius(n, nowMs) / RingThinAt, Art.RingThin, Tint(Theme.ApproachRing, (byte)(((Color32)Theme.ApproachRing).a * fade / 255)), 0f, false);
 				Quad(p, r * 1.5f, Art.Glow, Tint(c, (byte)(70 * fade / 255)), 0f, true);
-				if (Theme.Outline) Quad(p, r * OutlineScale, TypeArt(n.Type), Tint(COutline, (byte)(COutline.a * fade / 255)), n.Type == NoteType.Beat ? spin * 0.25f : 0f, false);   // the rim
-				Quad(p, r, TypeArt(n.Type), Tint(c, fade), n.Type == NoteType.Beat ? spin * 0.25f : 0f, false);
+				if (Theme.Outline) Quad(p, r * OutlineScale, TypeArt(n.Type), Tint(COutline, (byte)(COutline.a * fade / 255)), 0f, false);   // the rim
+				Quad(p, r, TypeArt(n.Type), Tint(c, fade), 0f, false);
 			}
 
 			// the hit effects: the chart's own, under the marks (their own mesh)
@@ -284,8 +317,7 @@ namespace Ugcc
 
 			// the rider
 			Vector3 av = s.RailAt(nowMs);
-			// its glow pulses with the beat: largest on it, half the size before the next (the games' clip 28)
-			float q = 1f - Mathf.Repeat(s.Chart.BeatAt(nowMs), 1f);
+			// its glow pulses with the beat (q): largest on it, half the size before the next (the games' clip 28)
 			Quad(av, AvatarR * 2.4f * (0.5f + 0.5f * q) * 1.4f, Art.Glow, Theme.RiderGlow, 0f, true);
 			Quad(av, AvatarR, Art.Avatar, Theme.Rider, 0f, false);
 
@@ -300,6 +332,138 @@ namespace Ugcc
 		}
 
 		static Color32 Tint(Color32 c, byte a) { c.a = a; return c; }
+
+		/// <summary>A mark's fade in: a short one as it appears.</summary>
+		static byte Fade(Note n, int nowMs) { return (byte)(255 * Mathf.Clamp01((nowMs - n.AppearMs) / 150f)); }
+
+		// ---- the runs: a BEAT's train, a SCRATCH's helix, the ends ------------------------------------
+
+		/// <summary>A BEAT's or SCRATCH's run, sampled every `step` units of rail from its time to its end.</summary>
+		Run RunOf(PlaySession s, int index, Note n)
+		{
+			if (runsOf != s) { runs.Clear(); runsOf = s; }
+			Run run;
+			if (runs.TryGetValue(index, out run)) return run;
+			float step = n.Type == NoteType.Beat ? BeatStep : HelixStep;
+			List<Vector3> p = new List<Vector3>();
+			List<int> t = new List<int>();
+			Vector3 prev = s.RailAt(n.TimeMs);
+			int tPrev = n.TimeMs;
+			p.Add(prev); t.Add(n.TimeMs);
+			float carry = 0f;                                          // the length since the last sample
+			for (int k = s.RailIndexAfter(n.TimeMs); ; k++) {
+				bool end = k >= s.Rail.Length || s.Rail[k].TimeMs >= n.EndMs;
+				int tk = end ? n.EndMs : s.Rail[k].TimeMs;
+				Vector3 pk = end ? s.RailAt(n.EndMs) : new Vector3(s.Rail[k].X, s.Rail[k].Y, s.Rail[k].Z);
+				float seg = Vector3.Distance(prev, pk), along = step - carry;
+				for (; along <= seg && seg > 0f; along += step) {
+					float f = along / seg;
+					p.Add(Vector3.Lerp(prev, pk, f));
+					t.Add(Mathf.RoundToInt(Mathf.Lerp(tPrev, tk, f)));
+				}
+				carry = seg - (along - step);
+				prev = pk; tPrev = tk;
+				if (end) break;
+			}
+			run = new Run { P = p.ToArray(), T = t.ToArray() };
+			if (n.Type == NoteType.Scratch) {
+				// two points 0.2 off the rail, opposite, turning 45 degrees about it per sample (the games'
+				// 0x50438..0x50624); the frame carried along the rail so a bend does not twist it
+				int c = run.P.Length;
+				run.A = new Vector3[c];
+				run.B = new Vector3[c];
+				Vector3 normal = Vector3.zero;
+				for (int i = 0; i < c; i++) {
+					Vector3 tan = run.P[Math.Min(i + 1, c - 1)] - run.P[Math.Max(i - 1, 0)];
+					tan = tan.sqrMagnitude > 1e-12f ? tan.normalized : Vector3.forward;
+					normal -= tan * Vector3.Dot(normal, tan);
+					if (normal.sqrMagnitude < 1e-6f) {
+						normal = Vector3.Cross(tan, Vector3.up);
+						if (normal.sqrMagnitude < 1e-6f) normal = Vector3.Cross(tan, Vector3.right);
+					}
+					normal.Normalize();
+					Vector3 bi = Vector3.Cross(tan, normal);
+					float a = i * 45f * Mathf.Deg2Rad, k0 = HelixR * Theme.NoteScale;
+					Vector3 off = (normal * Mathf.Cos(a) + bi * Mathf.Sin(a)) * k0;
+					run.A[i] = run.P[i] + off;
+					run.B[i] = run.P[i] - off;
+				}
+			}
+			runs[index] = run;
+			return run;
+		}
+
+		/// <summary>A SCRATCH's run between a and b: two thin strands wound round the rail, alpha-blended, the
+		/// two trading brightness over the beat (the colour's value x 0.25 + 0.375 q and x 0.25 + 0.375 (1 - q):
+		/// note-looks.md 7), each with a pale edge (the arcade's).</summary>
+		void Helix(PlaySession s, int index, Note n, int a, int b, Color32 c, byte fade, float q)
+		{
+			Run run = RunOf(s, index, n);
+			Strand(run, run.A, a, b, c, fade, 0.25f + 0.375f * q);
+			Strand(run, run.B, a, b, c, fade, 0.25f + 0.375f * (1f - q));
+		}
+
+		void Strand(Run run, Vector3[] pts, int a, int b, Color32 c, byte fade, float k)
+		{
+			strip.Clear();
+			stripAlpha.Clear();
+			for (int i = 0; i < pts.Length; i++) {
+				if (run.T[i] < a) continue;
+				if (run.T[i] > b) break;
+				strip.Add(pts[i]);
+				stripAlpha.Add(fade);
+			}
+			float w = StrandHalf * Theme.NoteScale;
+			AddStrip(w * 1.8f, Tint(Lighten(c), 150), false, 0f, false);
+			Color32 core = new Color32((byte)(c.r * k), (byte)(c.g * k), (byte)(c.b * k), 255);
+			AddStrip(w, core, false, 0f, false);
+		}
+
+		/// <summary>The sprites of a run: a BEAT's train of marks from the rider to its end (the games'
+		/// 0x7454c..: every sample still ahead, full size, its frame stepping along the train), and the
+		/// run's end at rail(end) -- a HOLD's / SCRATCH's disc, a DUAL HOLD's faded gear, a SLIDE HOLD's ring
+		/// and arrow (note-looks.md 5..9).</summary>
+		void RunMarks(PlaySession s, int index, Note n, int nowMs, PlayItems.Mods md, float q)
+		{
+			Color32 c = MarkColor(n);
+			byte fade = Fade(n, nowMs);
+			if (n.Type == NoteType.Beat) {
+				Run run = RunOf(s, index, n);
+				float r = MarkRadius(NoteType.Beat);
+				int key = (int)(15f * q);
+				for (int k = run.T.Length - 1; k >= 0 && run.T[k] >= nowMs; k--) {
+					if (!ItemShows(md, nowMs, run.T[k])) continue;
+					float sz = r * BeatPulse[((2 * k + key) % 15) / 4];
+					if (Theme.Outline) Quad(run.P[k], sz * OutlineScale, Art.Beat, Tint(COutline, (byte)(COutline.a * fade / 255)), 0f, false);
+					Quad(run.P[k], sz, Art.Beat, Tint(c, fade), 0f, false);
+				}
+				return;
+			}
+			if (!ItemShows(md, nowMs, n.EndMs)) return;
+			Vector3 e = s.RailAt(n.EndMs);
+			switch (n.Type) {
+			case NoteType.Hold:
+			case NoteType.Scratch: {
+				float r = EndR * Theme.NoteScale;
+				Quad(e, r * 1.6f, Art.Glow, Tint(c, (byte)(60 * fade / 255)), 0f, true);
+				if (Theme.Outline) Quad(e, r * OutlineScale, Art.End, Tint(COutline, (byte)(COutline.a * fade / 255)), 0f, false);
+				Quad(e, r, Art.End, Tint(c, fade), 0f, false);
+				break;
+			}
+			case NoteType.DualHold: {
+				float r = MarkRadius(NoteType.DualHold) * 0.85f;
+				if (Theme.Outline) Quad(e, r * OutlineScale, Art.DualHold, Tint(COutline, (byte)(COutline.a * fade / 510)), 0f, false);
+				Quad(e, r, Art.DualHold, Tint(c, (byte)(fade * 0.55f)), 0f, false);
+				break;
+			}
+			case NoteType.SlideHold: {
+				float th = float.IsNaN(n.ThetaDeg) ? n.DirDeg : n.ThetaDeg;
+				Chevrons(e, th, nowMs, c, fade);
+				Quad(e, EndR * Theme.NoteScale, Art.RingThin, Tint(c, fade), 0f, false);
+				break;
+			}
+			}
+		}
 
 		/// <summary>A hit SLIDE's (SLIDE HOLD's, at its end) head flying 128 texels along its arrow over
 		/// the 50 ms after its judgement; its effect then plays where it stopped (HitEffects).</summary>

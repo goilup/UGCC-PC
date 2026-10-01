@@ -13,7 +13,7 @@ namespace Ugcc
 	public enum Art
 	{
 		Hit, Critical, Slide, SlideHold, Hold, Scratch, Beat, DualHold, Multi,
-		Chevron, Glow, RingThin, Flash, Burst, Disc, Avatar, ChevronRing, Crosshair, Line,
+		Chevron, Glow, RingThin, Flash, Burst, Disc, Avatar, End, Crosshair, Line,
 		Count
 	}
 
@@ -103,7 +103,7 @@ namespace Ugcc
 			});
 			Draw(px, Art.Disc, (float x, float y, float p, out float w, out float d) => { w = Cov(Len(x, y) - 0.95f, p); d = 0f; });
 			Draw(px, Art.Avatar, AvatarShape);
-			Draw(px, Art.ChevronRing, ChevronRingShape);
+			Draw(px, Art.End, EndShape);
 			Draw(px, Art.Crosshair, (float x, float y, float p, out float w, out float d) => {
 				float r = Len(x, y);
 				float cross = (Mathf.Abs(x) < 0.04f || Mathf.Abs(y) < 0.04f) && r < 0.95f ? 1f : 0f;
@@ -124,7 +124,7 @@ namespace Ugcc
 		/// <summary>The file name of each sprite in a skin (notes/<name>.png); null: not skinnable.</summary>
 		public static readonly string[] FileNames = {
 			"hit", "critical", "slide", "slide_hold", "hold", "scratch", "beat", "dual_hold", "multi",
-			"chevron", "glow", "ring", null, null, "disc", "rider", "scratch_ring", "crosshair", null     // (flash, burst: unused since the hit effects are the chart's)
+			"chevron", "glow", "ring", null, null, "disc", "rider", "end", "crosshair", null     // (flash, burst: unused since the hit effects are the chart's)
 		};
 
 		/// <summary>The atlas: the built-in cells with the current skin's pictures laid over them.</summary>
@@ -282,20 +282,12 @@ namespace Ugcc
 			d = Cov(r - 0.8f, p) * 0.5f;
 		}
 
-		static void ChevronRingShape(float x, float y, float p, out float w, out float d)
+		static void EndShape(float x, float y, float p, out float w, out float d)
 		{
-			// eight chevrons around a circle, pointing clockwise (the scratch's turning cue)
-			float best = float.MaxValue;
-			for (int k = 0; k < 8; k++) {
-				float a = k * Mathf.PI / 4f, ca = Mathf.Cos(a), sa = Mathf.Sin(a);
-				float cx = ca * 0.8f, cy = sa * 0.8f;
-				// into the chevron's frame: +x along the clockwise tangent, 0.16 in size
-				float lx = (x - cx), ly = (y - cy);
-				float tx = lx * sa - ly * ca, ty = lx * ca + ly * sa;
-				best = Mathf.Min(best, PolyD(tx / 0.16f, ty / 0.16f, Chevron) * 0.16f);
-			}
-			w = Cov(best, p);
-			d = 0f;
+			// a run's end (a HOLD's, a SCRATCH's): a solid disc inside a thin ring, as the games' disc-in-ring
+			float r = Len(x, y);
+			w = Union(Cov(r - 0.62f, p), Cov(RingD(r, 0.85f, 0.07f), p));
+			d = Cov(r - 0.94f, p) * Underlay;
 		}
 	}
 }

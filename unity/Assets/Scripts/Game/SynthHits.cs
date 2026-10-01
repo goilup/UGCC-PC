@@ -71,9 +71,11 @@ namespace Ugcc
 			case Voice.DualSlide: return Tom(rate);
 			case Voice.Adlib: return Bell(rate);
 			case Voice.Beat: return Tick(rate, 3f);     // a run's tick: the slide's, louder
-			case Voice.Hold: return Pad(rate, 220f, 0.09f);
-			case Voice.SlideHold: return Pad(rate, 330f, 0.08f);
-			case Voice.DualHold: return Pad(rate, 165f, 0.1f);
+			// the runs: a steady hiss with no pitch, so it sits under any song (the Wai Wai Party hold's is
+			// band-limited noise, ~0.5..6 kHz, as flat as noise: no tone to clash with the music)
+			case Voice.Hold: return Hiss(rate, 700f, 5000f, 0.045f);
+			case Voice.SlideHold: return Hiss(rate, 1000f, 7000f, 0.04f);
+			case Voice.DualHold: return Hiss(rate, 450f, 4000f, 0.05f);
 			default: return ScratchLoop(rate);
 			}
 		}
@@ -166,17 +168,48 @@ namespace Ugcc
 			return o;
 		}
 
-		/// <summary>A hold's voice (a loop): a soft chord on `root` with a slow vibrato.</summary>
-		static float[] Pad(int rate, float root, float g)
+		/// <summary>A hold's voice (a loop): white noise through two high-passes at `lo` and two low-passes at
+		/// `hi` (Hz), at `rms`.  The filters run round the buffer twice, so its end meets its start.</summary>
+		static float[] Hiss(int rate, float lo, float hi, float rms)
 		{
 			float[] o = new float[(int)(LoopSeconds * rate)];
-			for (int i = 0; i < o.Length; i++) {
-				float t = i / (float)rate;
-				float vib = 0.004f * Mathf.Sin(2f * Mathf.PI * 5.5f * t) / (2f * Mathf.PI * 5.5f);   // phase of a 5.5 Hz vibrato
-				o[i] = g * (Mathf.Sin(2f * Mathf.PI * root * (t + vib)) + 0.5f * Mathf.Sin(2f * Mathf.PI * root * 1.5f * (t + vib))
-				            + 0.3f * Mathf.Sin(2f * Mathf.PI * root * 2f * (t + vib)));
+			for (int i = 0; i < o.Length; i++) o[i] = Noise();
+			Biquad[] f = { Biquad.HighPass(lo, rate), Biquad.HighPass(lo, rate), Biquad.LowPass(hi, rate), Biquad.LowPass(hi, rate) };
+			float[] y = new float[o.Length];
+			for (int pass = 0; pass < 2; pass++)
+				for (int i = 0; i < o.Length; i++) {
+					float v = o[i];
+					for (int k = 0; k < f.Length; k++) v = f[k].Step(v);
+					y[i] = v;
+				}
+			double sum = 0;
+			for (int i = 0; i < y.Length; i++) sum += y[i] * y[i];
+			float g = rms / Mathf.Max(1e-6f, (float)Math.Sqrt(sum / y.Length));
+			for (int i = 0; i < y.Length; i++) y[i] *= g;
+			return y;
+		}
+
+		/// <summary>A second-order filter (RBJ's cookbook, Q = 0.707).</summary>
+		sealed class Biquad
+		{
+			float b0, b1, b2, a1, a2, x1, x2, y1, y2;
+
+			public static Biquad LowPass(float f, int rate) { return Make(f, rate, false); }
+			public static Biquad HighPass(float f, int rate) { return Make(f, rate, true); }
+
+			static Biquad Make(float f, int rate, bool high)
+			{
+				double w = 2 * Math.PI * f / rate, cs = Math.Cos(w), al = Math.Sin(w) / (2 * 0.7071), a0 = 1 + al;
+				double m1 = high ? -(1 + cs) : 1 - cs, m0 = high ? (1 + cs) / 2 : (1 - cs) / 2;
+				return new Biquad { b0 = (float)(m0 / a0), b1 = (float)(m1 / a0), b2 = (float)(m0 / a0), a1 = (float)(-2 * cs / a0), a2 = (float)((1 - al) / a0) };
 			}
-			return o;
+
+			public float Step(float x)
+			{
+				float y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+				x2 = x1; x1 = x; y2 = y1; y1 = y;
+				return y;
+			}
 		}
 
 		/// <summary>A scratch's voice (a loop): bright noise swelling 16 times a second.</summary>

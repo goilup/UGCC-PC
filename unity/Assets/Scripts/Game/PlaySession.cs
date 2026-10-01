@@ -39,6 +39,7 @@ namespace Ugcc
 		public Chart Chart;
 		public Note[] Notes, Duals;
 		public RailPoint[] Rail;
+		int[] liveTo;                                                 // the latest time or end of marks 0..i
 		public PlayState State;
 		public Result Result;
 		public bool Finished, Paused;
@@ -111,6 +112,9 @@ namespace Ugcc
 			Notes = Chart.Notes();                                    // after play_begin: the arrows' screen angles are set
 			Duals = Chart.Duals();
 			Rail = Chart.Rail();
+			liveTo = new int[Notes.Length];
+			for (int i = 0; i < Notes.Length; i++)
+				liveTo[i] = Math.Max(i > 0 ? liveTo[i - 1] : int.MinValue, Math.Max(Notes[i].TimeMs, Notes[i].EndMs));
 			endMs = Math.Max(Chart.Info.EndMs, Chart.Info.LastNoteMs + 1000);
 
 			clip = AudioLoad.Clip(song.MusicPath, song.Short);
@@ -304,6 +308,18 @@ namespace Ugcc
 			RailPoint a = Rail[i], b = Rail[i + 1];
 			float u = b.TimeMs > a.TimeMs ? Mathf.Clamp01((t - a.TimeMs) / (float)(b.TimeMs - a.TimeMs)) : 0f;
 			return new Vector3(a.X + (b.X - a.X) * u, a.Y + (b.Y - a.Y) * u, a.Z + (b.Z - a.Z) * u);
+		}
+
+		/// <summary>The first mark not over by t: every mark before it started and ended by t (a long
+		/// run that began earlier holds the index back, so a HOLD stays on screen to its end).</summary>
+		public int FirstLiveIndex(int t)
+		{
+			int lo = 0, hi = Notes.Length;
+			while (lo < hi) {
+				int mid = (lo + hi) >> 1;
+				if (liveTo[mid] <= t) lo = mid + 1; else hi = mid;
+			}
+			return lo;
 		}
 
 		/// <summary>The first note with time &gt; t.</summary>

@@ -295,6 +295,18 @@ others.
     29..32, Wai Wai Party sub_73260): GREAT's orange starburst, COOL's purple,
     GOOD's green star, MISS's white dot, frame by frame as the recording; the
     rider's glow pulsing with the beat.
+  * **The runs as the games draw them** (wwp3ds note-looks.md 5..11, checked
+    on a second arcade recording, Thrash Beat HARD): a BEAT is a train of its
+    marks every 0.55 units from the rider to its end, no band; a SCRATCH two
+    thin strands wound round the rail (radius 0.2, a turn per 1.2 units)
+    trading brightness on the beat; every run keeps its band / strands /
+    train and an end marker (a HOLD's and SCRATCH's disc, a DUAL HOLD's gear,
+    a SLIDE HOLD's ring and arrow) to its end, held, let go or missed, and
+    its head goes when the run starts. Fixed: a run that began over 1.5 s
+    ago fell out of the field's window, so a long HOLD vanished as it was
+    held. The holds' built-in sound is a pitchless hiss (as Wai Wai Party's
+    hold sound, band-limited noise), not a chord that could clash with the
+    song.
   * **SELECT MUSIC**: folders start closed, one open at a time; Esc / B
     closes the one you are in; Shift+up / down (Q E, LT RT) jump folder to
     folder; each row's squares show the charts' levels in their colours.
