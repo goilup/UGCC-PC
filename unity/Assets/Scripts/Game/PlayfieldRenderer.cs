@@ -1,7 +1,8 @@
 // PlayfieldRenderer.cs -- the play field, rebuilt every frame at the frame's
 // exact song time (nothing advances per frame): the rail (cyan ahead, white
 // behind the rider), the runs as the games draw them (a HOLD's band, a
-// SCRATCH's double helix, a BEAT's train of marks, each run's end), the marks
+// SLIDE HOLD's panel, a SCRATCH's double helix, a BEAT's train of marks, each
+// run's end), the marks
 // in NoteArt's art with their approach rings and slide chevrons, a hit SLIDE's
 // head flying off, and the rider; the hit effects (HitEffects) are drawn
 // with it when a play has them.  One dynamic mesh in world space (the
@@ -35,6 +36,7 @@ namespace Ugcc
 		// rail, a SCRATCH's two strands 0.2 off the rail turning 45 degrees every 0.15 units (a turn per 1.2),
 		// 0.075 wide; a HOLD's / SCRATCH's end a disc ~0.34 across (NoteArt's End reaches 0.92 of its sprite)
 		const float BeatStep = 0.55f, HelixStep = 0.15f, HelixR = 0.2f, StrandHalf = 0.0375f, EndR = 0.17f / 0.92f;
+		const float SheetWidth = 2.75f;                   // a SLIDE HOLD's panel: 2.75 units from the rail, the arrow's way
 		// a BEAT mark's size by its frame: the games' four (outlined, solid, smaller, outlined) as a ripple
 		static readonly float[] BeatPulse = { 1f, 0.92f, 0.8f, 0.92f };
 
@@ -259,6 +261,10 @@ namespace Ugcc
 					Helix(s, first + i, n, a, b, MarkColor(n), fade, q);
 					continue;
 				}
+				if (n.Type == NoteType.SlideHold) {
+					Sheet(s, n, a, b, MarkColor(n), fade, q);
+					continue;
+				}
 				byte alpha = (byte)((m.Held != 0 ? 235 : 190) * fade / 255);
 				if (n.Type == NoteType.DualHold) {
 					OutlinedBand(s, a, b, c, alpha, DualBandHalf, -DualBandOff);
@@ -401,6 +407,39 @@ namespace Ugcc
 			Run run = RunOf(s, index, n);
 			Strand(run, run.A, a, b, c, fade, 0.25f + 0.375f * q);
 			Strand(run, run.B, a, b, c, fade, 0.25f + 0.375f * (1f - q));
+		}
+
+		/// <summary>A SLIDE HOLD's run between a and b: a flat panel from the rail 2.75 units sideways in the
+		/// arrow's direction on screen, the way as one edge, its colour's value x 0.25 + 0.375 q (brightest on
+		/// the beat), added over the field (the games' 0x746f0..0x74810: note-looks.md 9).  With the skin's band
+		/// edges (UGCC's), a thin bright line where it meets the rail.</summary>
+		void Sheet(PlaySession s, Note n, int a, int b, Color32 c, byte fade, float q)
+		{
+			float th = (float.IsNaN(n.ThetaDeg) ? n.DirDeg : n.ThetaDeg) * Mathf.Deg2Rad;
+			Vector3 off = (right * Mathf.Sin(th) + up * Mathf.Cos(th)) * (SheetWidth * Theme.NoteScale);
+			float k = 0.25f + 0.375f * q;
+			Color32 tint = new Color32((byte)(c.r * k), (byte)(c.g * k), (byte)(c.b * k), fade);
+			strip.Clear();
+			stripAlpha.Clear();
+			strip.Add(s.RailAt(a));
+			for (int r = s.RailIndexAfter(a); r < s.Rail.Length && s.Rail[r].TimeMs < b; r++)
+				strip.Add(new Vector3(s.Rail[r].X, s.Rail[r].Y, s.Rail[r].Z));
+			strip.Add(s.RailAt(b));
+			Vector2 white = NoteArt.Uv(Art.Line).center;
+			int baseIndex = pos.Count;
+			for (int i = 0; i < strip.Count; i++) {
+				pos.Add(strip[i]); col.Add(tint); uv.Add(white);
+				pos.Add(strip[i] + off); col.Add(tint); uv.Add(white);
+				if (i > 0) {
+					int v = baseIndex + 2 * (i - 1);
+					triB.Add(v); triB.Add(v + 1); triB.Add(v + 2);
+					triB.Add(v + 1); triB.Add(v + 3); triB.Add(v + 2);
+				}
+			}
+			if (Theme.BandEdges) {
+				for (int i = 0; i < strip.Count; i++) stripAlpha.Add(fade);
+				AddStrip(EdgeHalf, Lighten(c), false, 0f, false);
+			}
 		}
 
 		void Strand(Run run, Vector3[] pts, int a, int b, Color32 c, byte fade, float k)

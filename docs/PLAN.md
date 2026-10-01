@@ -299,7 +299,9 @@ others.
     on a second arcade recording, Thrash Beat HARD): a BEAT is a train of its
     marks every 0.55 units from the rider to its end, no band; a SCRATCH two
     thin strands wound round the rail (radius 0.2, a turn per 1.2 units)
-    trading brightness on the beat; every run keeps its band / strands /
+    trading brightness on the beat; a SLIDE HOLD a flat panel from the rail
+    2.75 units sideways in its arrow's direction, added over the field and
+    brightest on the beat; every run keeps its band / panel / strands /
     train and an end marker (a HOLD's and SCRATCH's disc, a DUAL HOLD's gear,
     a SLIDE HOLD's ring and arrow) to its end, held, let go or missed, and
     its head goes when the run starts. Fixed: a run that began over 1.5 s
