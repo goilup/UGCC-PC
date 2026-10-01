@@ -1,7 +1,8 @@
 /*
- * gz.h -- gzip (RFC 1952) / raw deflate (RFC 1951) decoding for the native
- * readers: Wai Wai Party ships its charts as .dat.gz.  Self-contained (no
- * zlib); correctness over speed -- the inputs are charts of a few hundred KB.
+ * gz.h -- gzip (RFC 1952) / raw deflate (RFC 1951): decoding for the native
+ * readers, encoding for the chart writer (Wai Wai Party ships its charts as
+ * .dat.gz).  Self-contained (no zlib); correctness over speed -- the inputs
+ * are charts of a few hundred KB.
  */
 #ifndef UGCC_GZ_H
 #define UGCC_GZ_H
@@ -16,5 +17,9 @@ bool gz_is_gzip(const u8* data, size_t size);
  * checked.  Returns NULL on success, else a short static reason (*out is
  * then NULL). */
 const char* gz_gunzip(const u8* data, size_t size, u8** out, size_t* out_size, size_t max_out);
+
+/* Compress data into one gzip member (fixed-code deflate over an LZ77 search) in a new malloc block.
+ * Returns NULL on success, else a short static reason (*out is then NULL). */
+const char* gz_gzip(const u8* data, size_t size, u8** out, size_t* out_size);
 
 #endif /* UGCC_GZ_H */

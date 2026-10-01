@@ -44,13 +44,16 @@ if ($Opus -or -not (Test-Path $opusLib)) {
 # ---- the core -------------------------------------------------------------------
 $src = Join-Path $PSScriptRoot 'src'
 $files = 'chart.c', 'judge.c', 'score.c', 'render_project.c', 'config.c', 'input_sides.c',
-	'gz.c', 'ufile.c', 'src_chart.c', 'gamedir.c', 'texdec.c', 'media.c', 'stage.c', 'items.c', 'rules.c', 'ugcc_api.c' |
+	'gz.c', 'ufile.c', 'src_chart.c', 'gamedir.c', 'texdec.c', 'media.c', 'stage.c', 'items.c', 'rules.c', 'datfile.c', 'ugcc_api.c' |
 	ForEach-Object { Join-Path $src $_ }
 [string[]]$warn = @('-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-missing-field-initializers', '-Wno-sign-compare', '-D_CRT_SECURE_NO_WARNINGS', '-D_CRT_NONSTDC_NO_WARNINGS')
 & $clang -std=c11 @opt @warn "-I$src" ('-I' + (Join-Path $opusSrc 'include')) -shared -o (Join-Path $out 'ugcc_core.dll') @files $opusLib
 if ($LASTEXITCODE) { throw 'ugcc_core.dll failed' }
 & $clang -std=c11 @opt @warn (Join-Path $PSScriptRoot 'tests\core_test.c') (Join-Path $out 'ugcc_core.lib') -o (Join-Path $out 'core_test.exe')
 if ($LASTEXITCODE) { throw 'core_test.exe failed' }
+# the chart writer's round trip over a game's charts (tests/dat_roundtrip.c)
+& $clang -std=c11 @opt @warn (Join-Path $PSScriptRoot 'tests\dat_roundtrip.c') (Join-Path $src 'datfile.c') (Join-Path $src 'gz.c') (Join-Path $src 'ufile.c') -o (Join-Path $out 'dat_roundtrip.exe')
+if ($LASTEXITCODE) { throw 'dat_roundtrip.exe failed' }
 $plug = Join-Path $root 'unity\Assets\Plugins\x86_64'
 if (Test-Path (Join-Path $root 'unity\Assets')) {
 	New-Item -ItemType Directory -Force $plug | Out-Null

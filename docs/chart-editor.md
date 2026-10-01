@@ -496,6 +496,17 @@ nothing forces the order.
 E0 comes first because everything rests on it and the corpus can prove it
 without hardware.
 
+**E0 is done** (`core/src/datfile.c`, proved by `build/dat_roundtrip.exe <folder>...`):
+every distinct chart, `_ext` and `_clip` file of Wai Wai Party (4,280 / 1,287 / 832),
+GC1EX (878 / 289 / 345) and GC4 MAX (2,624 / 1,549 / 1,121) reads into the model and
+writes back byte-identical, and Wai Wai Party's 6,399 gzipped files compress again and
+read back. Only section 7 (52 arcade charts, 7 Wai Wai Party ones) is still kept as
+bytes; nothing else is. Found on the way: every sidecar ends with one 0 byte (an end
+tag), and every tag 3 block states its size as 4 n + 1 for its 4 + n bytes; one GC4
+chart's own name ends in `_ext` (`SW_marianne_hard_ext`), so a file is a sidecar only
+when its chart is beside it. Our gzip is one fixed-code block, about 130 % of the
+shipped size; a dynamic-code block would close that if it ever matters.
+
 ## 14. Open questions
 
 - New song ids on real hardware (saves, unlocks), and whether a missing

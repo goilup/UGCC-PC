@@ -299,3 +299,141 @@ const char* gz_gunzip(const u8* data, size_t size, u8** out, size_t* out_size, s
 	*out_size = s.out_len;
 	return NULL;
 }
+
+/* ---- deflate: writing ------------------------------------------------------------
+ * One block of fixed Huffman codes (RFC 1951 3.2.6) over a greedy LZ77 search
+ * with hash chains: no tables to send, any inflater reads it, and charts shrink
+ * to about what the games' own .dat.gz files are. */
+
+#define GZ_WSIZE 32768
+#define GZ_HBITS 15
+#define GZ_CHAIN 128
+
+typedef struct {
+	u8*    b;
+	size_t n, cap;
+	u32    bits;
+	int    nbits;
+	bool   oom;
+} Defl;
+
+static void d_byte(Defl* d, u8 v)
+{
+	if (d->oom) return;
+	if (d->n == d->cap) {
+		size_t cap = d->cap ? d->cap * 2 : 65536;
+		u8* nb = (u8*)realloc(d->b, cap);
+		if (!nb) { d->oom = true; return; }
+		d->b = nb;
+		d->cap = cap;
+	}
+	d->b[d->n++] = v;
+}
+
+/* n bits of v, least significant first */
+static void d_bits(Defl* d, u32 v, int n)
+{
+	d->bits |= v << d->nbits;
+	d->nbits += n;
+	while (d->nbits >= 8) { d_byte(d, (u8)d->bits); d->bits >>= 8; d->nbits -= 8; }
+}
+
+/* a Huffman code goes out most significant bit first */
+static u32 d_rev(u32 code, int len)
+{
+	u32 r = 0;
+	int i;
+	for (i = 0; i < len; i++) { r = (r << 1) | (code & 1); code >>= 1; }
+	return r;
+}
+
+/* a literal/length symbol in the fixed code */
+static void d_sym(Defl* d, int sym)
+{
+	if (sym < 144) d_bits(d, d_rev(0x30 + sym, 8), 8);
+	else if (sym < 256) d_bits(d, d_rev(0x190 + sym - 144, 9), 9);
+	else if (sym < 280) d_bits(d, d_rev(sym - 256, 7), 7);
+	else d_bits(d, d_rev(0xc0 + sym - 280, 8), 8);
+}
+
+static void d_match(Defl* d, int len, int dist)
+{
+	int i = 28, j = 29;
+	while (i > 0 && k_lbase[i] > len) i--;
+	d_sym(d, 257 + i);
+	if (k_lext[i]) d_bits(d, (u32)(len - k_lbase[i]), k_lext[i]);
+	while (j > 0 && k_dbase[j] > dist) j--;
+	d_bits(d, d_rev((u32)j, 5), 5);
+	if (k_dext[j]) d_bits(d, (u32)(dist - k_dbase[j]), k_dext[j]);
+}
+
+static u32 d_hash(const u8* p) { return (((u32)p[0] << 10) ^ ((u32)p[1] << 5) ^ p[2]) & ((1u << GZ_HBITS) - 1); }
+
+const char* gz_gzip(const u8* data, size_t size, u8** out, size_t* out_size)
+{
+	static const u8 head_bytes[10] = { 0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff };
+	Defl d;
+	int *head, *prev;
+	size_t i = 0, k;
+	u32 crc;
+	*out = NULL;
+	*out_size = 0;
+	if (size > 0x7fffffffu) return "too large to compress";
+	memset(&d, 0, sizeof d);
+	head = (int*)malloc(sizeof(int) << GZ_HBITS);
+	prev = (int*)malloc(sizeof(int) * GZ_WSIZE);
+	if (!head || !prev) { free(head); free(prev); return "out of memory"; }
+	for (k = 0; k < ((size_t)1 << GZ_HBITS); k++) head[k] = -1;
+	for (k = 0; k < 10; k++) d_byte(&d, head_bytes[k]);
+	d_bits(&d, 1, 1);                                       /* the last block */
+	d_bits(&d, 1, 2);                                       /* fixed codes */
+	while (i < size) {
+		int best = 0, dist = 0;
+		if (i + 3 <= size) {
+			u32 h = d_hash(data + i);
+			int p = head[h], chain = GZ_CHAIN;
+			size_t maxlen = size - i < 258 ? size - i : 258;
+			while (p >= 0 && (size_t)p < i && i - (size_t)p <= GZ_WSIZE && chain-- > 0) {
+				const u8 *a = data + p, *b = data + i;
+				if (a[best] == b[best] && a[0] == b[0]) {
+					size_t l = 0;
+					while (l < maxlen && a[l] == b[l]) l++;
+					if ((int)l > best) {
+						best = (int)l;
+						dist = (int)(i - (size_t)p);
+						if (l == maxlen) break;
+					}
+				}
+				p = prev[(size_t)p & (GZ_WSIZE - 1)];
+			}
+			prev[i & (GZ_WSIZE - 1)] = head[h];
+			head[h] = (int)i;
+		}
+		if (best >= 3) {
+			d_match(&d, best, dist);
+			for (k = 1; k < (size_t)best; k++) {
+				size_t q = i + k;
+				if (q + 3 <= size) {
+					u32 h = d_hash(data + q);
+					prev[q & (GZ_WSIZE - 1)] = head[h];
+					head[h] = (int)q;
+				}
+			}
+			i += (size_t)best;
+		} else {
+			d_sym(&d, data[i]);
+			i++;
+		}
+	}
+	d_sym(&d, 256);                                         /* end of block */
+	if (d.nbits) d_bits(&d, 0, 8 - d.nbits);
+	free(head);
+	free(prev);
+	crc = crc32_of(data, size);
+	for (k = 0; k < 4; k++) d_byte(&d, (u8)(crc >> (8 * k)));
+	for (k = 0; k < 4; k++) d_byte(&d, (u8)((u32)size >> (8 * k)));
+	if (d.oom) { free(d.b); return "out of memory"; }
+	*out = d.b;
+	*out_size = d.n;
+	return NULL;
+}
