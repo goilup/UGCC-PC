@@ -696,7 +696,8 @@ static void skins_free(GameDir* g)
 	for (i = 0; i < GD_MAX_SKINS; i++) {
 		free(g->skin_name[i]);
 		free(g->skin_sheet[i]);
-		g->skin_name[i] = g->skin_sheet[i] = NULL;
+		free(g->skin_key[i]);
+		g->skin_name[i] = g->skin_sheet[i] = g->skin_key[i] = NULL;
 	}
 	g->skin_count = 0;
 }
@@ -712,8 +713,8 @@ static bool skins_parse(GameDir* g, const u8* b, size_t n, bool wwp)
 	count = rd_u16(&r);
 	for (i = 0; i < count; i++) {
 		u32 id = rd_u32(&r);
-		char *name, *dir, rel[300], path[1400];
-		free(rd_str(&r));                                 /* key */
+		char *name, *dir, *key, rel[300], path[1400];
+		key = rd_str(&r);                                 /* key: the icon's name (2d_boost/skin/<key>) */
 		name = rd_str(&r);
 		if (wwp) free(rd_str(&r));                        /* the name again */
 		dir = rd_str(&r);
@@ -721,8 +722,9 @@ static bool skins_parse(GameDir* g, const u8* b, size_t n, bool wwp)
 		if (wwp) rd_u16(&r);
 		free(rd_str(&r));
 		free(rd_str(&r));
-		if (r.bad || id >= GD_MAX_SKINS || g->skin_name[id]) { free(name); free(dir); skins_free(g); return false; }
+		if (r.bad || id >= GD_MAX_SKINS || g->skin_name[id]) { free(key); free(name); free(dir); skins_free(g); return false; }
 		g->skin_name[id] = name;
+		g->skin_key[id] = key;
 		path[0] = '\0';
 		if (dir[0] && strlen(dir) < 200) {
 			snprintf(rel, sizeof rel, "skin/%s/img.dat", dir);

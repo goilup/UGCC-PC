@@ -627,7 +627,7 @@ const char* ugcc_game_fx_skin(const UgccGame* g, int32_t id, int32_t which)
 {
 	const char* v;
 	if (!g || id < 0 || id >= (int32_t)g->d.skin_count) return "";
-	v = which == 0 ? g->d.skin_name[id] : which == 1 ? g->d.skin_sheet[id] : NULL;
+	v = which == 0 ? g->d.skin_name[id] : which == 1 ? g->d.skin_sheet[id] : which == 2 ? g->d.skin_key[id] : NULL;
 	return v ? v : "";
 }
 

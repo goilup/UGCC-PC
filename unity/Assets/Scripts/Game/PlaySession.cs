@@ -131,7 +131,8 @@ namespace Ugcc
 			source.clip = clip;
 			source.volume = st.musicVolume;
 			source.loop = false;
-			Hits = new HitSounds(host, game, song, slot, st.hitVolume, (HitSounds.Mode)Mathf.Clamp(st.hitSounds, 0, 2), st.seSet, Notes, Duals, endMs, Chart.BpmAt, Mods.AutoSe, Mods.AutoAdlibSe);
+			Hits = new HitSounds(host, game, song, slot, st.hitVolume, (HitSounds.Mode)Mathf.Clamp(st.hitSounds, 0, 3), st.seSet, SoundPack.Find(st.soundPack),
+			                     Notes, Duals, endMs, Chart.BpmAt, Mods.AutoSe, Mods.AutoAdlibSe);
 			Clock.LatencySeconds = SongClock.DeviceLatency() + st.audioOffsetMs / 1000.0;
 			Clock.Begin(source, LeadSeconds);
 			Hits.Schedule(Clock.StartDsp, 0.0);

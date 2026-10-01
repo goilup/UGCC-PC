@@ -21,7 +21,7 @@ namespace Ugcc
 	{
 		public sealed class Set
 		{
-			public string Name, Adlib, RTap, LTap;
+			public string Key, Name, Adlib, RTap, LTap;       // Key: se0000 ... (its icon, 2d_boost/se/<key>)
 		}
 
 		static Game cachedFor;
@@ -53,11 +53,11 @@ namespace Ugcc
 			p = 2;
 			for (int i = 0; i < count && p < b.Length; i++) {
 				p += 4;                                    // id
-				str();                                     // key (se0000 ...)
+				string key = str();                        // se0000 ...: its icon's name
 				string name = str();
 				str();                                     // the name in two lines
 				str();
-				Set s = new Set { Name = name, Adlib = str(), RTap = str(), LTap = str() };
+				Set s = new Set { Key = key, Name = name, Adlib = str(), RTap = str(), LTap = str() };
 				u8();
 				str();                                     // the descriptions
 				str();

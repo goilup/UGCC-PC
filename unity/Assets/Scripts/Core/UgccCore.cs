@@ -495,6 +495,8 @@ namespace Ugcc.Core
 		public string FxSkinName(int id) { return Native.Utf8(Native.ugcc_game_fx_skin(h, id, 0)); }
 		/// <summary>An effect skin's sprite sheet (skin/&lt;dir&gt;/img.dat), or "".</summary>
 		public string FxSkinSheet(int id) { return Native.Utf8(Native.ugcc_game_fx_skin(h, id, 1)); }
+		/// <summary>An effect skin's key (basic ...: its icon is 2d_boost/skin/&lt;key&gt;), or "".</summary>
+		public string FxSkinKey(int id) { return Native.Utf8(Native.ugcc_game_fx_skin(h, id, 2)); }
 
 		/// <summary>The chart in `slot` (style * 4 + difficulty); play it at difficulty slot &amp; 3.</summary>
 		public Chart LoadChart(Song s, int slot)

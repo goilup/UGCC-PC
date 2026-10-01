@@ -54,8 +54,12 @@ the arcade does it. Over it (SELECT MODE's SOUND tab, or Options -> Audio ->
 the ad-lib's sound, and a tap's when a press hits no mark; or the skin's
 (UGCC's are synthesized, free to ship: a kick, a tom, a tick and a bell
 modelled on the arcade's tracks, rendered per chart and muted with the hit
-track); or none. Wai Wai Party's data plays its sound sets (each song's own,
-or one of the eight), its free taps included, or the skin's, or none.
+track); or a **sound pack** -- a folder of sounds with a name and an icon
+that anyone can make ([docs/sound-packs.md](docs/sound-packs.md)); or none.
+Wai Wai Party's data plays its sound sets (each song's own, or one of the
+eight), its free taps included, or the skin's, a pack, or none. Every
+choice on SELECT MODE's ITEM, SKIN and SOUND tabs shows its icon -- the
+game's own where it has one, a pack's `icon.png`, else one UGCC draws.
 
 The hit effects are the chart's own: each mark names the effect it plays
 (most a single burst, some a ring or a line of copies, some none), a miss

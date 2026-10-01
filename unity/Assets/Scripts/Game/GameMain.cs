@@ -113,6 +113,7 @@ namespace Ugcc
 		bool atRandom;                                         // -random: SELECT MUSIC's RANDOM instead of -song's pick
 		InputSelfTest inputTest;                               // -inputtest: the controls checked on a virtual pad first
 		bool atMash;                                           // -mash: no autoplay, a virtual pad tapping both sides through the play
+		string atExportSounds;                                 // -exportsounds NAME: write the built-in sounds out as a pack, then quit
 		Gamepad mashPad;
 		double mashNext;
 		int mashStep;
@@ -148,6 +149,8 @@ namespace Ugcc
 				else if (a == "-hitsounds") int.TryParse(next, out st.hitSounds);
 				else if (a == "-seset") int.TryParse(next, out st.seSet);
 				else if (a == "-mash") atMash = true;
+				else if (a == "-soundpack") { st.hitSounds = 3; st.soundPack = next; }
+				else if (a == "-exportsounds") atExportSounds = next;
 				else if (a == "-skin") atSkin = next;
 				else if (a == "-exportskin") atExportSkin = next;
 				else if (a == "-effects") st.hitEffects = next == "skin" ? 1 : next == "none" ? 2 : 0;
@@ -162,6 +165,12 @@ namespace Ugcc
 				}
 			}
 			rec.Persist = persist;
+			if (atExportSounds != null) {
+				Debug.Log("[sounds] wrote the built-in sounds as a pack to " + SoundPack.Export(atExportSounds));
+				enabled = false;
+				Application.Quit();
+				return;
+			}
 			if (atExportSkin != null) {
 				Debug.Log("[skin] exported the built-in look to " + Skin.Export(atExportSkin));
 				enabled = false;                                   // nothing else is set up: no frame runs
@@ -405,9 +414,23 @@ namespace Ugcc
 
 		ControlsPage controlsPage;
 
-		/// <summary>The options' hit sounds: over the arcade's hit track, the game's own set, the skin's, none.</summary>
+		/// <summary>Options -> Hit sounds, a step: the game's own, the skin's, each sound pack, none.</summary>
+		void StepHitSounds(int d)
+		{
+			List<SoundPack> packs = SoundPack.All();
+			int n = 3 + packs.Count, at;
+			if (st.hitSounds == 3) { int i = packs.FindIndex(p => string.Equals(p.Name, st.soundPack, StringComparison.OrdinalIgnoreCase)); at = i >= 0 ? 2 + i : 1; }
+			else at = st.hitSounds == 2 ? n - 1 : st.hitSounds;
+			at = ((at + d) % n + n) % n;
+			if (at == 0 || at == 1) st.hitSounds = at;
+			else if (at == n - 1) st.hitSounds = 2;
+			else { st.hitSounds = 3; st.soundPack = packs[at - 2].Name; }
+		}
+
+		/// <summary>The options' hit sounds: over the arcade's hit track, the game's own set, the skin's, a pack, none.</summary>
 		string HitSoundsLabel()
 		{
+			if (st.hitSounds == 3) return SoundPack.Find(st.soundPack) != null ? "the sound pack " + st.soundPack : "the skin's (the pack " + st.soundPack + " is not there)";
 			if (st.hitSounds == 1) return "the skin's (" + Skin.Current.Name + ")";
 			if (st.hitSounds == 2) return game != null && game.Info.Kind != GameKind.WaiWaiParty ? "none (the hit track only)" : "none";
 			List<ArcadeSets.Set> sets = ArcadeSets.Of(game);
@@ -428,7 +451,23 @@ namespace Ugcc
 				m.Items.Add(MenuRow.Choice("Master volume", () => Pct(st.masterVolume), d => { st.masterVolume = Step(st.masterVolume, d); ApplyVolume(); }));
 				m.Items.Add(MenuRow.Choice("Music volume", () => Pct(st.musicVolume), d => { st.musicVolume = Step(st.musicVolume, d); ApplyVolume(); }));
 				m.Items.Add(MenuRow.Choice("Hit sound volume", () => Pct(st.hitVolume), d => { st.hitVolume = Step(st.hitVolume, d); ApplyVolume(); }));
-				m.Items.Add(MenuRow.Choice("Hit sounds", HitSoundsLabel, d => st.hitSounds = ((st.hitSounds + d) % 3 + 3) % 3));
+				m.Items.Add(MenuRow.Choice("Hit sounds", HitSoundsLabel, StepHitSounds));
+				m.Items.Add(MenuRow.Act("Write the built-in sounds out as a sound pack", () => {
+					string name = "My sounds";
+					for (int k = 2; SoundPack.Find(name) != null; k++) name = "My sounds " + k;
+					try {
+						string dir = SoundPack.Export(name);
+						options.Hint = "Written to " + dir + " -- change its sounds and icon.png, then pick it on SOUND.";
+					} catch (Exception e) {
+						options.Hint = "Could not write the pack: " + e.Message;
+					}
+				}));
+				m.Items.Add(MenuRow.Act("Open the sound packs folder", () => {
+					string d = SoundPack.Roots[0];
+					try { Directory.CreateDirectory(d); } catch (Exception) { d = SoundPack.Roots[1]; Directory.CreateDirectory(d); }
+					SoundPack.Refresh();
+					Application.OpenURL("file:///" + d.Replace('\\', '/'));
+				}));
 				m.Items.Add(MenuRow.Choice("Audio offset", () => st.audioOffsetMs + " ms  (+ = the music is heard later)",
 					d => st.audioOffsetMs = Mathf.Clamp(st.audioOffsetMs + d, -500, 500)));
 				m.Items.Add(MenuRow.Choice("Judge offset", () => st.judgeOffsetMs + " ms  (+ = presses judged later)",
@@ -1099,8 +1138,10 @@ namespace Ugcc
 					if (atFrame == 96) Shot("01b_item.png");
 					if (atFrame == 97) mode.ShowTab(3);
 					if (atFrame == 100) Shot("01c_sound.png");
-					if (atFrame == 102) mode.ShowTab(0);
-					if (atFrame == 104) mode.Start(mode.Slot);
+					if (atFrame == 101) mode.ShowTab(2);
+					if (atFrame == 104) Shot("01d_skin.png");
+					if (atFrame == 106) mode.ShowTab(0);
+					if (atFrame == 108) mode.Start(mode.Slot);
 				} else if (state == State.Groove) {
 					if (StateTime >= 0.6f && !atShot.Contains("groove")) { atShot.Add("groove"); Shot("02_groove.png"); }
 				} else if (state == State.HowTo) {

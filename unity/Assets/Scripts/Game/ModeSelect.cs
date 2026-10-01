@@ -32,7 +32,15 @@ namespace Ugcc
 		// the tabs: 0 DIFFICULTY, then the lists
 		static readonly string[] TabNames = { "DIFFICULTY", "ITEM", "SKIN", "SOUND" };
 		int tab;
-		struct Choice { public string Name, Note; public Action Pick; public Func<bool> Chosen; public bool Toggle; public bool Header; }
+		struct Choice
+		{
+			public string Name, Note;
+			public Action Pick;
+			public Func<bool> Chosen;
+			public bool Toggle, Header;
+			public Func<Texture2D> Icon;     // the game's (or a pack's) icon; null, or returning null: UGCC's badge
+			public string Glyph;             // the badge's letters (else the name's initials)
+		}
 		readonly List<Choice> choices = new List<Choice>();
 		int choice;
 		float listScroll;
@@ -67,30 +75,32 @@ namespace Ugcc
 				foreach (int id in PlayItems.Slots(game)) {
 					int k = id;
 					if (k == PlayItems.Slot(game, st)) choice = choices.Count;
-					choices.Add(new Choice { Name = PlayItems.Name(k), Note = PlayItems.Note(k), Pick = () => st.item = k, Chosen = () => PlayItems.Slot(game, st) == k });
+					choices.Add(new Choice { Name = PlayItems.Name(k), Note = PlayItems.Note(k), Pick = () => st.item = k, Chosen = () => PlayItems.Slot(game, st) == k,
+					                         Icon = () => Icons.Item(game, PlayItems.Keys[k]), Glyph = k == PlayItems.None ? "—" : null });
 				}
 				int[] toggles = PlayItems.Toggles(game);
 				if (toggles.Length > 0) choices.Add(new Choice { Name = "ON / OFF", Note = "as many as you like, with the item", Header = true });
 				foreach (int id in toggles) {
 					int k = id;
 					choices.Add(new Choice { Name = PlayItems.Name(k), Note = PlayItems.Note(k), Toggle = true, Pick = () => PlayItems.Toggle(st, k),
-					                         Chosen = () => (PlayItems.ToggleMask(game, st) & (1 << k)) != 0 });
+					                         Chosen = () => (PlayItems.ToggleMask(game, st) & (1 << k)) != 0, Icon = () => Icons.Item(game, PlayItems.Keys[k]) });
 				}
 			} else if (tab == 2) {
 				int n = Math.Max(1, game.Info.FxSkinCount);
 				string own = game.FxSkinName(song.Info.FxSkin);
 				choices.Add(new Choice { Name = "DEFAULT", Note = "each song's own" + (own.Length > 0 ? ": " + own : ""), Pick = () => { st.hitEffects = 0; st.fxSkin = 0; },
-				                         Chosen = () => st.hitEffects == 0 && st.fxSkin <= 0 });
+				                         Chosen = () => st.hitEffects == 0 && st.fxSkin <= 0, Icon = () => Icons.FxSkin(game, song.Info.FxSkin), Glyph = "★" });
 				for (int k = 1; k < n; k++) {
 					int id = k;
 					if (st.hitEffects == 0 && st.fxSkin == id) choice = choices.Count;
 					choices.Add(new Choice { Name = game.FxSkinName(id), Note = "the game's pictures", Pick = () => { st.hitEffects = 0; st.fxSkin = id; },
-					                         Chosen = () => st.hitEffects == 0 && st.fxSkin == id });
+					                         Chosen = () => st.hitEffects == 0 && st.fxSkin == id, Icon = () => Icons.FxSkin(game, id) });
 				}
 				if (st.hitEffects == 1) choice = choices.Count;
-				choices.Add(new Choice { Name = "SKIN", Note = "the skin's: " + Skin.Current.Name, Pick = () => st.hitEffects = 1, Chosen = () => st.hitEffects == 1 });
+				choices.Add(new Choice { Name = "SKIN", Note = "the skin's: " + Skin.Current.Name, Pick = () => st.hitEffects = 1, Chosen = () => st.hitEffects == 1, Glyph = "✦" });
 				if (st.hitEffects == 2) choice = choices.Count;
-				choices.Add(new Choice { Name = "NONE", Note = "no hit effects", Pick = () => st.hitEffects = 2, Chosen = () => st.hitEffects == 2 });
+				choices.Add(new Choice { Name = "NONE", Note = "no hit effects", Pick = () => st.hitEffects = 2, Chosen = () => st.hitEffects == 2,
+				                         Icon = () => Icons.FromGame(game, "2d_boost/skin/none"), Glyph = "∅" });
 			} else if (tab == 3) {
 				bool wwp = game.Info.Kind == GameKind.WaiWaiParty;
 				List<ArcadeSets.Set> arcade = ArcadeSets.Of(game);
@@ -102,25 +112,36 @@ namespace Ugcc
 						if (st.hitSounds == 0 && Mathf.Clamp(st.seSet, 0, arcade.Count - 1) == id) choice = choices.Count;
 						choices.Add(new Choice { Name = arcade[k].Name.ToUpperInvariant(), Note = "the arcade's tap sounds" + (k == 0 ? " (the default)" : ""),
 						                         Pick = () => { st.hitSounds = 0; st.seSet = id; },
-						                         Chosen = () => st.hitSounds == 0 && Mathf.Clamp(st.seSet, 0, arcade.Count - 1) == id });
+						                         Chosen = () => st.hitSounds == 0 && Mathf.Clamp(st.seSet, 0, arcade.Count - 1) == id,
+						                         Icon = () => Icons.SoundSet(game, arcade[id].Key) });
 					}
 				} else {
 					string own = wwp && song.Info.SeSet >= 1 && song.Info.SeSet <= HitSounds.SetNames.Length ? HitSounds.SetNames[song.Info.SeSet - 1] : "";
 					choices.Add(new Choice { Name = "DEFAULT", Note = wwp ? "each song's own" + (own.Length > 0 ? ": " + own : "") : "the song's hit track", Pick = () => { st.hitSounds = 0; st.seSet = 0; },
-					                         Chosen = () => st.hitSounds == 0 && (!wwp || st.seSet <= 0) });
+					                         Chosen = () => st.hitSounds == 0 && (!wwp || st.seSet <= 0), Icon = () => Icons.SoundSet(game, "se0000"), Glyph = "★" });
 				}
 				if (wwp) {
 					for (int k = 1; k <= HitSounds.SetNames.Length; k++) {
 						int id = k;
 						if (st.hitSounds == 0 && st.seSet == id) choice = choices.Count;
 						choices.Add(new Choice { Name = HitSounds.SetNames[id - 1], Note = "the game's sound set", Pick = () => { st.hitSounds = 0; st.seSet = id; },
-						                         Chosen = () => st.hitSounds == 0 && st.seSet == id });
+						                         Chosen = () => st.hitSounds == 0 && st.seSet == id, Icon = () => Icons.SoundSet(game, "se" + id.ToString("0000")) });
 					}
 				}
 				if (st.hitSounds == 1) choice = choices.Count;
-				choices.Add(new Choice { Name = "SKIN", Note = "the skin's: " + Skin.Current.Name + (wwp ? "" : ", with the hit track"), Pick = () => st.hitSounds = 1, Chosen = () => st.hitSounds == 1 });
+				choices.Add(new Choice { Name = "SKIN", Note = "the skin's: " + Skin.Current.Name + (wwp ? "" : ", with the hit track"), Pick = () => st.hitSounds = 1, Chosen = () => st.hitSounds == 1,
+				                         Glyph = "♪" });
+				// the sound packs (SoundPacks/: anyone's), each with its icon
+				foreach (SoundPack pk in SoundPack.All()) {
+					SoundPack p = pk;
+					if (st.hitSounds == 3 && string.Equals(st.soundPack, p.Name, StringComparison.OrdinalIgnoreCase)) choice = choices.Count;
+					choices.Add(new Choice { Name = p.Name.ToUpperInvariant(), Note = "a sound pack" + (p.Author.Length > 0 ? " by " + p.Author : "") + (wwp ? "" : ", with the hit track"),
+					                         Pick = () => { st.hitSounds = 3; st.soundPack = p.Name; },
+					                         Chosen = () => st.hitSounds == 3 && string.Equals(st.soundPack, p.Name, StringComparison.OrdinalIgnoreCase),
+					                         Icon = () => p.Icon });
+				}
 				if (st.hitSounds == 2) choice = choices.Count;
-				choices.Add(new Choice { Name = "NONE", Note = wwp ? "no hit sounds" : "the hit track only", Pick = () => st.hitSounds = 2, Chosen = () => st.hitSounds == 2 });
+				choices.Add(new Choice { Name = "NONE", Note = wwp ? "no hit sounds" : "the hit track only", Pick = () => st.hitSounds = 2, Chosen = () => st.hitSounds == 2, Glyph = "∅" });
 			}
 		}
 
@@ -153,6 +174,7 @@ namespace Ugcc
 			default:
 				if (st.hitSounds == 1) return "SKIN";
 				if (st.hitSounds == 2) return "NONE";
+				if (st.hitSounds == 3) return st.soundPack.ToUpperInvariant();
 				List<ArcadeSets.Set> arcade = ArcadeSets.Of(game);
 				if (arcade.Count > 0) return arcade[Mathf.Clamp(st.seSet, 0, arcade.Count - 1)].Name.ToUpperInvariant();
 				return st.seSet >= 1 && st.seSet <= HitSounds.SetNames.Length && game.Info.Kind == GameKind.WaiWaiParty ? HitSounds.SetNames[st.seSet - 1] : "DEFAULT";
@@ -332,7 +354,13 @@ namespace Ugcc
 					Ui.Ring(new Vector2(mk.x + 20 * u, r.center.y), 11 * u, 2.5f * u, Theme.RowText);
 					if (chosen) Ui.Disc(new Vector2(mk.x + 20 * u, r.center.y), 6.5f * u, Theme.RowText);
 				}
-				float nx = mk.xMax + 6 * u, nw = r.width * 0.3f;
+				// the icon: the game's, a pack's, or UGCC's badge
+				float isz = r.height - 8 * u;
+				Rect ic = new Rect(mk.xMax - 2 * u, r.y + 4 * u, isz, isz);
+				Texture2D tex = c.Icon != null ? c.Icon() : null;
+				string glyph = c.Glyph ?? Icons.Initials(c.Name);
+				Icons.DrawOr(ic, tex, glyph, c.Name == "NONE" || c.Glyph == "—" ? new Color(0.55f, 0.53f, 0.58f) : Icons.ColorFor(c.Name), u);
+				float nx = ic.xMax + 10 * u, nw = r.width * 0.3f;
 				Ui.Fit(new Rect(nx, r.y, nw - 10 * u, r.height), c.Name, 26 * u, Theme.RowText, TextAnchor.MiddleLeft, true, 1.5f * u, Theme.RowTextRim);
 				Ui.Fit(new Rect(nx + nw, r.y, r.xMax - nx - nw - 16 * u, r.height), c.Note, 19 * u, on ? Ui.Ink : Theme.TextDim, TextAnchor.MiddleLeft);
 				if (GUI.Button(r, GUIContent.none, GUIStyle.none)) { if (on) c.Pick(); else choice = k; }

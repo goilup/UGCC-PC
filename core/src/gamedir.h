@@ -67,6 +67,7 @@ typedef struct {
 	GameRules rules;          /* UGCC: the game's own judge rules (its system.cfg; rules.h) */
 	char*   skin_name[GD_MAX_SKINS];   /* NULL for an id the file does not have */
 	char*   skin_sheet[GD_MAX_SKINS];  /* skin/<dir>/img.dat's path, "" when it is not there */
+	char*   skin_key[GD_MAX_SKINS];    /* its key (basic ...: its icon's name in 2d_boost/skin) */
 } GameDir;
 
 /* Detect and read.  NULL on success, else a reason; `g` is then empty. */

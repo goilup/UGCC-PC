@@ -28,7 +28,7 @@ namespace Ugcc
 		static int voiceRate;
 
 		/// <summary>After a skin change: the voices are made again on the next use.</summary>
-		public static void Reset() { voices = null; }
+		public static void Reset() { voices = null; packVoices = null; packFor = null; }
 
 		/// <summary>A voice at `rate`: the skin's WAV when it has one, else the synthesized one.</summary>
 		public static float[] Get(Voice v, int rate)
@@ -46,6 +46,49 @@ namespace Ugcc
 				}
 			}
 			return voices[(int)v];
+		}
+
+		// a sound pack's voices (SoundPacks.cs): its WAV, else UGCC's built-in one
+		static SoundPack packFor;
+		static int packRate;
+		static float[][] packVoices;
+
+		/// <summary>A voice at `rate` from `pack` (null: the skin's, Get above).</summary>
+		public static float[] Get(Voice v, int rate, SoundPack pack)
+		{
+			if (pack == null) return Get(v, rate);
+			if (packFor != pack || packRate != rate || packVoices == null) {
+				packFor = pack;
+				packRate = rate;
+				packVoices = new float[(int)Voice.Count][];
+				for (int i = 0; i < (int)Voice.Count; i++) packVoices[i] = pack.Sound(FileNames[i] + ".wav", rate) ?? Synth((Voice)i, rate);
+			}
+			return packVoices[(int)v];
+		}
+
+		/// <summary>UGCC's free taps (a press that hits no mark): a soft click, the left one lower.</summary>
+		public static float[] Tap(int rate, bool right)
+		{
+			noiseState = right ? 0x7a11u : 0x7a12u;
+			float[] o = new float[(int)(0.12f * rate)];
+			double p = 0;
+			float prev = 0f, f0 = right ? 2600f : 1900f;
+			for (int i = 0; i < o.Length; i++) {
+				float t = i / (float)rate;
+				float n = Noise(), hp = n - prev;
+				prev = n;
+				p += 2 * Math.PI * f0 / rate;
+				o[i] = hp * Mathf.Exp(-t / 0.008f) * 0.18f + (float)Math.Sin(p) * Mathf.Exp(-t / 0.03f) * 0.12f;
+			}
+			return o;
+		}
+
+		/// <summary>UGCC's taps as tap_left.wav / tap_right.wav (a sound pack's template).</summary>
+		public static void ExportTaps(string dir)
+		{
+			const int rate = 48000;
+			Wav.Write(Path.Combine(dir, "tap_left.wav"), Tap(rate, false), rate);
+			Wav.Write(Path.Combine(dir, "tap_right.wav"), Tap(rate, true), rate);
 		}
 
 		/// <summary>The built-in (synthesized) voices as WAVs, a skin's starting point.</summary>
@@ -229,24 +272,26 @@ namespace Ugcc
 		// ---- a chart's track ------------------------------------------------------------------------
 
 		/// <summary>The hit track of a chart: each mark's sound at its time (AD-LIBs left out: theirs
-		/// is a one-shot), sustained marks with their voice looped over the run; `bpmAt` for the beat.</summary>
-		public static AudioClip RenderTrack(Note[] notes, Note[] duals, int endMs, int rate, Func<int, int> bpmAt)
+		/// is a one-shot), sustained marks with their voice looped over the run; `bpmAt` for the beat;
+		/// the voices the skin's, or `pack`'s.</summary>
+		public static AudioClip RenderTrack(Note[] notes, Note[] duals, int endMs, int rate, Func<int, int> bpmAt, SoundPack pack = null)
 		{
 			int len = Math.Max(rate, (int)((endMs + 2000L) * rate / 1000));
 			float[] buf = new float[len];
+			Func<Voice, float[]> V = v => Get(v, rate, pack);
 			foreach (Note n in notes) {
 				if (n.IsAdlib) continue;
 				int at = (int)((long)n.TimeMs * rate / 1000);
 				bool dual = n.Dual >= 0 && duals != null && n.Dual < duals.Length;
 				switch (n.Type) {
-				case NoteType.Hit: case NoteType.Multi: case 7: case 8: Mix(buf, at, Get(Voice.Hit, rate), 1f); break;
-				case NoteType.Critical: Mix(buf, at, Get(Voice.Critical, rate), 1f); break;
-				case NoteType.Slide: Mix(buf, at, Get(dual ? Voice.DualSlide : Voice.Slide, rate), 1f); break;
-				case NoteType.Hold: Mix(buf, at, Get(Voice.Hit, rate), 1f); Loop(buf, n, rate, Get(Voice.Hold, rate)); break;
-				case NoteType.DualHold: Mix(buf, at, Get(Voice.Critical, rate), 1f); Loop(buf, n, rate, Get(Voice.DualHold, rate)); break;
-				case NoteType.SlideHold: Mix(buf, at, Get(Voice.Slide, rate), 1f); Loop(buf, n, rate, Get(Voice.SlideHold, rate)); break;
-				case NoteType.Scratch: Mix(buf, at, Get(Voice.Hit, rate), 1f); Loop(buf, n, rate, Get(Voice.Scratch, rate)); break;
-				case NoteType.Beat: Mix(buf, at, Get(Voice.Hit, rate), 1f); Beats(buf, n, rate, bpmAt); break;
+				case NoteType.Hit: case NoteType.Multi: case 7: case 8: Mix(buf, at, V(Voice.Hit), 1f); break;
+				case NoteType.Critical: Mix(buf, at, V(Voice.Critical), 1f); break;
+				case NoteType.Slide: Mix(buf, at, V(dual ? Voice.DualSlide : Voice.Slide), 1f); break;
+				case NoteType.Hold: Mix(buf, at, V(Voice.Hit), 1f); Loop(buf, n, rate, V(Voice.Hold)); break;
+				case NoteType.DualHold: Mix(buf, at, V(Voice.Critical), 1f); Loop(buf, n, rate, V(Voice.DualHold)); break;
+				case NoteType.SlideHold: Mix(buf, at, V(Voice.Slide), 1f); Loop(buf, n, rate, V(Voice.SlideHold)); break;
+				case NoteType.Scratch: Mix(buf, at, V(Voice.Hit), 1f); Loop(buf, n, rate, V(Voice.Scratch)); break;
+				case NoteType.Beat: Mix(buf, at, V(Voice.Hit), 1f); Beats(buf, n, rate, bpmAt, V(Voice.Beat)); break;
 				}
 			}
 			// a soft limit, so dense passages do not clip
@@ -286,10 +331,9 @@ namespace Ugcc
 		}
 
 		/// <summary>A beat's voice: a tick on every quarter beat of the run.</summary>
-		static void Beats(float[] buf, Note n, int rate, Func<int, int> bpmAt)
+		static void Beats(float[] buf, Note n, int rate, Func<int, int> bpmAt, float[] tick)
 		{
 			float beatMs = 60000f / Math.Max(1, bpmAt(n.TimeMs));
-			float[] tick = Get(Voice.Beat, rate);
 			for (float t = n.TimeMs + beatMs * 0.25f; t < n.EndMs; t += beatMs * 0.25f)
 				Mix(buf, (int)((long)t * rate / 1000), tick, 1f);
 		}

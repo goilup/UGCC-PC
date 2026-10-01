@@ -31,9 +31,10 @@ namespace Ugcc
 		public bool autoplay = false;
 		public int sortMode = 1;               // SELECT MUSIC's sort (SongSelect.Sort: genre)
 		public bool howToPlay = true;          // the HOW TO PLAY page before a play
-		public int hitSounds = 0;              // over the arcade's hit track (which always plays): 0 the game's own (the arcade's tap set, Wai Wai Party's set), 1 UGCC's synthesized ones, 2 none
+		public int hitSounds = 0;              // over the arcade's hit track (which always plays): 0 the game's own (the arcade's tap set, Wai Wai Party's set), 1 UGCC's synthesized ones, 2 none, 3 a sound pack (soundPack)
 		public string skin = "";               // the skin (a folder under Skins; "" = the built-in look)
 		public int hitEffects = 0;             // 0 the game's pictures (the song's effect skin), 1 the skin's (UGCC's drawn ones or its effects/*.png), 2 none
+		public string soundPack = "";          // hitSounds 3: the sound pack (SoundPacks.cs) by name
 		public int seSet = 0;                  // the game's set: Wai Wai Party 0 each song's own, 1..8 GAME ... DARIUS; the arcade the tap set (boot/se.dat order, 0 = its first)
 		public int item = 0;                   // the play item: the arcade's one, Wai Wai Party's slot item (boot/item.dat ids; 0 none)
 		public int itemToggles = 0;            // Wai Wai Party's on / off items, a bit per id (MIRROR, NO WAY, REVERSE, HIDDEN, SUDDEN, JUST, STEALTH)

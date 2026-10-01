@@ -117,7 +117,9 @@ it by a miss):
 | `dual_hold.wav` | a DUAL HOLD's run | `scratch.wav` | a SCRATCH's run |
 
 The runs' sounds loop for as long as the mark is held (the template's are
-two-second loops). `[Sounds] SoundVolume` scales them all.
+two-second loops). `[Sounds] SoundVolume` scales them all. Hit sounds can
+also come as a **sound pack** of their own, with an icon, picked apart from
+the skin ([sound-packs.md](sound-packs.md)).
 
 ## Where skins are looked for
 

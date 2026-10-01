@@ -349,6 +349,15 @@ others.
     next hit: FreeTapDisableTimeAfterMark / AfterMissMark, as Wai Wai Party,
     whose LTAP / RTAP free taps now sound too) -- or UGCC's sounds as a
     second track, or none. `-mash` plays with a virtual pad tapping.
+  * **Icons on SELECT MODE's lists** (Icons.cs): the games' own from
+    2d_boost (item/, item_small/, skin/ by skin.dat key -- now kept by the
+    core, ugcc_game_fx_skin which 2 -- and se/ by se.dat key), the left
+    square of their 256 x 128 sheets (the play's item icon too); UGCC's
+    badges where a game has none. **Sound packs** (SoundPacks.cs,
+    [sound-packs.md](sound-packs.md)): SoundPacks/<pack>/ with pack.ini,
+    icon.png and the sounds (UGCC's names, plus tap_left / tap_right for the
+    free taps), picked like the games' sets; Options writes UGCC's own out
+    as a template.
   * **Button prompts** (Prompts.cs): every hint line shows keycaps or the
     pad's own buttons (Xbox / PlayStation / Nintendo), whichever was used
     last; long lines wrap. A click on a menu no longer reaches the screen

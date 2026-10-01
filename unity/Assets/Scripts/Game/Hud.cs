@@ -163,7 +163,7 @@ namespace Ugcc
 			float ex = b.x + (mx ? 301f : 403f) * u, ey = my ? b.yMax - (120f + 24f) * u : b.y + 120f * u;
 			Rect ir = new Rect(ex - 19f * u - 16f * u, ey + 10f * u - 16f * u, 32f * u, 32f * u);
 			if (play.ItemIcon != null) {
-				if (UnityEngine.Event.current.type == EventType.Repaint) GUI.DrawTexture(ir, play.ItemIcon, ScaleMode.ScaleToFit, true);
+				Icons.Draw(ir, play.ItemIcon);                                // (a game's 256 x 128 sheet: its left square)
 			} else {
 				DotFont.Draw(ir.xMax, ir.center.y, 12f * u, PlayItems.Name(id), Theme.HudText, DotFont.Style.Dots, TextAnchor.MiddleRight);
 			}

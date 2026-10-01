@@ -327,7 +327,8 @@ UGCC_API UgccChart*  ugcc_game_chart_load(const UgccGame* g, int32_t index, int3
  * first root that has it; "" when none.  Valid until the next call on this game. */
 UGCC_API const char* ugcc_game_find(const UgccGame* g, const char* rel);
 /* An effect skin (boot/skin.dat id): which 0 = its name (BASIC ...), 1 = its sprite
- * sheet (skin/<dir>/img.dat, for ugcc_image_load); "" when none. */
+ * sheet (skin/<dir>/img.dat, for ugcc_image_load), 2 = its key (basic ..., the name
+ * of its icon, 2d_boost/skin/<key>.dds / .bntx); "" when none. */
 UGCC_API const char* ugcc_game_fx_skin(const UgccGame* g, int32_t id, int32_t which);
 
 /* -------------------------------------------------------------------------
