@@ -139,6 +139,7 @@ namespace Ugcc
 				else if (a == "-synth") atSynth = true;
 				else if (a == "-random") atRandom = true;
 				else if (a == "-inputtest") inputTest = new InputSelfTest();
+				else if (a == "-padicons") Prompts.ForcePad = true;
 				else if (a == "-skin") atSkin = next;
 				else if (a == "-exportskin") atExportSkin = next;
 				else if (a == "-effects") st.hitEffects = next == "skin" ? 1 : next == "none" ? 2 : 0;
@@ -192,6 +193,9 @@ namespace Ugcc
 			music = gameObject.AddComponent<AudioSource>();
 			music.playOnAwake = false;
 			input = new PlayInput(Controls.Load(st.controls));
+			// gamepads are polled, not evented: at the Input System's default 60 Hz a press is stamped up to 16 ms
+			// late (8 on average), which reads as SLOW; 1000 Hz stamps it within a millisecond
+			InputSystem.pollingFrequency = 1000f;
 			field = new PlayfieldRenderer(PlayLayer);
 			field.SetVisible(false);
 			BuildPauseMenu();
@@ -309,7 +313,7 @@ namespace Ugcc
 				pendingSlot = slot;
 				SetState(State.Groove);
 			};
-			quitMenu = new MenuList { Title = "QUIT UGCC-PC?", Hint = "Enter select    Esc back" };
+			quitMenu = new MenuList { Title = "QUIT UGCC-PC?", Hint = "[Enter|South] select    [Esc|East] back" };
 			quitMenu.Items.Add(MenuRow.Act("Quit", () => { SaveSettings(); if (!Application.isEditor) Application.Quit(); quitOpen = false; }));
 			quitMenu.Items.Add(MenuRow.Act("Back", () => quitOpen = false));
 		}
@@ -373,7 +377,7 @@ namespace Ugcc
 
 		void BuildPauseMenu()
 		{
-			pauseMenu = new MenuList { Title = "PAUSE", Hint = "Enter select    Esc resume" };
+			pauseMenu = new MenuList { Title = "PAUSE", Hint = "[Enter|South] select    [Esc|East] resume" };
 			pauseMenu.Items.Add(MenuRow.Act("Resume", () => { if (play != null) play.Resume(); }));
 			pauseMenu.Items.Add(MenuRow.Act("Retry", Retry));
 			pauseMenu.Items.Add(MenuRow.Act("Options", () => { optionsOpen = true; FillOptions(); }));
@@ -384,7 +388,7 @@ namespace Ugcc
 		{
 			options = new MenuList {
 				Title = "OPTIONS", Tabs = new[] { "AUDIO", "DISPLAY", "CONTROLS", "GAMEPLAY" },
-				Hint = "↑↓ choose    ←→ change    Enter select    Q / E tab    Esc back"
+				Hint = "[↑↓|DPadUD] choose    [←→|DPadLR] change    [Enter|South] select    [Q E|LB RB] tab    [Esc|East] back"
 			};
 			options.TabChanged = t => FillOptions();
 			controlsPage = new ControlsPage(() => input.Bindings, b => { input.Apply(b); SaveSettings(); });
@@ -503,10 +507,13 @@ namespace Ugcc
 			}
 			Keyboard kb = Keyboard.current;
 			Gamepad pad = Gamepad.current;
+			Prompts.Track();                                              // the hints' icons follow the device in use
 			if (kb != null && kb.f1Key.wasPressedThisFrame) CycleAspect();
 			if (kb != null && kb.f3Key.wasPressedThisFrame) { st.showTimingInfo = !st.showTimingInfo; SaveSettings(); }
 
 			Jackets.Pump(4f);
+			preview.Slot = Mathf.Clamp(st.lastDifficulty, 0, 3);
+			preview.ShotGain = st.musicVolume > 0.01f ? Mathf.Clamp(st.hitVolume / st.musicVolume, 0f, 2f) : 1f;
 			preview.Want(state == State.Select ? select.Selected : state == State.Mode ? mode.Song : null);   // it stops at Let's GROOVE
 			preview.Update(autotest ? 0f : st.musicVolume * 0.85f);
 			if (nameEdit) {
@@ -521,7 +528,7 @@ namespace Ugcc
 				if (kb != null && kb.tabKey.wasPressedThisFrame) { st.autoplay = !st.autoplay; SaveSettings(); }
 				if (pad != null && pad.buttonWest.wasPressedThisFrame) { st.autoplay = !st.autoplay; SaveSettings(); }
 				if (kb != null && kb.f2Key.wasPressedThisFrame) { style = 1 - style; select.Style = style; }
-				select.Status = st.autoplay ? "AUTOPLAY on (Tab)" : "";
+				select.Status = st.autoplay ? "AUTOPLAY on [Tab|West]" : "";
 				select.Input(kb, pad);
 				break;
 			case State.Mode:
@@ -685,9 +692,9 @@ namespace Ugcc
 			string line1, line2;
 			if (!calib.Done) {
 				line1 = b < 4 ? "Listen to the clicks, then tap a hit button (F / J, Space / Enter, a pad button) on every one." : "Keep tapping on the clicks.";
-				line2 = "Esc cancels.";
+				line2 = "[Esc|] cancels.";
 			} else {
-				line1 = calib.Taps >= 8 ? "Done: Enter uses the new judge offset.  R tries again.  Esc keeps the old one." : "Too few taps landed near the clicks.  R tries again, Esc goes back.";
+				line1 = calib.Taps >= 8 ? "Done: [Enter|Menu] uses the new judge offset.  [R|] tries again.  [Esc|East] keeps the old one." : "Too few taps landed near the clicks.  [R|] tries again, [Esc|East] goes back.";
 				line2 = "";
 			}
 			Ui.Text(new Rect(0, c.y + r + 30 * u, W, 40 * u), line1, 26 * u, Ui.Ink, TextAnchor.MiddleCenter);
@@ -835,7 +842,12 @@ namespace Ugcc
 			float real = Time.realtimeSinceStartup, dt = Mathf.Clamp(real - lastFrameReal, 0f, 0.1f);
 			if (UnityEngine.Event.current.type == EventType.Repaint) lastFrameReal = real;
 			else dt = 0f;
-			switch (state) {
+			// under the options / pause / quit menus the screen is only drawn: it sees no mouse or key events,
+			// so a click on the menu is not taken by a button of the screen behind (IMGUI gives an event to the
+			// first control that wants it, and the screen is drawn first)
+			EventType et = UnityEngine.Event.current.type;
+			bool modal = optionsOpen || quitOpen || nameEdit || (state == State.Play && play != null && play.Paused);
+			if (!modal || et == EventType.Repaint || et == EventType.Layout) switch (state) {
 			case State.Title: TitleGUI(); break;
 			case State.Folder: FolderGUI(s); break;
 			case State.Select: select.Draw(real, dt); break;
@@ -939,7 +951,7 @@ namespace Ugcc
 			}
 			Ui.Text(new Rect(0, cy + 90 * u, W, 50 * u), "UNTITLED  GROOVE  COASTER  CLONE", 30 * u, Theme.TitleSubtitle, TextAnchor.MiddleCenter, true);
 			float blink = 0.55f + 0.45f * Mathf.Sin(t * 4f);
-			Ui.Text(new Rect(0, H * 0.78f, W, 60 * u), "PRESS  ENTER  /  START", 40 * u, Theme.A(Theme.TitlePress, blink), TextAnchor.MiddleCenter, true, 2f * u, Theme.A(Theme.HeaderText, 0.8f * blink));
+			Prompts.Draw(new Rect(0, H * 0.78f, W, 60 * u), "PRESS  [Enter|Menu]", 40 * u, Theme.A(Theme.TitlePress, blink), TextAnchor.MiddleCenter, true);
 			string data = game != null ? game.KindName + "   ·   " + game.Songs.Length + " songs   ·   " + game.Root : "no game data chosen yet";
 			Ui.Text(new Rect(0, H - 80 * u, W, 34 * u), data, 20 * u, Theme.TextDim, TextAnchor.MiddleCenter);
 			if (UnityEngine.Event.current.type == EventType.MouseDown) titleClicked = true;

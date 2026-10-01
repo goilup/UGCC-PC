@@ -31,7 +31,8 @@ namespace Ugcc
 		public readonly List<Change> Changes = new List<Change>();
 		public CoreInput State;
 
-		const double GuardSeconds = 0.1;   // LeverChatteringTime
+		/// <summary>The stick's chatter guard (s): the game's LeverChatteringTime (100 ms in every one read).</summary>
+		public double GuardSeconds = 0.1;
 		const float StickOn = 0.5f;        // a stick points once it is past half way
 
 		InputActionMap map;

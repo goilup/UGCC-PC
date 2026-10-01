@@ -332,6 +332,19 @@ others.
     keyboard showing each control's roles in its hand's colour, the chosen
     role's controls ringed; click a control, or Enter and press it, to add
     or remove it. `-inputtest` checks it all on a virtual gamepad.
+  * **Timing as the games have it** ([timing.md](timing.md)): each game's
+    own system.cfg read (core rules.c) -- the arcade draws 32 ms ahead of
+    its judge (JudgTimeOffset -32), which UGCC had not, so presses made by
+    eye landed late (SLOW); its windows are its own (GC4MAX 202 / 168 / 134
+    / 134 ms, GC1EX each chart's lists in the song's own beats, as the
+    arcade's game.exe counts them), GreatMinTime, Scratch / BeatEnableTime.
+    Gamepads polled at 1000 Hz (60 Hz stamped presses up to 16 ms late).
+  * **Previews with the hit track**: the arcade's songs come in two tracks
+    and the _SHOT one carries parts of the song; the preview mixes it in.
+  * **Button prompts** (Prompts.cs): every hint line shows keycaps or the
+    pad's own buttons (Xbox / PlayStation / Nintendo), whichever was used
+    last; long lines wrap. A click on a menu no longer reaches the screen
+    behind it.
   * **One look for every menu**: the pause, quit and options menus drawn in
     the menus' style and the skin's font (MenuList on Ui's kit), and the
     play's text in the same font.

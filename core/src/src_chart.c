@@ -202,7 +202,9 @@ static void ext_path_of(const char* path, char* out, size_t n)
 }
 
 /* The tag-2 body's note array: *at = its first record, *count.  False if the
- * file is absent or has no tag 2 (no duals); `why` set on a malformed one. */
+ * file is absent or has no tag 2 (no duals); `why` set on a malformed one.
+ * (Its four timing lists are the partner lane's; the main lane's are in
+ * section 0.) */
 static bool ext_notes(const u8* d, size_t n, size_t* at, u32* count, const char** why)
 {
 	size_t o = 0;
@@ -325,6 +327,31 @@ const char* src_chart_read(const char* path, const char* stem, SrcChart* out, ch
 		bpm[i].time_ms = be32(d + p + 8 * i);
 		bpm[i].bpm = be32(d + p + 8 * i + 4);
 		if (bpm[i].bpm == 0) FAIL("a BPM of 0");
+	}
+	/* UGCC: after the BPM map, the main lane's four timing lists (Miss, Unmute, Limit, Mute: s16 m;
+	 * m x {u32 time, u32 kind, f32 value}; game-rules.md 2) -- the judge's windows where the game sets
+	 * no override (rules.h).  Kept only when all four read inside the file. */
+	{
+		size_t q = p + 8u * nb;
+		u32 k;
+		TimingList tl[TL_COUNT];
+		bool ok = true;
+		memset(tl, 0, sizeof tl);
+		for (k = 0; k < TL_COUNT && ok; k++) {
+			s16 m;
+			if (q + 2 > n) { ok = false; break; }
+			m = be16s(d + q);
+			if (m < 0 || q + 2 + 12u * (u32)m > n) { ok = false; break; }
+			for (i = 0; i < (u32)m && tl[k].n < RULES_LIST_MAX; i++) {
+				const u8* e = d + q + 2 + 12u * i;
+				TimingEntry* te = &tl[k].e[tl[k].n++];
+				te->time_ms = be32(e);
+				te->kind = be32(e + 4);
+				te->value = bef(e + 8);
+			}
+			q += 2 + 12u * (u32)m;
+		}
+		if (ok) memcpy(out->lists, tl, sizeof tl);
 	}
 
 	/* section 2: the rail, file order */

@@ -25,6 +25,7 @@
 #include <ctype.h>
 
 #include "config.h"
+#include "rules.h"
 
 static Config g_cfg;
 
@@ -113,6 +114,39 @@ void config_init(void)
 	c->diag                    = false;                     /* Diag: the on-device diagnostic log + the live link */
 	strcpy(c->netlog, "auto");                              /* NetLog: discover the PC (netlog.h) */
 	c->loaded                  = false;
+}
+
+/* rules.h (UGCC): a game's own rules for the play at `d`; the judge reads the
+ * per-difficulty rows at index 0 (judge.c judge_window_for), so the play's row
+ * goes into all four. */
+void config_apply_rules(const GameRules* r, int d)
+{
+	Config* c = &g_cfg;
+	int k;
+	if (d < 0) d = 0;
+	if (d > 3) d = 3;
+	c->judg_time_offset_ms = r->judg_time_offset_ms;
+	c->game_time_offset_ms = r->game_time_offset_ms;
+	c->great_min_time_ms = r->great_min_time_ms;
+	c->scratch_enable_time_ms = r->scratch_enable_time_ms;
+	c->beat_enable_time_ms = r->beat_enable_time_ms;
+	c->lever_chattering_time_ms = r->lever_chattering_time_ms;
+	c->hold_safe_frame = r->hold_safe_frame;
+	c->slide_hold_safe_frame = r->slide_hold_safe_frame;
+	c->mark_miss_time_beats = r->mark_miss_time_beats;
+	c->longshot_judgetime_offset_rate = r->longshot_rate;
+	for (k = 0; k < WWP_DIFF_COUNT; k++) {
+		c->miss_timing_override_ms[k] = r->miss[d];
+		c->unmute_timing_override_ms[k] = r->unmute[d];
+		c->limit_timing_override_ms[k] = r->limit[d];
+		c->mute_timing_override_ms[k] = r->mute[d];
+	}
+	c->slide_offset_timing_ms = r->slide_offset_ms;   /* 0 = 0.2 beat (judge.c) */
+	c->song_beats = r->song_beats;
+	for (k = 0; k < 4; k++) {
+		c->normal_mark_hit_rate[k] = r->normal_rate[k];
+		c->long_mark_hit_rate[k] = r->long_rate[k];
+	}
 }
 
 const Config* config_get(void)

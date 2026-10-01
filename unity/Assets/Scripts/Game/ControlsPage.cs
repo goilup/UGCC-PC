@@ -41,8 +41,8 @@ namespace Ugcc
 
 		public string Hint {
 			get {
-				return listening ? "Press the key or button (or tilt the stick) to add it to " + RoleName(sel) + " or take it off   Esc cancel"
-				                 : "↑↓←→ role   Enter / A then press a control   or click one on the pictures   Del / X clear   F5 / Y defaults   Q E tab   Esc back";
+				return listening ? "Press the key or button (or tilt the stick) to add it to " + RoleName(sel) + " or take it off   [Esc|] cancel"
+				                 : "[↑↓←→|DPad] role   [Enter|South] then press a control, or click one on the pictures   [Del|West] clear   [F5|North] defaults   [Q E|LB RB] tab   [Esc|East] back";
 			}
 		}
 

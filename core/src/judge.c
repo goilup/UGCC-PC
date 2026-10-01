@@ -70,6 +70,7 @@
 #include "judge.h"
 #include "chart.h"
 #include "config.h"
+#include "rules.h"       /* UGCC: the chart's own timing lists */
 #include "item_ids.h"    /* the play items (game-rules.md 3.4, boot/item.dat) */
 
 /* ------------------------------------------------------------------------ */
@@ -217,6 +218,11 @@ JudgeResult judge_classify_hold(const struct Config* c, s32 held_ms, s32 total_m
 	return JUDGE_MISS;
 }
 
+/* UGCC: the chart's own timing lists, for the windows the game does not override (rules.h) */
+static const TimingList* g_lists;
+
+void judge_set_timing_lists(const void* lists) { g_lists = (const TimingList*)lists; }
+
 void judge_window_for(const struct Config* c, const WchNote* n, JudgeWindow* w)
 {
 	/* game-rules.md 3.2 with the retail overrides.  The four per-difficulty
@@ -224,14 +230,23 @@ void judge_window_for(const struct Config* c, const WchNote* n, JudgeWindow* w)
 	 * stands for all; the header carries no difficulty argument. */
 	const int diff = WWP_DIFF_EASY;
 	s32 t = (s32)n->time_ms;
-	s32 slide = (n->type == WCH_TYPE_SLIDE) ? c->slide_offset_timing_ms : 0;   /* 0x4fae8..0x4fc78: type == 2 only (gcrules.py agrees) */
-	float lead_f = (float)t - c->mark_miss_time_beats * (60000.0f / c->miss_lead_base_bpm);   /* 0x4fcc0..0x4fcd8 */
+	/* a beat: Wai Wai Party's fixed 170 BPM, the arcade's the song's own (UGCC rules.h) */
+	float beat = (c->song_beats && J.chart) ? 60000.0f / (float)chart_bpm_at(J.chart, t) : 60000.0f / c->miss_lead_base_bpm;
+	s32 slide = (n->type != WCH_TYPE_SLIDE) ? 0 :                                    /* 0x4fae8..0x4fc78: type == 2 only (gcrules.py agrees) */
+	            c->slide_offset_timing_ms > 0 ? c->slide_offset_timing_ms : (s32)(0.2f * beat + 0.5f);   /* 0 = 0.2 beat */
+	float lead_f = (float)t - c->mark_miss_time_beats * beat;   /* 0x4fcc0..0x4fcd8 */
 	w->lead  = (s32)floorf(lead_f);          /* the game tests float lead < Now: floor keeps 'lead < now' exact for integer now */
-	w->start = t - c->unmute_timing_override_ms[diff] - slide;
-	if (n->cls & WCH_CLS_SUSTAINED)
-		w->end = (s32)n->end_ms;             /* mark+0xb0 = t + length_beats * beat (the converter integrated it) */
-	else
-		w->end = t + c->limit_timing_override_ms[diff] + slide;
+	{
+		/* an override of 0 = the chart's list at t (game-rules.md 2, 3.2; UGCC rules.h); no list: 120 */
+		s32 un = c->unmute_timing_override_ms[diff], li = c->limit_timing_override_ms[diff];
+		if (un <= 0) un = rules_list_ms(g_lists ? &g_lists[TL_UNMUTE] : NULL, t, CFG_UNMUTE_TIMING_OVERRIDE_MS, beat);
+		if (li <= 0) li = rules_list_ms(g_lists ? &g_lists[TL_LIMIT] : NULL, t, CFG_LIMIT_TIMING_OVERRIDE_MS, beat);
+		w->start = t - un - slide;
+		if (n->cls & WCH_CLS_SUSTAINED)
+			w->end = (s32)n->end_ms;             /* mark+0xb0 = t + length_beats * beat (the converter integrated it) */
+		else
+			w->end = t + li + slide;
+	}
 	/* start' of the hold ticks: t + 0.25 * (t - start) = t + 30 (3.6, 0x3e320..0x3e330) */
 	w->tick_start = (s32)((float)t + c->longshot_judgetime_offset_rate * (float)(t - w->start));
 }

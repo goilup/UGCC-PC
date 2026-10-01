@@ -203,6 +203,7 @@ typedef struct Config {
 	s32   slide_offset_timing_ms;              /* 34 */
 	float normal_mark_hit_rate[4];             /* MISS, GOOD, COOL, GREAT = 1000, 1000, 65, 35 */
 	float long_mark_hit_rate[4];               /* MISS, GOOD, COOL, GREAT = 0, 40, 60, 80 */
+	bool  song_beats;                          /* UGCC: beat lengths are the song's (the arcade), else 60000 / miss_lead_base_bpm (rules.h) */
 
 	/* -- PLAN.md 2.5, user keys of sdmc:/wwp/wwp.cfg (mutable) -- */
 	s32   game_time_offset_3ds_ms;             /* GameTimeOffset3ds = -20: starts at the Switch value; the 3DS output latency is calibrated here (audio.md 6.3) */

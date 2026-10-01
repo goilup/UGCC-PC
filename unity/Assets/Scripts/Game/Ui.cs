@@ -339,16 +339,30 @@ namespace Ugcc
 			return y + h + 6 * u;
 		}
 
+		/// <summary>Where the help box's top is (its second line wraps, the box growing upward).</summary>
+		public static float HelpBarTop(string line2, float u)
+		{
+			float bw = Mathf.Min(Screen.width - 60 * u, 1500 * u);
+			int rows = Mathf.Max(1, Prompts.Wrap(line2, 21 * u, bw - 48 * u).Count);
+			return Screen.height - 118 * u - (rows - 1) * 32 * u;
+		}
+
 		/// <summary>The help box at the bottom: rounded pink-white with the controls.</summary>
 		public static void HelpBar(string line1, string line2, float u)
 		{
 			float W = Screen.width, H = Screen.height;
 			float bw = Mathf.Min(W - 60 * u, 1500 * u);
-			Rect r = new Rect((W - bw) * 0.5f, H - 118 * u, bw, 86 * u);
+			// the lines' button prompts are icons of the device in use (Prompts); a long second line wraps,
+			// the box growing upward
+			List<string> rows = Prompts.Wrap(line2, 21 * u, bw - 48 * u);
+			if (rows.Count == 0) rows.Add("");
+			float extra = (rows.Count - 1) * 32 * u;
+			Rect r = new Rect((W - bw) * 0.5f, H - 118 * u - extra, bw, 86 * u + extra);
 			VGrad(r, Theme.HelpTop, Theme.HelpBottom);
 			Frame(r, Theme.HelpFrame, 2f * u);
-			Text(new Rect(r.x + 24 * u, r.y + 8 * u, r.width - 48 * u, 34 * u), line1, 24 * u, Ink, TextAnchor.MiddleLeft);
-			Text(new Rect(r.x + 24 * u, r.y + 44 * u, r.width - 48 * u, 34 * u), line2, 21 * u, Theme.TextDim, TextAnchor.MiddleLeft);
+			Prompts.Draw(new Rect(r.x + 24 * u, r.y + 8 * u, r.width - 48 * u, 34 * u), line1, 24 * u, Ink);
+			for (int k = 0; k < rows.Count; k++)
+				Prompts.Draw(new Rect(r.x + 24 * u, r.y + 44 * u + k * 32 * u, r.width - 48 * u, 32 * u), rows[k], 21 * u, Theme.TextDim);
 		}
 
 		/// <summary>The rank badge: a dark square with the letter in yellow (S++ as S with ++ raised).</summary>

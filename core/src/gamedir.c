@@ -747,6 +747,21 @@ static void skins_read(GameDir* g)
 	free(b);
 }
 
+/* The game's own judge rules: the arcade's data/system.cfg, Wai Wai Party's
+ * config/system.cfg (rules.h); Wai Wai Party's baked values when neither is there. */
+static void rules_read(GameDir* g)
+{
+	char path[1400];
+	size_t n = 0;
+	u8* b;
+	rules_defaults(&g->rules);
+	if (!gamedir_find(g, g->kind == GD_WWP ? "config/system.cfg" : "system.cfg", path, sizeof path)) return;
+	b = u_read_all(path, &n, 1u << 20);
+	if (!b) return;
+	rules_parse(&g->rules, b, n, g->kind == GD_WWP);
+	free(b);
+}
+
 static void norm_path(char* p)
 {
 	size_t l = strlen(p), i;
@@ -785,7 +800,7 @@ const char* gamedir_open(const char* folder, GameDir* g)
 	why = kind == GD_ARCADE ? arcade_read(g) : wwp_read(g);
 	if (!why && g->count == 0) why = "the song list names no song whose files are here";
 	if (why) gamedir_close(g);
-	else skins_read(g);
+	else { skins_read(g); rules_read(g); }
 	return why;
 }
 

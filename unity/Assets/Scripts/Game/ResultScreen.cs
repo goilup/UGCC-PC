@@ -79,7 +79,7 @@ namespace Ugcc
 
 			string foot = auto ? "AUTOPLAY: this play is not recorded." :
 			              best ? "NEW RECORD!   (" + Ui.Grouped(before) + " before)" : "Best " + Ui.Grouped(before);
-			Ui.HelpBar("This play's result.   " + foot, "Enter / F / J / Esc: back to the songs     F1 screen", u);
+			Ui.HelpBar("This play's result.   " + foot, "[Enter F J Esc|South East] back to the songs     [F1|] screen", u);
 		}
 
 		void Counts(Rect p, float u, float t)

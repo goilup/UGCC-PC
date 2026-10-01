@@ -233,4 +233,8 @@ int judge_dir_sector(float deg);
 typedef struct { s32 lead, start, end, tick_start; } JudgeWindow;
 void judge_window_for(const struct Config* c, const WchNote* n, JudgeWindow* w);
 
+/* UGCC: the chart's own Miss / Unmute / Limit / Mute lists (rules.h TimingList[4], kept by the caller),
+ * used for a window whose override is 0 (the arcade's GC1EX); NULL: none (120 ms). */
+void judge_set_timing_lists(const void* lists);
+
 #endif /* WWP_JUDGE_H */

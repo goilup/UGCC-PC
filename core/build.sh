@@ -37,7 +37,7 @@ fi
 # ---- the core -------------------------------------------------------------------
 src="$here/src"
 files=""
-for f in chart judge score render_project config input_sides gz ufile src_chart gamedir texdec media stage items ugcc_api; do
+for f in chart judge score render_project config input_sides gz ufile src_chart gamedir texdec media stage items rules ugcc_api; do
 	files="$files $src/$f.c"
 done
 warn="-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-sign-compare"

@@ -21,6 +21,7 @@
 #define UGCC_GAMEDIR_H
 
 #include "porttypes.h"
+#include "rules.h"
 
 enum { GD_NONE = 0, GD_ARCADE = 1, GD_WWP = 2 };
 
@@ -63,6 +64,7 @@ typedef struct {
 	u32     count;
 	u32     skipped;            /* list entries without music or any chart on disk */
 	u32     skin_count;         /* boot/skin.dat: the effect skins by id */
+	GameRules rules;          /* UGCC: the game's own judge rules (its system.cfg; rules.h) */
 	char*   skin_name[GD_MAX_SKINS];   /* NULL for an id the file does not have */
 	char*   skin_sheet[GD_MAX_SKINS];  /* skin/<dir>/img.dat's path, "" when it is not there */
 } GameDir;

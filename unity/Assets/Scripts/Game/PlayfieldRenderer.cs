@@ -509,7 +509,7 @@ namespace Ugcc
 		void HeadShot(PlaySession s, int index, Note n, MarkState m, int nowMs)
 		{
 			int h = Effects != null ? Effects.JudgedAt(index) : int.MinValue;
-			if (h == int.MinValue) h = m.TimeMs - s.JudgeOffsetMs;
+			if (h == int.MinValue) h = m.TimeMs + s.JudgeToDrawMs;
 			float p = (nowMs - h) / 50f;
 			if (p < 0f || p >= 1f || n.IsAdlib) return;
 			Vector3 at = n.Type == NoteType.SlideHold ? s.RailAt(n.EndMs) : new Vector3(n.X, n.Y, n.Z);

@@ -497,7 +497,9 @@ namespace Ugcc
 			if (GUI.Button(sr, GUIContent.none, GUIStyle.none)) Search(true);
 			Ui.Ring(new Vector2(sr.x + 22 * u, sr.center.y - 2 * u), 8 * u, 2.5f * u, Theme.SearchIcon);
 			Ui.Line(new Vector2(sr.x + 28 * u, sr.center.y + 4 * u), new Vector2(sr.x + 34 * u, sr.center.y + 10 * u), Theme.SearchIcon, 3f * u);
-			float top = (tall ? sr.yMax : ty + th) + 18 * u, bottom = H - 132 * u;
+			string help = searching ? "Type to search titles, artists and readings   [↑↓|] move through the results   [Enter|] done   [Esc|] clear"
+			                        : "[↑↓ W S|DPadUD] select   [Shift+↑↓|LT RT] folder to folder   [←→ A D|LB RB] sort   [Enter F J|South] decide / open   [Esc|East] close / back   [R|R3] random   [/|] search   [Ctrl+D|North] favourite   [Tab|West] autoplay   [O|View] options";
+			float top = (tall ? sr.yMax : ty + th) + 18 * u, bottom = Ui.HelpBarTop(help, u) - 14 * u;
 
 			// the list and the card
 			Rect list, card;
@@ -516,9 +518,7 @@ namespace Ugcc
 			int found = 0;
 			foreach (Entry e in entries) if (e.Kind == 0) found++;
 			string count = query.Length > 0 ? found + (found == 1 ? " song" : " songs") + " found" : "";
-			Ui.HelpBar("Choose a song to play." + (count.Length > 0 ? "   (" + count + ")" : "") + (Status.Length > 0 ? "      " + Status : ""),
-				searching ? "Type to search titles, artists and readings   ↑↓ move through the results   Enter done   Esc clear"
-				          : "↑↓ W S select   Shift+↑↓ folder to folder   ←→ A D sort   Enter F J decide / open   Esc close / back   R random   / search   Ctrl+D favourite   Tab autoplay   O options", u);
+			Ui.HelpBar("Choose a song to play." + (count.Length > 0 ? "   (" + count + ")" : "") + (Status.Length > 0 ? "      " + Status : ""), help, u);
 		}
 
 		void DrawList(Rect area, float u, float dt)
@@ -644,8 +644,8 @@ namespace Ugcc
 			if (folder) {
 				Entry e = entries[sel];
 				Ui.Shadowed(new Rect(c.x, c.y, c.width, c.height * 0.5f), e.Folder, 56 * u, Theme.RowText, TextAnchor.LowerCenter, true);
-				Ui.Text(new Rect(c.x, c.y + c.height * 0.5f, c.width, 60 * u), e.Count + (e.Count == 1 ? " song" : " songs") + "   ·   Enter " + (IsOpen(e.Folder) ? "closes" : "opens") + " it",
-				        26 * u, Ui.Ink, TextAnchor.MiddleCenter);
+				Prompts.Draw(new Rect(c.x, c.y + c.height * 0.5f, c.width, 60 * u), e.Count + (e.Count == 1 ? " song" : " songs") + "   ·   [Enter|South] " + (IsOpen(e.Folder) ? "closes" : "opens") + " it",
+				             26 * u, Ui.Ink, TextAnchor.MiddleCenter);
 				return;
 			}
 			if (s == null) return;

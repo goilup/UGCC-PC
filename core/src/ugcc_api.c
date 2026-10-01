@@ -28,11 +28,14 @@
 #include "score.h"
 #include "src_chart.h"
 #include "stage.h"
+#include "rules.h"
 
 extern const char* chart_last_reason;   /* chart.c */
 
 struct UgccChart {
 	Chart         chart;
+	GameRules     rules;           /* the game's judge rules (Wai Wai Party's for a bare .wch) */
+	TimingList    lists[TL_COUNT]; /* the chart's own timing lists (rules.h) */
 	RenderCamKey* keys;
 	u32           key_count;
 	float         dist_scale;
@@ -135,6 +138,8 @@ static UgccChart* chart_from_source(const char* path, const char* stem, float di
 	((WchHeader*)c->chart.blob)->max_chain_ref = score_theo_max_chain(&c->chart);
 	c->keys = s.keys;
 	c->key_count = s.key_count;
+	memcpy(c->lists, s.lists, sizeof c->lists);
+	rules_defaults(&c->rules);
 	c->dist_scale = dist_scale > 0.0f ? dist_scale : 1.0f;
 	snprintf(c->path, sizeof c->path, "%s", path);
 	memcpy(c->stem, c->chart.hdr->stem, sizeof c->stem);
@@ -384,6 +389,11 @@ int32_t ugcc_play_begin(UgccChart* c, int32_t difficulty, int32_t autoplay)
 	if (!c) { set_err("play", "no chart"); return 0; }
 	if (P.active) ugcc_play_end();
 	cfg_ready();
+	if (difficulty < 0) difficulty = 0;
+	if (difficulty > 3) difficulty = 3;
+	/* the game's own judge rules at this difficulty, the chart's lists where it sets no window (rules.h) */
+	config_apply_rules(&c->rules, difficulty);
+	judge_set_timing_lists(c->lists);
 	/* the chart items (EASY TARGET, ONE HAND) change the marks first (items.c) */
 	if (!chart_apply_item(&c->chart, config_get()->item)) { set_err("play", "out of memory"); return 0; }
 	if (!judge_init(&c->chart, config_get())) { set_err("play", "judge_init failed"); return 0; }
@@ -578,6 +588,9 @@ void ugcc_game_info(const UgccGame* g, UgccGameInfo* out)
 	out->skipped = (int32_t)g->d.skipped;
 	out->layers = (int32_t)g->d.root_count;
 	out->fx_skin_count = (int32_t)g->d.skin_count;
+	out->judg_time_offset_ms = g->d.rules.judg_time_offset_ms;
+	out->game_time_offset_ms = g->d.rules.game_time_offset_ms;
+	out->lever_chattering_ms = g->d.rules.lever_chattering_time_ms;
 }
 
 const char* ugcc_game_root(const UgccGame* g) { return g ? g->d.root : ""; }
@@ -641,8 +654,12 @@ UgccChart* ugcc_game_chart_load(const UgccGame* g, int32_t index, int32_t slot)
 	}
 	s = &g->d.songs[index];
 	if (!s->has_chart[slot]) { set_err(s->text[GD_TEXT_TITLE], "no chart in this slot"); return NULL; }
-	return chart_from_source(s->text[GD_TEXT_CHART_PATH + slot], s->text[GD_TEXT_CHART_STEM + slot],
-	                         s->cam_dist_scale);
+	{
+		UgccChart* c = chart_from_source(s->text[GD_TEXT_CHART_PATH + slot], s->text[GD_TEXT_CHART_STEM + slot],
+		                                 s->cam_dist_scale);
+		if (c) c->rules = g->d.rules;
+		return c;
+	}
 }
 
 /* ---- music ----------------------------------------------------------------- */

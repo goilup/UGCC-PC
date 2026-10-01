@@ -43,9 +43,15 @@ namespace Ugcc
 		public PlayState State;
 		public Result Result;
 		public bool Finished, Paused;
-		public double NowSeconds;          // the frame's song time
+		public double NowSeconds;          // the frame's song time as drawn (the sound's + VisualLeadMs)
 		public int NowMs;                  // its whole milliseconds (drawing)
 		public int JudgeOffsetMs;
+		/// <summary>How far the picture runs ahead of the sound and the judge: the game's own (-JudgTimeOffset:
+		/// the arcade's 32 ms, Wai Wai Party's 0; docs/timing.md).</summary>
+		public int VisualLeadMs;
+		/// <summary>A judge time (the core's ms) to the drawn timeline.</summary>
+		public int JudgeToDrawMs { get { return VisualLeadMs - JudgeOffsetMs; } }
+		int judgeNowMs;                    // the frame's judge time
 		public Shown Judge = new Shown { Born = double.NaN };
 		public Shown Timing = new Shown { Born = double.NaN };
 		public Shown Adlib = new Shown { Born = double.NaN };
@@ -89,6 +95,8 @@ namespace Ugcc
 			source = src;
 			input = inp;
 			JudgeOffsetMs = st.judgeOffsetMs;
+			VisualLeadMs = -game.Info.JudgTimeOffsetMs;
+			if (game.Info.LeverChatteringMs > 0) inp.GuardSeconds = game.Info.LeverChatteringMs / 1000.0;
 
 			Chart = game.LoadChart(song, slot);
 			// the items: the core's judge (SAFE, JUST, BREAK ...) and chart (EASY TARGET, ONE HAND) ones
@@ -143,7 +151,9 @@ namespace Ugcc
 			if (Paused || Finished) return;
 			Clock.Sample();
 			input.SyncTimebase();
-			NowSeconds = Clock.Now();
+			double heard = Clock.Now();                                // the song as it is heard
+			judgeNowMs = (int)Math.Floor(heard * 1000.0) + JudgeOffsetMs;
+			NowSeconds = heard + VisualLeadMs / 1000.0;               // as it is drawn
 			NowMs = (int)Math.Floor(NowSeconds * 1000.0);
 			Frames++;
 
@@ -156,13 +166,13 @@ namespace Ugcc
 				}
 				input.Changes.Clear();
 				CoreInput cur = Flip(input.State);
-				Native.ugcc_play_update(NowMs + JudgeOffsetMs, ref cur);
+				Native.ugcc_play_update(judgeNowMs, ref cur);
 			} else {
-				Native.ugcc_play_update(NowMs + JudgeOffsetMs, IntPtr.Zero);
+				Native.ugcc_play_update(judgeNowMs, IntPtr.Zero);
 			}
 			DrainEvents();
 			Native.ugcc_play_state(out State);
-			Hits.Tick(NowMs);
+			Hits.Tick(judgeNowMs - JudgeOffsetMs);                     // the chart's own sounds: with the music
 			Hits.OnState(State, dt);
 			ChainMarks();
 			// BREAK: the 10th MISS cuts the play 2 s later (Wai Wai Party 0x54074..0x54110)
@@ -277,7 +287,7 @@ namespace Ugcc
 		public void Finish()
 		{
 			if (Finished) return;
-			Native.ugcc_play_finish(NowMs + JudgeOffsetMs, out Result);
+			Native.ugcc_play_finish(judgeNowMs, out Result);
 			DrainEvents();
 			Finished = true;
 			source.Stop();

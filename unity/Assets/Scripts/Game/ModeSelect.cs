@@ -245,13 +245,13 @@ namespace Ugcc
 			Ui.Fit(new Rect(ar.x + 12 * u, ar.y, ar.width - 24 * u, ar.height), "AUTOPLAY " + (st.autoplay ? "ON" : "OFF"), 18 * u, st.autoplay ? Theme.TabOnText : Theme.TabOffText, TextAnchor.MiddleCenter, true);
 			if (GUI.Button(ar, GUIContent.none, GUIStyle.none)) st.autoplay = !st.autoplay;
 
-			float top = tabY + tabH + 30 * u, bottom = H - 140 * u;
-			string help = tab == 0 ? "←→ / A D tabs   ↑↓ / W S difficulty   Enter / F / J start   " + (song.Info.HasStyle(1) ? "F2 chart set   " : "") + "Tab autoplay   Esc back   O options"
-			                       : "←→ / A D tabs (DIFFICULTY: Enter starts)   ↑↓ / W S move   Enter / F / J choose" + (tab == 1 && PlayItems.Toggles(game).Length > 0 ? " / switch" : "") + "   Esc back   O options";
+			string help = tab == 0 ? "[←→ A D|DPadLR] tabs   [↑↓ W S|DPadUD] difficulty   [Enter F J|South] start   " + (song.Info.HasStyle(1) ? "[F2|LB RB] chart set   " : "") + "[Tab|West] autoplay   [Esc|East] back   [O|View] options"
+			                       : "[←→ A D|DPadLR] tabs (DIFFICULTY: [Enter|South] starts)   [↑↓ W S|DPadUD] move   [Enter F J|South] choose" + (tab == 1 && PlayItems.Toggles(game).Length > 0 ? " / switch" : "") + "   [Esc|East] back   [O|View] options";
+			float top = tabY + tabH + 30 * u, bottom = Ui.HelpBarTop(help, u) - 22 * u;
 			if (tab != 0) {
 				DrawList(new Rect((W - Mathf.Min(W - 120 * u, 900 * u)) * 0.5f, top, Mathf.Min(W - 120 * u, 900 * u), bottom - top), u, dt);
 				string what = tab == 1 ? "Choose an item." : tab == 2 ? "Choose the hit effects' pictures." : "Choose the hit sounds.";
-				Ui.HelpBar(what + "   " + diffName(Slot) + " " + song.Info.Level(Slot) + (st.autoplay ? "      AUTOPLAY is on (Tab): the play is not recorded." : ""), help, u);
+				Ui.HelpBar(what + "   " + diffName(Slot) + " " + song.Info.Level(Slot) + (st.autoplay ? "      AUTOPLAY is on [Tab|West]: the play is not recorded." : ""), help, u);
 				return;
 			}
 
@@ -272,7 +272,7 @@ namespace Ugcc
 				cy += h + gap;
 			}
 
-			Ui.HelpBar("Choose a difficulty." + (st.autoplay ? "      AUTOPLAY is on (Tab): the play is not recorded." : ""), help, u);
+			Ui.HelpBar("Choose a difficulty." + (st.autoplay ? "      AUTOPLAY is on [Tab|West]: the play is not recorded." : ""), help, u);
 		}
 
 		/// <summary>A tab's list: a row per choice, the chosen one lit, its note beside it.</summary>

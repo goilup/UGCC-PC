@@ -145,7 +145,7 @@ namespace Ugcc
 				if (Sustained(n.Type) && n.SparkClip >= 0 && n.SparkList >= 0) Sparks(s, i, n, m, nowMs, sparkTexel, ended);
 				if (!m.Judged || ended) continue;
 				if (judgedAt[i] == Unknown) {
-					judgedAt[i] = m.TimeMs - s.JudgeOffsetMs;
+					judgedAt[i] = m.TimeMs + s.JudgeToDrawMs;
 					dirs[i] = Direction(s, i, n.FxDir, judgedAt[i]);
 				}
 				int h = judgedAt[i];

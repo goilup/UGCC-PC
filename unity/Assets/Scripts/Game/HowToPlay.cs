@@ -107,7 +107,7 @@ namespace Ugcc
 			Rect sk = new Rect((W - 300 * u) * 0.5f, H - 90 * u, 300 * u, 56 * u);
 			Ui.VGrad(sk, Theme.A(Theme.HelpTop, a), Theme.A(Theme.HelpBottom, a));
 			Ui.Frame(sk, Theme.A(Theme.HelpFrame, a), 2f * u);
-			Ui.Text(sk, "SKIP  (Enter)", 24 * u, Theme.A(Theme.PillText, a), TextAnchor.MiddleCenter, true);
+			Prompts.Draw(sk, "SKIP  [Enter|South]", 24 * u, Theme.A(Theme.PillText, a), TextAnchor.MiddleCenter, true);
 			float left = Mathf.Clamp01(1f - t / Seconds);
 			Ui.Fill(new Rect(sk.x + 6 * u, sk.yMax - 6 * u, (sk.width - 12 * u) * left, 3 * u), Theme.A(Theme.HowToBanner, a));
 		}

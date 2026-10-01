@@ -4,6 +4,9 @@
 // choice has to settle for a moment before its audio is read, so scrolling
 // through the list stays smooth; the window is decoded a quarter second at
 // a time (Opus seeks by packet in the core), well ahead of the playback.
+// The arcade's songs come in two tracks, the BGM and the hit track (_SHOT.wav,
+// which carries parts of the song itself -- a lead, a drum part); the preview
+// mixes the hit track in, sample for sample, as the play does.
 using System;
 using UnityEngine;
 using Ugcc.Core;
@@ -17,10 +20,15 @@ namespace Ugcc
 		readonly AudioSource src;
 		Song want, playing;
 		float wantSince, gain;
-		AudioDecoder dec;
+		AudioDecoder dec, shot;
 		AudioClip clip;
-		int rate, channels, total, decoded;
-		float[] buf;
+		int rate, channels, shotChannels, total, decoded;
+		float[] buf, shotBuf;
+
+		/// <summary>The difficulty whose hit track is mixed in (0..3: the one last played).</summary>
+		public int Slot;
+		/// <summary>The hit track's gain against the BGM (the hit sound volume over the music volume).</summary>
+		public float ShotGain = 1f;
 
 		public Preview(GameObject host)
 		{
@@ -87,6 +95,7 @@ namespace Ugcc
 			int f1 = (int)Math.Min(Math.Max(f0 + 1L, end * rate / 1000), ai.Frames);
 			f1 = Math.Min(f1, f0 + (int)(MaxSeconds * rate));
 			dec.Seek(f0);
+			OpenShot(s, f0);
 			total = f1 - f0;
 			decoded = 0;
 			clip = AudioClip.Create("preview", total, channels, rate, false);
@@ -102,6 +111,7 @@ namespace Ugcc
 				int n = Math.Min(rate / 4, total - decoded);
 				int got = dec.Read(buf, n);
 				if (got <= 0) { total = decoded; break; }
+				if (shot != null) MixShot(got);
 				if (got * channels == buf.Length) {
 					clip.SetData(buf, decoded);
 				} else {
@@ -111,7 +121,49 @@ namespace Ugcc
 				}
 				decoded += got;
 			}
-			if (decoded >= total) { dec.Dispose(); dec = null; }
+			if (decoded >= total) {
+				dec.Dispose();
+				dec = null;
+				if (shot != null) { shot.Dispose(); shot = null; }
+			}
+		}
+
+		/// <summary>The song's hit track (the chosen difficulty's, else any chart's) from frame f0, if it has one
+		/// at the BGM's rate.</summary>
+		void OpenShot(Song s, int f0)
+		{
+			string path = "";
+			if (s.HitTrack != null) {
+				int k0 = Mathf.Clamp(Slot, 0, s.HitTrack.Length - 1);
+				path = s.HitTrack[k0];
+				for (int k = 0; string.IsNullOrEmpty(path) && k < s.HitTrack.Length; k++) path = s.HitTrack[k];
+			}
+			if (string.IsNullOrEmpty(path)) return;
+			try {
+				shot = new AudioDecoder(path);
+			} catch (Exception e) {
+				Debug.LogWarning("preview hit track: " + e.Message);
+				shot = null;
+				return;
+			}
+			if (shot.Info.Rate != rate || shot.Info.Channels <= 0) { shot.Dispose(); shot = null; return; }
+			shotChannels = shot.Info.Channels;
+			shot.Seek(f0);
+			shotBuf = new float[(rate / 4) * shotChannels];
+		}
+
+		/// <summary>Add the hit track's next `frames` frames into buf (a mono track to every channel, a stereo
+		/// one to a mono BGM as their mean).</summary>
+		void MixShot(int frames)
+		{
+			int got = shot.Read(shotBuf, frames);
+			for (int f = 0; f < got; f++)
+				for (int c = 0; c < channels; c++) {
+					float v = shotChannels == channels ? shotBuf[f * shotChannels + c]
+					        : shotChannels == 1 ? shotBuf[f]
+					        : 0.5f * (shotBuf[f * shotChannels] + shotBuf[f * shotChannels + 1]);
+					buf[f * channels + c] += v * ShotGain;
+				}
 		}
 
 		void Release()
@@ -121,6 +173,7 @@ namespace Ugcc
 			if (clip != null) UnityEngine.Object.Destroy(clip);
 			clip = null;
 			if (dec != null) { dec.Dispose(); dec = null; }
+			if (shot != null) { shot.Dispose(); shot = null; }
 			playing = null;
 		}
 

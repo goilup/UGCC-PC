@@ -131,6 +131,10 @@ namespace Ugcc.Core
 	{
 		public int Kind, SongCount, Skipped, Layers;
 		public int FxSkinCount;    // the effect skins of boot/skin.dat (ids 0 .. count-1)
+		// the game's own timing (its system.cfg): judge = game time + JudgTimeOffsetMs (the arcade -32: the
+		// picture 32 ms ahead of the judge; Wai Wai Party 0), game time = the sound + GameTimeOffsetMs; the
+		// stick's chatter guard (LeverChatteringTime)
+		public int JudgTimeOffsetMs, GameTimeOffsetMs, LeverChatteringMs;
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
@@ -311,7 +315,7 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_image_pixels(IntPtr im, byte[] outRgba, int cap, int bottomUp);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_image_free(IntPtr im);
 
-		public const int ApiVersion = 7;
+		public const int ApiVersion = 8;
 
 		public static string LastError { get { return Utf8(ugcc_last_error()); } }
 

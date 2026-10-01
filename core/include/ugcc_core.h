@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define UGCC_API_VERSION 7
+#define UGCC_API_VERSION 8
 
 /* -------------------------------------------------------------------------
  * general
@@ -273,6 +273,12 @@ typedef struct {
 	int32_t skipped;         /* list entries whose files are missing */
 	int32_t layers;          /* data roots read (romfs: base, update, DLC ...) */
 	int32_t fx_skin_count;   /* the effect skins of boot/skin.dat (ids 0 .. count-1; 0 = none) */
+	/* the game's own timing (its system.cfg): judge time = game time + judg_time_offset_ms, game time =
+	 * the sound's time + game_time_offset_ms -- the arcade -32 / +12 (the picture 32 ms ahead of the
+	 * judge), Wai Wai Party 0 / -20; and its stick guard (LeverChatteringTime, 100) */
+	int32_t judg_time_offset_ms;
+	int32_t game_time_offset_ms;
+	int32_t lever_chattering_ms;
 } UgccGameInfo;
 
 /* Chart slots: style * 4 + difficulty (EASY NORMAL HARD, then EXTRA in the

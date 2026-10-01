@@ -20,6 +20,7 @@
 
 #include "porttypes.h"
 #include "render_project.h"
+#include "rules.h"
 
 typedef struct {
 	u8*           blob;          /* the .wch image (malloc); max_chain_ref is 0, see below */
@@ -28,6 +29,9 @@ typedef struct {
 	u32           key_count;
 	u32           src_version;   /* 10705, or 10702 for a legacy-header (arcade) chart */
 	u32           type6_count;   /* multi-hit notes (the arcade uses them; chart.c expands them) */
+	TimingList    lists[TL_COUNT];   /* UGCC: the chart's own Miss, Unmute, Limit, Mute lists (section 0, after
+	                                    the BPM map: the main lane's; n = 0 when absent) -- the judge's windows
+	                                    where the game sets no override (GC1EX; rules.h) */
 } SrcChart;
 
 /* Read `path` (.dat or .dat.gz) and its _ext sibling.  `stem` names the

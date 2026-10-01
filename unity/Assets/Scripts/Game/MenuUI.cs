@@ -185,7 +185,7 @@ namespace Ugcc
 					Ui.Fill(new Rect(bar.x, bar.y + bar.height * top / Items.Count, bar.width, bar.height * shown / Items.Count), Theme.RowFrame);
 				}
 			}
-			Ui.Fit(new Rect(x, area.yMax - 54 * u, w, 40 * u), hint, 20 * u, Theme.TextDim, TextAnchor.MiddleLeft);
+			Prompts.Draw(new Rect(x, area.yMax - 54 * u, w, 40 * u), hint, 20 * u, Theme.TextDim);
 			if (Overlay != null) {
 				Ui.Fill(area, new Color(0f, 0f, 0f, 0.45f));
 				Rect c = new Rect(area.x + 40 * u, area.center.y - 130 * u, area.width - 80 * u, 260 * u);
