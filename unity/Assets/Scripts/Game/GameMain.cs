@@ -49,6 +49,7 @@ namespace Ugcc
 		static readonly int[] FpsCaps = { 0, 60, 120, 144, 165, 240, 360, 540 };
 		const int PlayLayer = 0;
 		const float GrooveSeconds = 1.4f;
+		const float ResultRevealed = 2.8f;     // RESULT has shown everything by then
 
 		Settings st;
 		Records rec;
@@ -304,6 +305,13 @@ namespace Ugcc
 
 		float StateTime { get { return (float)(Time.realtimeSinceStartupAsDouble - stateSince); } }
 
+		/// <summary>After a result: the next tune (TUNE n + 1), back on SELECT MUSIC.</summary>
+		void NextTune()
+		{
+			Ui.Tune++;
+			GoSelect();
+		}
+
 		void GoSelect()
 		{
 			if (game == null || game.Songs.Length == 0) { SetState(State.Folder); return; }
@@ -330,7 +338,7 @@ namespace Ugcc
 				pendingSlot = slot;
 				SetState(State.Groove);
 			};
-			quitMenu = new MenuList { Title = "QUIT UGCC-PC?", Hint = "[Enter|South] select    [Esc|East] back" };
+			quitMenu = new MenuList { Title = "QUIT UGCC-PC?", Hint = "[Enter|South] Confirm   [Esc|East] Back" };
 			quitMenu.Items.Add(MenuRow.Act("Quit", () => { SaveSettings(); if (!Application.isEditor) Application.Quit(); quitOpen = false; }));
 			quitMenu.Items.Add(MenuRow.Act("Back", () => quitOpen = false));
 		}
@@ -363,7 +371,7 @@ namespace Ugcc
 			options.Overlay = NameOverlay();
 		}
 
-		string NameOverlay() { return "Your name:\n\n" + nameText + "_\n\n(Enter saves, Esc cancels)"; }
+		string NameOverlay() { return "Enter your name\n\n" + nameText + "_\n\nEnter: OK    Esc: Cancel"; }
 
 		void NameKeys(Keyboard kb)
 		{
@@ -394,18 +402,18 @@ namespace Ugcc
 
 		void BuildPauseMenu()
 		{
-			pauseMenu = new MenuList { Title = "PAUSE", Hint = "[Enter|South] select    [Esc|East] resume" };
+			pauseMenu = new MenuList { Title = "PAUSE", Hint = "[Enter|South] Confirm   [Esc|East] Resume" };
 			pauseMenu.Items.Add(MenuRow.Act("Resume", () => { if (play != null) play.Resume(); }));
 			pauseMenu.Items.Add(MenuRow.Act("Retry", Retry));
 			pauseMenu.Items.Add(MenuRow.Act("Options", () => { optionsOpen = true; FillOptions(); }));
-			pauseMenu.Items.Add(MenuRow.Act("Quit to song select", () => StopPlay(false)));
+			pauseMenu.Items.Add(MenuRow.Act("Back to song select", () => StopPlay(false)));
 		}
 
 		void BuildOptions()
 		{
 			options = new MenuList {
 				Title = "OPTIONS", Tabs = new[] { "AUDIO", "DISPLAY", "CONTROLS", "GAMEPLAY" },
-				Hint = "[↑↓|DPadUD] choose    [←→|DPadLR] change    [Enter|South] select    [Q E|LB RB] tab    [Esc|East] back"
+				Hint = "[↑↓|DPadUD] Select   [←→|DPadLR] Change   [Enter|South] Confirm   [Q E|LB RB] Tabs   [Esc|East] Back"
 			};
 			options.TabChanged = t => FillOptions();
 			controlsPage = new ControlsPage(() => input.Bindings, b => { input.Apply(b); SaveSettings(); });
@@ -430,13 +438,15 @@ namespace Ugcc
 		/// <summary>The options' hit sounds: over the arcade's hit track, the game's own set, the skin's, a pack, none.</summary>
 		string HitSoundsLabel()
 		{
-			if (st.hitSounds == 3) return SoundPack.Find(st.soundPack) != null ? "the sound pack " + st.soundPack : "the skin's (the pack " + st.soundPack + " is not there)";
-			if (st.hitSounds == 1) return "the skin's (" + Skin.Current.Name + ")";
-			if (st.hitSounds == 2) return game != null && game.Info.Kind != GameKind.WaiWaiParty ? "none (the hit track only)" : "none";
+			if (st.hitSounds == 3) return SoundPack.Find(st.soundPack) != null ? "Pack: " + st.soundPack : "Skin (pack " + st.soundPack + " not found)";
+			if (st.hitSounds == 1) return "Skin";
+			if (st.hitSounds == 2) return game != null && game.Info.Kind != GameKind.WaiWaiParty ? "Off (hit track only)" : "Off";
 			List<ArcadeSets.Set> sets = ArcadeSets.Of(game);
-			if (sets.Count > 0) return "the arcade's tap set: " + sets[Mathf.Clamp(st.seSet, 0, sets.Count - 1)].Name;
-			return st.seSet >= 1 && st.seSet <= HitSounds.SetNames.Length ? "the game's set: " + HitSounds.SetNames[st.seSet - 1] : "the game's own";
+			if (sets.Count > 0) return sets[Mathf.Clamp(st.seSet, 0, sets.Count - 1)].Name;
+			return st.seSet >= 1 && st.seSet <= HitSounds.SetNames.Length ? HitSounds.SetNames[st.seSet - 1] : "Song default";
 		}
+
+		static string Ms(int v) { return v == 0 ? "0 ms" : (v > 0 ? "+" : "") + v + " ms" + (v > 0 ? "  (later)" : "  (earlier)"); }
 
 		static string Pct(float v) { return Mathf.RoundToInt(v * 100f) + "%"; }
 		static float Step(float v, int d) { return Mathf.Clamp01(Mathf.Round((v + d * 0.05f) * 20f) / 20f); }
@@ -452,14 +462,14 @@ namespace Ugcc
 				m.Items.Add(MenuRow.Choice("Music volume", () => Pct(st.musicVolume), d => { st.musicVolume = Step(st.musicVolume, d); ApplyVolume(); }));
 				m.Items.Add(MenuRow.Choice("Hit sound volume", () => Pct(st.hitVolume), d => { st.hitVolume = Step(st.hitVolume, d); ApplyVolume(); }));
 				m.Items.Add(MenuRow.Choice("Hit sounds", HitSoundsLabel, StepHitSounds));
-				m.Items.Add(MenuRow.Act("Write the built-in sounds out as a sound pack", () => {
+				m.Items.Add(MenuRow.Act("Make a sound pack from the built-in sounds", () => {
 					string name = "My sounds";
 					for (int k = 2; SoundPack.Find(name) != null; k++) name = "My sounds " + k;
 					try {
 						string dir = SoundPack.Export(name);
-						options.Hint = "Written to " + dir + " -- change its sounds and icon.png, then pick it on SOUND.";
+						options.Hint = "Saved to " + dir + ". Swap in your own sounds and icon.png, then pick it on the Sound Effect tab.";
 					} catch (Exception e) {
-						options.Hint = "Could not write the pack: " + e.Message;
+						options.Hint = "Couldn't save the pack: " + e.Message;
 					}
 				}));
 				m.Items.Add(MenuRow.Act("Open the sound packs folder", () => {
@@ -468,11 +478,11 @@ namespace Ugcc
 					SoundPack.Refresh();
 					Application.OpenURL("file:///" + d.Replace('\\', '/'));
 				}));
-				m.Items.Add(MenuRow.Choice("Audio offset", () => st.audioOffsetMs + " ms  (+ = the music is heard later)",
+				m.Items.Add(MenuRow.Choice("Audio offset (music)", () => Ms(st.audioOffsetMs),
 					d => st.audioOffsetMs = Mathf.Clamp(st.audioOffsetMs + d, -500, 500)));
-				m.Items.Add(MenuRow.Choice("Judge offset", () => st.judgeOffsetMs + " ms  (+ = presses judged later)",
+				m.Items.Add(MenuRow.Choice("Judge offset (buttons)", () => Ms(st.judgeOffsetMs),
 					d => st.judgeOffsetMs = Mathf.Clamp(st.judgeOffsetMs + d, -500, 500)));
-				m.Items.Add(new MenuRow { Label = "Calibrate the judge offset (tap to a click)", Disabled = play != null, Activate = StartCalibration });
+				m.Items.Add(new MenuRow { Label = "Calibrate the judge offset", Disabled = play != null, Activate = StartCalibration });
 				break;
 			case 1:
 				m.Items.Add(MenuRow.Choice("Screen mode", () => ViewFraming.Name(st.aspect), d => st.aspect = (AspectMode)(((int)st.aspect + d + 3) % 3)));
@@ -484,14 +494,14 @@ namespace Ugcc
 					Skin.Use(st.skin);
 					SaveSettings();
 				}));
-				m.Items.Add(MenuRow.Act("Write the built-in skin out as a template", () => {
+				m.Items.Add(MenuRow.Act("Make a new skin from this one", () => {
 					string name = "My skin";
 					for (int k = 2; Skin.Available().Contains(name); k++) name = "My skin " + k;
 					try {
 						string dir = Skin.Export(name);
-						options.Hint = "Written to " + dir + " -- edit it, then pick it under Skin.";
+						options.Hint = "Saved to " + dir + ". Edit it, then pick it under Skin.";
 					} catch (Exception e) {
-						options.Hint = "Could not write the template: " + e.Message;
+						options.Hint = "Couldn't save the skin: " + e.Message;
 					}
 				}));
 				m.Items.Add(MenuRow.Act("Open the skins folder", () => {
@@ -501,29 +511,29 @@ namespace Ugcc
 				}));
 				m.Items.Add(MenuRow.Toggle("Fullscreen", () => st.fullscreen, v => { st.fullscreen = v; ApplyFullscreen(); }));
 				m.Items.Add(MenuRow.Toggle("VSync", () => st.vsync, v => { st.vsync = v; ApplyFrameRate(); }));
-				m.Items.Add(MenuRow.Choice("Frame cap", () => st.fpsCap > 0 ? st.fpsCap + " fps" : "none (uncapped)", d => {
+				m.Items.Add(MenuRow.Choice("Frame cap", () => st.fpsCap > 0 ? st.fpsCap + " fps" : "Off", d => {
 					int i = Math.Max(0, Array.IndexOf(FpsCaps, st.fpsCap));
 					st.fpsCap = FpsCaps[(i + d + FpsCaps.Length) % FpsCaps.Length];
 					ApplyFrameRate();
 				}));
-				m.Items.Add(MenuRow.Toggle("Show the 3D stage", () => st.showStage, v => st.showStage = v));
-				m.Items.Add(MenuRow.Choice("Hit effects", () => st.hitEffects == 0 ? "the game's pictures" : st.hitEffects == 1 ? "the skin's (" + Skin.Current.Name + ")" : "none",
+				m.Items.Add(MenuRow.Toggle("3D stage", () => st.showStage, v => st.showStage = v));
+				m.Items.Add(MenuRow.Choice("Hit effects", () => st.hitEffects == 0 ? "Game" : st.hitEffects == 1 ? "Skin" : "Off",
 					d => st.hitEffects = (st.hitEffects + d + 3) % 3));
-				m.Items.Add(MenuRow.Choice("Effect skin (the game's pictures)", FxSkinLabel, d => {
+				m.Items.Add(MenuRow.Choice("Effect skin", FxSkinLabel, d => {
 					int n = game != null ? Math.Max(1, game.Info.FxSkinCount) : 1;
 					st.fxSkin = ((st.fxSkin + d) % n + n) % n;
 				}));
-				m.Items.Add(MenuRow.Toggle("Show FAST / SLOW", () => st.showFastSlow, v => st.showFastSlow = v));
-				m.Items.Add(MenuRow.Toggle("Show timing info (F3)", () => st.showTimingInfo, v => st.showTimingInfo = v));
+				m.Items.Add(MenuRow.Toggle("FAST / SLOW", () => st.showFastSlow, v => st.showFastSlow = v));
+				m.Items.Add(MenuRow.Toggle("Timing info (F3)", () => st.showTimingInfo, v => st.showTimingInfo = v));
 				break;
 			case 2:
 				break;
 			default:
 				m.Items.Add(MenuRow.Toggle("Autoplay", () => st.autoplay, v => st.autoplay = v));
-				m.Items.Add(MenuRow.Toggle("HOW TO PLAY before a play", () => st.howToPlay, v => st.howToPlay = v));
+				m.Items.Add(MenuRow.Toggle("HOW TO PLAY screen", () => st.howToPlay, v => st.howToPlay = v));
 				// Wai Wai Party's two options that were items (MUSIC PLAYER, NO INFO); the rest are on SELECT MODE's ITEM tab
-				m.Items.Add(MenuRow.Toggle("Auto song playback (the marks' sounds at their times)", () => st.autoSongPlayback, v => st.autoSongPlayback = v));
-				m.Items.Add(MenuRow.Toggle("Show game info (score, gauge, judgements)", () => st.showGameInfo, v => st.showGameInfo = v));
+				m.Items.Add(MenuRow.Toggle("Auto song playback", () => st.autoSongPlayback, v => st.autoSongPlayback = v));
+				m.Items.Add(MenuRow.Toggle("Game info (score, gauge, judgements)", () => st.showGameInfo, v => st.showGameInfo = v));
 				m.Items.Add(new MenuRow { Label = "Player name", Value = () => rec.playerName, Activate = () => {
 					nameEdit = true;
 					nameText = rec.playerName == "PLAYER" ? "" : rec.playerName;
@@ -616,11 +626,15 @@ namespace Ugcc
 				}
 				break;
 			case State.Results:
-				if (StateTime > 0.5f &&
-				    ((kb != null && (kb.enterKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame ||
-				                    kb.fKey.wasPressedThisFrame || kb.jKey.wasPressedThisFrame)) ||
-				     (pad != null && (pad.buttonSouth.wasPressedThisFrame || pad.buttonEast.wasPressedThisFrame))))
-					GoSelect();
+				bool next = (kb != null && (kb.enterKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame ||
+				                            kb.fKey.wasPressedThisFrame || kb.jKey.wasPressedThisFrame)) ||
+				            (pad != null && (pad.buttonSouth.wasPressedThisFrame || pad.buttonEast.wasPressedThisFrame));
+				if (result.Gone) NextTune();
+				else if (next && StateTime > 0.3f) {
+					if (StateTime < ResultRevealed) stateSince = Time.realtimeSinceStartupAsDouble - ResultRevealed;   // the reveal at its end
+					else if (result.Leaving) NextTune();
+					else result.Leave();
+				}
 				break;
 			case State.Folder:
 				if (game != null && kb != null && kb.escapeKey.wasPressedThisFrame) GoSelect();
@@ -735,7 +749,8 @@ namespace Ugcc
 			if (calib == null) return;
 			float u = Ui.Unit, W = Screen.width, H = Screen.height;
 			Ui.Page(Time.realtimeSinceStartup);
-			Ui.Header("TIMING", "CALIBRATION", u);
+			Ui.Wash(StateTime);
+			Ui.Header("CALIBRATION", "TIMING", u, StateTime);
 			float frac;
 			int b = calib.BeatAt(out frac);
 			Vector2 c = new Vector2(W * 0.5f, H * 0.45f);
@@ -748,14 +763,14 @@ namespace Ugcc
 			Ui.Text(new Rect(c.x - r, c.y - r, 2 * r, 2 * r), live ? ((b % 4) + 1).ToString() : "", 70 * u, Theme.HeaderText, TextAnchor.MiddleCenter, true, 2f * u, Theme.TitleRim);
 			string line1, line2;
 			if (!calib.Done) {
-				line1 = b < 4 ? "Listen to the clicks, then tap a hit button (F / J, Space / Enter, a pad button) on every one." : "Keep tapping on the clicks.";
-				line2 = "[Esc|] cancels.";
+				line1 = b < 4 ? "Listen to the first four clicks..." : "Now tap a button on every click.";
+				line2 = "[Esc|East] Cancel";
 			} else {
-				line1 = calib.Taps >= 8 ? "Done: [Enter|Menu] uses the new judge offset.  [R|] tries again.  [Esc|East] keeps the old one." : "Too few taps landed near the clicks.  [R|] tries again, [Esc|East] goes back.";
-				line2 = "";
+				line1 = calib.Taps >= 8 ? "All done!" : "Not enough taps landed near the clicks.";
+				line2 = calib.Taps >= 8 ? "[Enter|Menu] Use the new offset   [R|] Try again   [Esc|East] Keep the old one" : "[R|] Try again   [Esc|East] Back";
 			}
-			Ui.Text(new Rect(0, c.y + r + 30 * u, W, 40 * u), line1, 26 * u, Ui.Ink, TextAnchor.MiddleCenter);
-			if (line2.Length > 0) Ui.Text(new Rect(0, c.y + r + 70 * u, W, 34 * u), line2, 20 * u, Theme.TextDim, TextAnchor.MiddleCenter);
+			Prompts.Draw(new Rect(0, c.y + r + 30 * u, W, 40 * u), line1, 28 * u, Ui.Ink, TextAnchor.MiddleCenter, true);
+			if (line2.Length > 0) Prompts.Draw(new Rect(0, c.y + r + 76 * u, W, 34 * u), line2, 22 * u, Theme.TextDim, TextAnchor.MiddleCenter);
 			// the last tap and the running result
 			if (!double.IsNaN(calib.LastDeltaMs) && calib.NowSeconds - calib.LastAt < 0.6) {
 				double d = calib.LastDeltaMs;
@@ -763,10 +778,10 @@ namespace Ugcc
 				Ui.Text(new Rect(0, c.y - r - 70 * u, W, 50 * u), s, 34 * u, d > 0 ? Hud.CSlow : Hud.CFast, TextAnchor.MiddleCenter, true, 1.5f * u, Theme.TextShadow);
 			}
 			double mean = calib.MeanMs, spread = calib.SpreadMs;
-			string res = calib.Taps == 0 ? "no taps yet" :
-				string.Format("{0} taps   mean {1:+0;-0;0} ms   spread {2} ms   ->   judge offset {3:+0;-0;0} ms  (now {4:+0;-0;0})", calib.Taps, mean,
+			string res = calib.Taps == 0 ? "No taps yet." :
+				string.Format("{0} taps   average {1:+0;-0;0} ms   spread {2} ms   New judge offset: {3:+0;-0;0} ms  (now {4:+0;-0;0})", calib.Taps, mean,
 				              double.IsNaN(spread) ? "-" : Math.Round(spread).ToString(), -Math.Round(mean), st.judgeOffsetMs);
-			Ui.HelpBar(res, "The judge offset moves when presses count; the audio offset (Options) moves when the music is heard.", u);
+			Ui.HelpBar(res, "", "The judge offset shifts when your presses count. To shift when you hear the music, use Audio offset in Options.", u, StateTime);
 		}
 
 		// ---- play ---------------------------------------------------------------------------
@@ -820,7 +835,7 @@ namespace Ugcc
 		/// <summary>The effect skin option: each song's own, or one of the game's (BASIC, FLOWER ...).</summary>
 		string FxSkinLabel()
 		{
-			if (st.fxSkin <= 0) return "each song's own";
+			if (st.fxSkin <= 0) return "Song default";
 			string n = game != null ? game.FxSkinName(st.fxSkin) : "";
 			return n.Length > 0 ? n : "skin " + st.fxSkin;
 		}
@@ -938,19 +953,20 @@ namespace Ugcc
 		{
 			float u = Ui.Unit, W = Screen.width, H = Screen.height;
 			Ui.Page(Time.realtimeSinceStartup);
-			float y = Ui.Header("GAME DATA", "UGCC-PC", u) + 40 * u;
+			Ui.Wash(StateTime);
+			float y = Ui.Header("GAME DATA", "UGCC-PC", u, StateTime) + 40 * u;
 			float x = 80 * u, w = W - 160 * u;
-			Ui.Text(new Rect(x, y, w, 40 * u), "Choose the game data to play:", 30 * u, Ui.Ink, TextAnchor.MiddleLeft, true);
+			Ui.Text(new Rect(x, y, w, 40 * u), "Where is your game data?", 30 * u, Ui.Ink, TextAnchor.MiddleLeft, true);
 			y += 50 * u;
-			Ui.Text(new Rect(x, y, w, 34 * u), "* a GROOVE COASTER arcade install (GC1EX, or its data folder), or", 24 * u, Ui.Ink, TextAnchor.MiddleLeft);
+			Ui.Fit(new Rect(x, y, w, 34 * u), "•  A GROOVE COASTER arcade install (GC1EX, GC4MAX and so on), or just its data folder", 24 * u, Ui.Ink, TextAnchor.MiddleLeft);
 			y += 36 * u;
-			Ui.Text(new Rect(x, y, w, 34 * u), "* a Wai Wai Party dump (a romfs, or the folder holding the base game, its update and the DLC).", 24 * u, Ui.Ink, TextAnchor.MiddleLeft);
+			Ui.Fit(new Rect(x, y, w, 34 * u), "•  A Groove Coaster: Wai Wai Party!!!! dump: its romfs, or a folder with the game, its update and the DLC", 24 * u, Ui.Ink, TextAnchor.MiddleLeft);
 			y += 36 * u;
-			Ui.Text(new Rect(x, y, w, 34 * u), "The files are read as they are; nothing is copied or converted.", 22 * u, Theme.TextDim, TextAnchor.MiddleLeft);
+			Ui.Fit(new Rect(x, y, w, 34 * u), "Your files are read where they are. Nothing gets copied or changed.", 22 * u, Theme.TextDim, TextAnchor.MiddleLeft);
 			y += 60 * u;
 			GUIStyle field = new GUIStyle(GUI.skin.textField) { fontSize = (int)(24 * u), alignment = TextAnchor.MiddleLeft, padding = new RectOffset((int)(12 * u), (int)(12 * u), 0, 0) };
 			field.normal.background = field.focused.background = field.hover.background = Hud.White;
-			field.normal.textColor = field.focused.textColor = field.hover.textColor = Ui.Ink;
+			field.normal.textColor = field.focused.textColor = field.hover.textColor = Theme.CardText;
 			Ui.Frame(new Rect(x - 2 * u, y - 2 * u, w - 436 * u, 58 * u), Theme.SearchFrame, 2f * u);
 			folderText = GUI.TextField(new Rect(x, y, w - 440 * u, 54 * u), folderText, field);
 			bool enter = UnityEngine.Event.current.type == EventType.KeyDown &&
@@ -963,15 +979,13 @@ namespace Ugcc
 			y += 80 * u;
 			if (!string.IsNullOrEmpty(folderError))
 				Ui.Text(new Rect(x, y, w, 40 * u), folderError, 24 * u, Theme.Error, TextAnchor.MiddleLeft, true);
-			if (game != null && MenuButton(new Rect(x, H - 150 * u, 300 * u, 54 * u), "Back to the songs", u)) GoSelect();
+			if (game != null && MenuButton(new Rect(x, H - 150 * u, 300 * u, 54 * u), "Back to song select", u)) GoSelect();
 		}
 
-		/// <summary>A button in the menus' look (a pale hexagon); true when clicked.</summary>
+		/// <summary>A button in the menus' look (a tab, lit under the mouse); true when clicked.</summary>
 		static bool MenuButton(Rect r, string label, float u)
 		{
-			bool hover = r.Contains(UnityEngine.Event.current.mousePosition);
-			Ui.Hex(r, 16 * u, hover ? Theme.TabOnTop : Theme.PillTop, hover ? Theme.TabOnBottom : Theme.PillBottom);
-			Ui.Text(r, label, 24 * u, hover ? Theme.TabOnText : Ui.Ink, TextAnchor.MiddleCenter, true);
+			Ui.Tab(r, label, r.Contains(UnityEngine.Event.current.mousePosition), u);
 			return GUI.Button(r, GUIContent.none, GUIStyle.none);
 		}
 
@@ -980,6 +994,7 @@ namespace Ugcc
 		{
 			float u = Ui.Unit, W = Screen.width, H = Screen.height, t = StateTime;
 			Ui.Page(Time.realtimeSinceStartup);
+			Ui.Wash(t);
 			// a rail sweeping across, the rider on it
 			int n = 48;
 			Vector2 prev = Vector2.zero;
@@ -1010,18 +1025,20 @@ namespace Ugcc
 			Ui.Text(new Rect(0, cy + 90 * u, W, 50 * u), "UNTITLED  GROOVE  COASTER  CLONE", 30 * u, Theme.TitleSubtitle, TextAnchor.MiddleCenter, true);
 			float blink = 0.55f + 0.45f * Mathf.Sin(t * 4f);
 			Prompts.Draw(new Rect(0, H * 0.78f, W, 60 * u), "PRESS  [Enter|Menu]", 40 * u, Theme.A(Theme.TitlePress, blink), TextAnchor.MiddleCenter, true);
-			string data = game != null ? game.KindName + "   ·   " + game.Songs.Length + " songs   ·   " + game.Root : "no game data chosen yet";
+			string data = game != null ? game.KindName + "   ·   " + game.Songs.Length + " songs   ·   " + game.Root : "No game data picked yet";
 			Ui.Text(new Rect(0, H - 80 * u, W, 34 * u), data, 20 * u, Theme.TextDim, TextAnchor.MiddleCenter);
 			if (UnityEngine.Event.current.type == EventType.MouseDown) titleClicked = true;
 		}
 
 		bool titleClicked;
 
-		/// <summary>"Let's GROOVE!": a dark band across the page, the words in pink, then NOW LOADING.</summary>
+		/// <summary>"Let's GROOVE!": a dark band across the page, the words in pink, then NOW LOADING (GC4: the
+		/// words pop up glowing, the band closes, the globe swells and the page washes out to white).</summary>
 		void GrooveGUI()
 		{
 			float u = Ui.Unit, W = Screen.width, H = Screen.height, t = StateTime;
 			Ui.Page(Time.realtimeSinceStartup);
+			if (Ui.Gc4) { GrooveGc4(u, W, H, t); return; }
 			float open = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 0.18f)) * Mathf.Clamp01((GrooveSeconds - 0.25f - t) / 0.2f);
 			float bh = 340 * u * open;
 			if (bh > 1f) {
@@ -1035,6 +1052,37 @@ namespace Ugcc
 			}
 			if (t > GrooveSeconds - 0.3f)
 				Ui.Text(new Rect(0, H * 0.62f, W, 40 * u), "NOW LOADING...", 22 * u, Theme.TextDim, TextAnchor.MiddleCenter);
+		}
+
+		void GrooveGc4(float u, float W, float H, float t)
+		{
+			float open = Motion.Out(t, 0.05f, 0.16f) * (1f - Motion.InOut(t, GrooveSeconds - 0.5f, 0.18f));
+			float bh = 330 * u * open, cy = H * 0.42f;
+			if (bh > 1f) {
+				Rect band = new Rect(0, cy - bh * 0.5f, W, bh);
+				Ui.Fill(band, Theme.GrooveBand);
+				Ui.Fill(new Rect(0, band.y, W, 2 * u), Theme.GrooveLines);
+				Ui.Fill(new Rect(0, band.yMax - 2 * u, W, 2 * u), Theme.GrooveLines);
+			}
+			float pop = Motion.Pop(t, 0f, 0.28f), a = Motion.Out(t, 0f, 0.12f) * (1f - Motion.InOut(t, GrooveSeconds - 0.55f, 0.2f));
+			float size = Mathf.Min(150 * u, W / 6.2f);
+			using (Ui.Pop(a, Mathf.Lerp(0.6f, 1f, pop), new Vector2(W * 0.5f, cy))) {
+				for (int g = 2; g >= 1; g--) {
+					Color glow = Theme.A(Theme.GrooveRim, 0.35f / g);
+					Ui.Text(new Rect(0, cy - size * 1.12f, W, size), "Let's", size * 0.82f, glow, TextAnchor.MiddleCenter, true, 6f * g * u, glow);
+					Ui.Text(new Rect(0, cy - size * 0.1f, W, size * 1.1f), "GROOVE!", size, glow, TextAnchor.MiddleCenter, true, 6f * g * u, glow);
+				}
+				Ui.Text(new Rect(0, cy - size * 1.12f, W, size), "Let's", size * 0.82f, Theme.GrooveText, TextAnchor.MiddleCenter, true, 3f * u, Theme.GrooveRim);
+				Ui.Text(new Rect(0, cy - size * 0.1f, W, size * 1.1f), "GROOVE!", size, Theme.GrooveText, TextAnchor.MiddleCenter, true, 3f * u, Theme.GrooveRim);
+			}
+			// the globe swelling as the page goes white
+			float wash = Motion.InOut(t, GrooveSeconds - 0.42f, 0.38f);
+			if (wash > 0f) {
+				Ui.Globe(new Vector2(W * 0.5f, H * 0.47f), Mathf.Min(W, H) * (0.3f + 0.25f * wash), Time.realtimeSinceStartup, Theme.A(Theme.Globe, 1f - wash * 0.6f), u);
+				Ui.WashOut(wash);
+			}
+			if (t > GrooveSeconds - 0.25f)
+				Ui.Text(new Rect(0, H * 0.5f, W, 40 * u), "NOW LOADING...", 24 * u, Theme.A(Theme.GrooveText, 0.8f), TextAnchor.MiddleCenter, true);
 		}
 
 		string ChartName(int slot)
@@ -1118,30 +1166,35 @@ namespace Ugcc
 			}
 			if (atStep == 0) {
 				// the menus as a player walks them: select music, select mode, Let's GROOVE, how to play
+				float at = StateTime;
 				if (state == State.Select) {
-					if (atFrame == 30) Shot("00_select.png");
-					if (atFrame == 32) select.Set(SongSelect.Sort.Level, "");
-					if (atFrame == 38) select.OpenSongFolder();
-					if (atFrame == 45) Shot("00b_level.png");
-					if (atFrame == 47) select.Set(SongSelect.Sort.Title, atSong.Length > 2 ? atSong.Substring(0, 3) : "a");
-					if (atFrame == 60) Shot("00c_search.png");
-					if (atFrame == 62) select.Set(SongSelect.Sort.Genre, "");
-					if (atFrame == 63) select.OpenSongFolder();
-					if (atFrame == 68) Shot("00d_genre.png");
-					if (atFrame == 70) {
-						if (atRandom) select.PickRandom();                // RANDOM, as the button: a song drawn and on to SELECT MODE
-						else select.Decide(game.Songs[sel], Slot);
-					}
+					AtOnce(at, 0.12f, "sel_intro", () => Shot("00a_intro.png"));
+					AtOnce(at, 0.9f, "sel_shot", () => Shot("00_select.png"));
+					AtOnce(at, 1.0f, "sel_level", () => select.Set(SongSelect.Sort.Level, ""));
+					AtOnce(at, 1.1f, "sel_lvopen", () => select.OpenSongFolder());
+					AtOnce(at, 1.6f, "sel_lvshot", () => Shot("00b_level.png"));
+					AtOnce(at, 1.7f, "sel_search", () => select.Set(SongSelect.Sort.Title, atSong.Length > 2 ? atSong.Substring(0, 3) : "a"));
+					AtOnce(at, 2.2f, "sel_seshot", () => Shot("00c_search.png"));
+					AtOnce(at, 2.3f, "sel_genre", () => select.Set(SongSelect.Sort.Genre, ""));
+					AtOnce(at, 2.35f, "sel_gnopen", () => select.OpenSongFolder());
+					AtOnce(at, 2.9f, "sel_gnshot", () => Shot("00d_genre.png"));
+					AtOnce(at, 3.0f, "sel_go", () => {
+						if (atRandom) select.PickRandom();                // RANDOM, as the button: the spin, a song drawn and on to SELECT MODE
+						else { Song pickS = game.Songs[sel]; int pickSlot = Slot; select.Confirm(() => select.Decide(pickS, pickSlot)); }
+					});
+					AtOnce(at, atRandom ? 3.5f : 3.18f, "sel_leave", () => Shot(atRandom ? "00e_spin.png" : "00e_leave.png"));
 				} else if (state == State.Mode) {
-					if (atFrame == 90) Shot("01_mode.png");
-					if (atFrame == 92) mode.ShowTab(1);
-					if (atFrame == 96) Shot("01b_item.png");
-					if (atFrame == 97) mode.ShowTab(3);
-					if (atFrame == 100) Shot("01c_sound.png");
-					if (atFrame == 101) mode.ShowTab(2);
-					if (atFrame == 104) Shot("01d_skin.png");
-					if (atFrame == 106) mode.ShowTab(0);
-					if (atFrame == 108) mode.Start(mode.Slot);
+					AtOnce(at, 0.15f, "mode_intro", () => Shot("01a_intro.png"));
+					AtOnce(at, 0.9f, "mode_shot", () => Shot("01_mode.png"));
+					AtOnce(at, 1.0f, "mode_item", () => mode.ShowTab(1));
+					AtOnce(at, 1.45f, "mode_itshot", () => Shot("01b_item.png"));
+					AtOnce(at, 1.5f, "mode_sound", () => mode.ShowTab(3));
+					AtOnce(at, 1.95f, "mode_soshot", () => Shot("01c_sound.png"));
+					AtOnce(at, 2.0f, "mode_skin", () => mode.ShowTab(2));
+					AtOnce(at, 2.45f, "mode_skshot", () => Shot("01d_skin.png"));
+					AtOnce(at, 2.5f, "mode_diff", () => mode.ShowTab(0));
+					AtOnce(at, 2.9f, "mode_go", () => mode.Confirm());
+					AtOnce(at, 3.1f, "mode_leave", () => Shot("01e_leave.png"));
 				} else if (state == State.Groove) {
 					if (StateTime >= 0.6f && !atShot.Contains("groove")) { atShot.Add("groove"); Shot("02_groove.png"); }
 				} else if (state == State.HowTo) {
@@ -1230,8 +1283,11 @@ namespace Ugcc
 				return;
 			}
 			if (atStep == 2) {
+				AtOnce(StateTime, 1.0f, "res_reveal", () => Shot("90a_reveal.png"));
 				if (StateTime >= 2.8f && !atShot.Contains("results")) { atShot.Add("results"); Shot("90_results.png"); }
-				if (StateTime >= 3.2f) AutotestEnd();
+				AtOnce(StateTime, 3.0f, "res_leave", () => result.Leave());
+				AtOnce(StateTime, 3.32f, "res_next", () => Shot("91_next.png"));
+				if (StateTime >= 3.6f) AutotestEnd();
 			}
 		}
 
@@ -1293,6 +1349,14 @@ namespace Ugcc
 		int atShotFrame = -1;                                  // one capture a frame: a second one replaces the first
 
 		void Shot(string name) { ScreenCapture.CaptureScreenshot(Path.Combine(atShots, name)); atShotFrame = Time.frameCount; }
+
+		/// <summary>(The autotest) `act` once, when the screen's clock has reached `when`.</summary>
+		void AtOnce(float now, float when, string key, Action act)
+		{
+			if (now < when || atShot.Contains(key)) return;
+			atShot.Add(key);
+			act();
+		}
 
 		void Log(string line)
 		{

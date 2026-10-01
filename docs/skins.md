@@ -3,16 +3,40 @@
 A skin changes how UGCC-PC looks and sounds: the menus' colours, fonts,
 background and logo; the marks' colours, size, outline and pictures; the
 hit effects' pictures; the hit sounds. It is a folder with a text file and,
-if you like, pictures and sounds. Everything a skin leaves out keeps
-UGCC's built-in look, so a skin can be as small as one line.
+if you like, pictures and sounds. Everything a skin leaves out keeps the
+built-in look it is based on, so a skin can be as small as one line.
+
+## The two built-in looks
+
+Options -> Display -> **Skin** has two looks built in, and any skin you add:
+
+* **GC4** (the default), after GROOVE COASTER 4's menus: purple-to-pink
+  pages with a turning wireframe globe, a dark title band with TUNE n,
+  small tab boxes (the chosen one a cream hexagon between chevrons), and
+  the controls as big icons along the bottom. On SELECT MUSIC the chosen
+  song opens up in the middle of the list -- its jacket in a gold hexagon,
+  its charts with their levels, high scores and ranks -- and the list wraps
+  round past it; the level sort is the arcade's *Difficulty* (folders such
+  as SIMPLE 3 and HARD 12). On a wide screen the song's jacket also shows
+  large beside the list.
+* **GC3**, UGCC's first look, after GROOVE COASTER 3's: cream pages with
+  drifting panes, the pink-red title band, hexagonal tabs, pink song rows
+  with the chosen song's orange card beside the list.
+
+Both move the same way: a page comes up out of white (GC4) or cream (GC3),
+the title band wipes in, the rows follow one by one and the controls slide
+up; choosing a song lights its card and fades the page out; RANDOM spins the
+list and stops on a song; SELECT MODE's tabs slide their content in and a
+choice rings out; RESULT spells out its word and reveals the counts and the
+score line by line, then "Let's play the next tune!".
 
 ## Making one
 
-1. Options -> Display -> **Write the built-in skin out as a template**. This
-   writes a folder called "My skin" into the Skins folder beside
-   UGCC-PC.exe (or into UGCC-PC's own data folder when that one cannot be
-   written): `skin.ini` with every setting at its built-in value, the
-   built-in pictures and sounds, and a README.
+1. Options -> Display -> **Make a new skin from this one**. This writes a
+   folder called "My skin" into the Skins folder beside UGCC-PC.exe (or
+   into UGCC-PC's own data folder when that one cannot be written):
+   `skin.ini` with every setting at the value of the look in use (and
+   `Base` set to it), the built-in pictures and sounds, and a README.
 2. Edit what you want to change. Delete what you do not: a skin that only
    changes three colours can be a `skin.ini` of three lines.
 3. Options -> Display -> **Skin**: pick it. The folder's name is the skin's
@@ -28,6 +52,7 @@ Skins folder.
 [General]
 Name = Night
 Author = you
+Base = GC4                ; the built-in look a key left out keeps: GC4 or GC3
 
 [Menu]
 PageTop = 202838          ; the page's gradient, top
@@ -46,6 +71,11 @@ EffectScale = 0.9
 SoundVolume = 0.8
 ```
 
+* `[General] Base`: `GC4` or `GC3` -- every key the skin does not set
+  takes that look's value. A skin without `Base` is based on GC3, the look
+  every skin made before GC4 came was written from. `[Menu] Look` picks the layout
+  (`GC4` or `GC3`) apart from the colours; a key marked *(GC4)* or *(GC3)*
+  in the template is drawn by that layout only.
 * Sections: `[Menu]` (every screen outside a play), `[Hud]` (the play's
   text, gauge and judgements), `[Notes]` (marks, bands, rail, rider),
   `[Effects]` (the hit effects' size and opacity, the MISS puff, the
@@ -98,8 +128,10 @@ it plays one, is the chart's choice.
 | `flare_great.png`, `flare_cool.png`, `flare_good.png`, `flare_miss.png` | the flare at the rider on each judgement (one picture each, square) |
 
 **Menus** (`menu/`): `background.png` (the menus' page, scaled to cover the
-screen, in place of the pink page), `logo.png` (the title screen's name, in
-place of UGCC).
+screen, in place of the drawn one), `logo.png` (the title screen's name, in
+place of UGCC), `navigator.png` (a character standing at the bottom right of
+the menus, as the arcade's navigators do; transparent PNG, drawn behind the
+lists; with one, GC4's wide SELECT MUSIC leaves out the large jacket).
 
 ## Sounds
 
@@ -128,5 +160,6 @@ the skin ([sound-packs.md](sound-packs.md)).
    on Windows, `~/.config/unity3d/UGCC/UGCC-PC/Skins` on Linux).
 
 A folder is a skin when it holds a `skin.ini`. The code: `Skin.cs` (finding,
-reading, writing the template), `Theme.cs` (every key and its built-in
-value), `NoteArt.cs`, `FxArt.cs`, `SynthHits.cs`, `Ui.cs`.
+reading, writing the template; the GC3 look's values), `Theme.cs` (every key
+and its GC4 value), `Ui.cs` (the menus' pieces in both layouts), `Motion.cs`
+(the menus' timing), `NoteArt.cs`, `FxArt.cs`, `SynthHits.cs`.

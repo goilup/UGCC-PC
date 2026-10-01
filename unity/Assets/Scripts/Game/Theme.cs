@@ -1,9 +1,10 @@
 // Theme.cs -- every colour, size, font and switch of UGCC's look, by name.
-// The fields hold the built-in look; a skin's skin.ini overrides any of them
-// ([Section] Key = value, docs/skins.md), and Theme.WriteIni writes them all
-// out, with their descriptions, as a template.  To add a skinnable value,
-// declare it here with a [Key] and use the field: the skin loader and the
-// template writer find it by reflection.
+// The fields hold the built-in look (GC4); a skin's skin.ini overrides any of
+// them ([Section] Key = value, docs/skins.md) -- the GC3 look is such a skin,
+// built in (Skin.cs) -- and Theme.WriteIni writes them all out, with their
+// descriptions, as a template.  To add a skinnable value, declare it here
+// with a [Key], use the field, and give the GC3 skin its value too: the skin
+// loader and the template writer find the keys by reflection.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -25,115 +26,143 @@ namespace Ugcc
 	{
 		static Color C(float r, float g, float b, float a = 1f) { return new Color(r, g, b, a); }
 
+		/// <summary>A colour as skin.ini writes it: RRGGBB or RRGGBBAA.</summary>
+		static Color H(string hex) { Color c; if (!ParseColor(hex, out c)) throw new ArgumentException("not a colour: " + hex); return c; }
+
 		/// <summary>`c` with its alpha scaled by `a` (the look's colours used fainter).</summary>
 		public static Color A(Color c, float a) { c.a *= a; return c; }
 
 		// ---- [Menu]: the pages (select music, select mode, how to play, result, title) ------------
+		// The built-in values are the GC4 look; the GC3 look is the skin Skin.Gc3 (Skin.cs), which sets
+		// every key of this section.  A key marked (GC4) or (GC3) is drawn by that look only.
 
-		[Key("Menu", "the page's gradient, top")] public static Color PageTop = C(0.99f, 0.97f, 0.95f);
-		[Key("Menu", "the page's gradient, bottom")] public static Color PageBottom = C(0.99f, 0.93f, 0.9f);
-		[Key("Menu", "the faint panes drifting across the page")] public static Color PagePanes = C(1f, 0.75f, 0.8f, 0.1f);
-		[Key("Menu", "their edges")] public static Color PagePaneEdges = C(0.95f, 0.55f, 0.62f, 0.1f);
-		[Key("Menu", "the stripes at the page's top and bottom")] public static Color PageStripes = C(0.97f, 0.62f, 0.66f, 0.3f);
-		[Key("Menu", "the title band (SELECT MUSIC ...), left end")] public static Color HeaderLeft = C(0.93f, 0.16f, 0.33f);
-		[Key("Menu", "the title band, middle")] public static Color HeaderMiddle = C(0.97f, 0.55f, 0.62f);
-		[Key("Menu", "the title band, right end")] public static Color HeaderRight = C(0.99f, 0.86f, 0.88f);
-		[Key("Menu", "the lines along the title band")] public static Color HeaderLines = C(0.93f, 0.25f, 0.4f, 0.8f);
-		[Key("Menu", "the title band's text")] public static Color HeaderText = C(1f, 1f, 1f);
-		[Key("Menu", "the pill at the band's right (the game), top")] public static Color PillTop = C(1f, 0.97f, 0.96f);
-		[Key("Menu", "the pill, bottom")] public static Color PillBottom = C(1f, 0.9f, 0.9f);
-		[Key("Menu", "the pill's text")] public static Color PillText = C(0.45f, 0.35f, 0.4f);
-		[Key("Menu", "text on the page")] public static Color Text = C(0.22f, 0.17f, 0.19f);
-		[Key("Menu", "quieter text on the page")] public static Color TextDim = C(0.45f, 0.38f, 0.42f);
-		[Key("Menu", "white text's shadow")] public static Color TextShadow = C(0.25f, 0.1f, 0.12f, 0.55f);
-		[Key("Menu", "the rim of white titles")] public static Color TitleRim = C(0.55f, 0.1f, 0.2f, 0.9f);
-		[Key("Menu", "the accent: the chosen thing's frame, the search box in use")] public static Color Accent = C(1f, 0.62f, 0.2f);
-		[Key("Menu", "error messages")] public static Color Error = C(0.85f, 0.1f, 0.2f);
-		[Key("Menu", "the help box at the bottom, top")] public static Color HelpTop = C(1f, 1f, 1f, 0.92f);
-		[Key("Menu", "the help box, bottom")] public static Color HelpBottom = C(1f, 0.9f, 0.93f, 0.92f);
-		[Key("Menu", "the help box's frame")] public static Color HelpFrame = C(0.9f, 0.6f, 0.75f, 0.9f);
-		[Key("Menu", "a difficulty's colour: SIMPLE / EASY")] public static Color Difficulty1 = C(0.35f, 0.9f, 0.85f);
-		[Key("Menu", "NORMAL")] public static Color Difficulty2 = C(0.98f, 0.88f, 0.35f);
-		[Key("Menu", "HARD")] public static Color Difficulty3 = C(0.95f, 0.35f, 0.5f);
-		[Key("Menu", "EXTRA / MASTER")] public static Color Difficulty4 = C(0.78f, 0.78f, 0.82f);
-		[Key("Menu", "the dark score panels, top")] public static Color PanelTop = C(0.3f, 0.27f, 0.3f, 0.94f);
-		[Key("Menu", "the dark score panels, bottom")] public static Color PanelBottom = C(0.2f, 0.18f, 0.2f, 0.94f);
-		[Key("Menu", "their frames")] public static Color PanelFrame = C(0.9f, 0.3f, 0.45f, 0.8f);
-		[Key("Menu", "labels on the panels")] public static Color PanelLabel = C(0.88f, 0.88f, 0.93f);
-		[Key("Menu", "numbers and text on the panels")] public static Color PanelText = C(1f, 1f, 1f);
-		[Key("Menu", "a jacket's frame")] public static Color JacketFrame = C(0.35f, 0.4f, 0.5f);
-		[Key("Menu", "NEW RECORD")] public static Color NewRecord = C(1f, 0.85f, 0.2f);
-		[Key("Menu", "a rank badge, top")] public static Color BadgeTop = C(0.3f, 0.28f, 0.3f);
-		[Key("Menu", "a rank badge, bottom")] public static Color BadgeBottom = C(0.18f, 0.16f, 0.18f);
-		[Key("Menu", "a rank badge's frame")] public static Color BadgeFrame = C(0.75f, 0.7f, 0.5f, 0.8f);
-		[Key("Menu", "the rank's letters (S++ ...)")] public static Color Rank = C(1f, 0.93f, 0.2f);
-		[Key("Menu", "their rim")] public static Color RankRim = C(0.35f, 0.25f, 0f);
-		[Key("Menu", "the PERFECT badge, top")] public static Color PerfectTop = C(1f, 0.55f, 0.8f);
-		[Key("Menu", "the PERFECT badge, bottom")] public static Color PerfectBottom = C(0.75f, 0.45f, 1f);
-		[Key("Menu", "FULL CHAIN, top")] public static Color FullChainTop = C(0.45f, 0.95f, 0.55f);
-		[Key("Menu", "FULL CHAIN, bottom")] public static Color FullChainBottom = C(0.2f, 0.7f, 0.5f);
-		[Key("Menu", "NO MISS, top")] public static Color NoMissTop = C(1f, 0.75f, 0.3f);
-		[Key("Menu", "NO MISS, bottom")] public static Color NoMissBottom = C(0.95f, 0.5f, 0.2f);
-		[Key("Menu", "CLEAR, top")] public static Color ClearTop = C(0.5f, 0.8f, 1f);
-		[Key("Menu", "CLEAR, bottom")] public static Color ClearBottom = C(0.3f, 0.55f, 0.95f);
-		[Key("Menu", "FAILED, top")] public static Color FailedTop = C(0.55f, 0.55f, 0.6f);
-		[Key("Menu", "FAILED, bottom")] public static Color FailedBottom = C(0.4f, 0.4f, 0.45f);
-		[Key("Menu", "the badges' text")] public static Color BadgeText = C(1f, 1f, 1f);
+		[Key("Menu", "the look's layout: GC4 (purple pages, the chosen song opened up in the list) or GC3 (cream pages, the song's card beside the list)")]
+		public static string Look = "GC4";
 
-		[Key("Menu", "a sort tab, chosen, top")] public static Color TabOnTop = C(1f, 0.86f, 0.45f);
-		[Key("Menu", "a sort tab, chosen, bottom")] public static Color TabOnBottom = C(1f, 0.62f, 0.2f);
-		[Key("Menu", "a chosen tab's text")] public static Color TabOnText = C(0.45f, 0.2f, 0f);
-		[Key("Menu", "a sort tab, top")] public static Color TabOffTop = C(0.86f, 0.83f, 0.82f);
-		[Key("Menu", "a sort tab, bottom")] public static Color TabOffBottom = C(0.74f, 0.71f, 0.71f);
-		[Key("Menu", "a tab's text")] public static Color TabOffText = C(0.3f, 0.28f, 0.3f);
-		[Key("Menu", "the search box")] public static Color SearchBack = C(1f, 1f, 1f, 0.95f);
-		[Key("Menu", "the search box's frame")] public static Color SearchFrame = C(0.85f, 0.6f, 0.7f);
-		[Key("Menu", "the search box's magnifier and hint")] public static Color SearchIcon = C(0.7f, 0.45f, 0.55f);
-		[Key("Menu", "a song row, left end")] public static Color RowLeft = C(0.96f, 0.5f, 0.58f);
-		[Key("Menu", "a song row, right end")] public static Color RowRight = C(0.99f, 0.8f, 0.83f);
-		[Key("Menu", "a song row's frame")] public static Color RowFrame = C(0.9f, 0.25f, 0.4f);
-		[Key("Menu", "the chosen row, left end")] public static Color RowOnLeft = C(1f, 0.66f, 0.2f);
-		[Key("Menu", "the chosen row, right end")] public static Color RowOnRight = C(1f, 0.86f, 0.5f);
-		[Key("Menu", "the chosen row's frame")] public static Color RowOnFrame = C(0.95f, 0.4f, 0.1f);
-		[Key("Menu", "the glow around the chosen row")] public static Color RowGlow = C(1f, 0.75f, 0.2f, 0.55f);
-		[Key("Menu", "a row's title")] public static Color RowText = C(1f, 1f, 1f);
-		[Key("Menu", "its rim")] public static Color RowTextRim = C(0.45f, 0.1f, 0.18f, 0.9f);
-		[Key("Menu", "a folder header, left end")] public static Color FolderLeft = C(0.55f, 0.8f, 0.98f, 0.95f);
-		[Key("Menu", "a folder header, right end")] public static Color FolderRight = C(0.75f, 0.9f, 1f, 0.35f);
-		[Key("Menu", "a folder's name")] public static Color FolderText = C(1f, 1f, 1f);
-		[Key("Menu", "its rim")] public static Color FolderTextRim = C(0.2f, 0.45f, 0.75f, 0.8f);
-		[Key("Menu", "the RANDOM button (the sort tabs' last), top")] public static Color RandomLeft = C(0.7f, 0.45f, 0.95f);
-		[Key("Menu", "the RANDOM button, bottom")] public static Color RandomRight = C(0.95f, 0.75f, 1f);
-		[Key("Menu", "the favourite star")] public static Color Favourite = C(1f, 0.85f, 0.1f);
-		[Key("Menu", "the song's card, top")] public static Color CardTop = C(1f, 0.72f, 0.3f, 0.96f);
-		[Key("Menu", "the song's card, bottom")] public static Color CardBottom = C(1f, 0.88f, 0.55f, 0.96f);
-		[Key("Menu", "the card's frame")] public static Color CardFrame = C(0.95f, 0.4f, 0.2f);
-		[Key("Menu", "the card's title rim")] public static Color CardTitleRim = C(0.55f, 0.25f, 0.05f, 0.9f);
-		[Key("Menu", "text on the card")] public static Color CardText = C(0.3f, 0.18f, 0.1f);
-		[Key("Menu", "quieter text on the card")] public static Color CardTextDim = C(0.45f, 0.28f, 0.15f);
-		[Key("Menu", "a missing jacket")] public static Color JacketBack = C(0.3f, 0.28f, 0.32f);
+		[Key("Menu", "the page's gradient, top")] public static Color PageTop = H("5B3FC0");
+		[Key("Menu", "the page's gradient, middle")] public static Color PageMiddle = H("A866BE");
+		[Key("Menu", "the page's gradient, bottom")] public static Color PageBottom = H("F093B8");
+		[Key("Menu", "the colour a page comes up out of (and fades into)")] public static Color Wash = H("FFF8FC");
+		[Key("Menu", "the wireframe globe turning behind the page (00000000: none)")] public static Color Globe = H("FFF0FF6B");
+		[Key("Menu", "the faint panes drifting across the page (00000000: none)")] public static Color PagePanes = H("FFBFCC00");
+		[Key("Menu", "their edges")] public static Color PagePaneEdges = H("F28C9E00");
+		[Key("Menu", "the stripes across the page's top and bottom")] public static Color PageStripes = H("FFA6E080");
+		[Key("Menu", "(GC4) the bar across the very top, top")] public static Color TopBarTop = H("4419C2");
+		[Key("Menu", "(GC4) the top bar, bottom")] public static Color TopBarBottom = H("6E45E6");
+		[Key("Menu", "(GC4) the lines along the top bar")] public static Color TopBarLines = H("B59CFF8C");
+		[Key("Menu", "(GC4) the game's name in the top bar")] public static Color TopBarText = H("E6E0FFD9");
+		[Key("Menu", "the title band (SELECT MUSIC ...), left end")] public static Color HeaderLeft = H("140F4D00");
+		[Key("Menu", "the title band, middle")] public static Color HeaderMiddle = H("140F4DD9");
+		[Key("Menu", "the title band, right end")] public static Color HeaderRight = H("0F0B40EB");
+		[Key("Menu", "the lines along the title band")] public static Color HeaderLines = H("9C8CFF99");
+		[Key("Menu", "the title band's text")] public static Color HeaderText = H("FFFFFF");
+		[Key("Menu", "(GC3) the pill at the band's right (the game), top")] public static Color PillTop = H("FFF7F5");
+		[Key("Menu", "(GC3) the pill, bottom")] public static Color PillBottom = H("FFE6E6");
+		[Key("Menu", "(GC3) the pill's text")] public static Color PillText = H("735966");
+		[Key("Menu", "text on the page")] public static Color Text = H("FFFFFF");
+		[Key("Menu", "quieter text on the page")] public static Color TextDim = H("EBE0FFD9");
+		[Key("Menu", "white text's shadow")] public static Color TextShadow = H("2E0D4799");
+		[Key("Menu", "the rim of big titles")] public static Color TitleRim = H("FFFFFFF2");
+		[Key("Menu", "the accent: the chosen thing's frame, the search box in use")] public static Color Accent = H("FFD94C");
+		[Key("Menu", "the chevrons above and below the chosen song, between the tabs")] public static Color Chevron = H("FFD94C");
+		[Key("Menu", "the light that sweeps over what was chosen")] public static Color Flash = H("FFFFFFD9");
+		[Key("Menu", "error messages")] public static Color Error = H("FF4C66");
+		[Key("Menu", "the controls' strip at the bottom, top")] public static Color HelpTop = H("1F1440A6");
+		[Key("Menu", "the controls' strip, bottom")] public static Color HelpBottom = H("0D0626C7");
+		[Key("Menu", "its edge")] public static Color HelpFrame = H("CCB2FF80");
+		[Key("Menu", "(GC4) the band with the line saying what to do")] public static Color SayBand = H("2E2147A6");
+		[Key("Menu", "the help's text")] public static Color HelpText = H("FFFFFF");
+		[Key("Menu", "the help's quieter text")] public static Color HelpTextDim = H("E0D9FAD9");
+		[Key("Menu", "a difficulty's colour: SIMPLE / EASY")] public static Color Difficulty1 = H("5CE0E0");
+		[Key("Menu", "NORMAL")] public static Color Difficulty2 = H("F7DB59");
+		[Key("Menu", "HARD")] public static Color Difficulty3 = H("F55C8C");
+		[Key("Menu", "EXTRA / MASTER")] public static Color Difficulty4 = H("B899F2");
+		[Key("Menu", "the dark score panels, top")] public static Color PanelTop = H("1A124DEB");
+		[Key("Menu", "the dark score panels, bottom")] public static Color PanelBottom = H("0D0833F2");
+		[Key("Menu", "their frames")] public static Color PanelFrame = H("8C80E6B2");
+		[Key("Menu", "labels on the panels")] public static Color PanelLabel = H("E0E0FF");
+		[Key("Menu", "numbers and text on the panels")] public static Color PanelText = H("FFFFFF");
+		[Key("Menu", "a jacket's frame")] public static Color JacketFrame = H("261A59");
+		[Key("Menu", "NEW RECORD")] public static Color NewRecord = H("FFD933");
+		[Key("Menu", "a rank badge, top")] public static Color BadgeTop = H("2E2659");
+		[Key("Menu", "a rank badge, bottom")] public static Color BadgeBottom = H("1A1438");
+		[Key("Menu", "a rank badge's frame")] public static Color BadgeFrame = H("D9C780CC");
+		[Key("Menu", "the rank's letters (S++ ...)")] public static Color Rank = H("FFE033");
+		[Key("Menu", "their rim")] public static Color RankRim = H("664000");
+		[Key("Menu", "the PERFECT badge, top")] public static Color PerfectTop = H("FF8CCC");
+		[Key("Menu", "the PERFECT badge, bottom")] public static Color PerfectBottom = H("BF73FF");
+		[Key("Menu", "FULL CHAIN, top")] public static Color FullChainTop = H("73F28C");
+		[Key("Menu", "FULL CHAIN, bottom")] public static Color FullChainBottom = H("33B280");
+		[Key("Menu", "NO MISS, top")] public static Color NoMissTop = H("FFBF4C");
+		[Key("Menu", "NO MISS, bottom")] public static Color NoMissBottom = H("F28033");
+		[Key("Menu", "CLEAR, top")] public static Color ClearTop = H("80CCFF");
+		[Key("Menu", "CLEAR, bottom")] public static Color ClearBottom = H("4C8CF2");
+		[Key("Menu", "FAILED, top")] public static Color FailedTop = H("8C8C99");
+		[Key("Menu", "FAILED, bottom")] public static Color FailedBottom = H("666673");
+		[Key("Menu", "the badges' text")] public static Color BadgeText = H("FFFFFF");
+		[Key("Menu", "(GC4) the big CLEAR / FAILED on the result, top")] public static Color StampTop = H("FFFBE6");
+		[Key("Menu", "(GC4) the big word, bottom")] public static Color StampBottom = H("FFC773");
+		[Key("Menu", "(GC4) its rim")] public static Color StampRim = H("F2668C");
 
-		[Key("Menu", "the \"Let's GROOVE!\" band")] public static Color GrooveBand = C(0.22f, 0.2f, 0.22f, 0.92f);
-		[Key("Menu", "its lines")] public static Color GrooveLines = C(0.93f, 0.3f, 0.45f, 0.8f);
-		[Key("Menu", "its words")] public static Color GrooveText = C(1f, 0.42f, 0.55f);
-		[Key("Menu", "their rim")] public static Color GrooveRim = C(1f, 0.9f, 0.95f);
+		[Key("Menu", "a sort tab, chosen, top")] public static Color TabOnTop = H("FFFDF0");
+		[Key("Menu", "a sort tab, chosen, bottom")] public static Color TabOnBottom = H("FFF0B8");
+		[Key("Menu", "a chosen tab's text")] public static Color TabOnText = H("F23D99");
+		[Key("Menu", "a sort tab, top")] public static Color TabOffTop = H("33207380");
+		[Key("Menu", "a sort tab, bottom")] public static Color TabOffBottom = H("1F1452A6");
+		[Key("Menu", "a tab's text")] public static Color TabOffText = H("FFFFFF");
+		[Key("Menu", "a tab's frame (00000000: none)")] public static Color TabFrame = H("D9CCFFBF");
+		[Key("Menu", "the search box")] public static Color SearchBack = H("1A0F4099");
+		[Key("Menu", "the search box's frame")] public static Color SearchFrame = H("CCBFFFB2");
+		[Key("Menu", "the search box's magnifier and hint")] public static Color SearchIcon = H("D9CCFF");
+		[Key("Menu", "a song row, left end")] public static Color RowLeft = H("FFFFFFBF");
+		[Key("Menu", "a song row, right end")] public static Color RowRight = H("D9C7FF73");
+		[Key("Menu", "a song row's frame")] public static Color RowFrame = H("FFFFFFD9");
+		[Key("Menu", "the chosen row, left end")] public static Color RowOnLeft = H("FFFDF0");
+		[Key("Menu", "the chosen row, right end")] public static Color RowOnRight = H("FFF2C2");
+		[Key("Menu", "the chosen row's frame")] public static Color RowOnFrame = H("FFCC4C");
+		[Key("Menu", "the glow around the chosen row")] public static Color RowGlow = H("FFE68073");
+		[Key("Menu", "a row's title")] public static Color RowText = H("FF3D99");
+		[Key("Menu", "its rim")] public static Color RowTextRim = H("FFFFFFF2");
+		[Key("Menu", "a folder, left end")] public static Color FolderLeft = H("0D1A47F2");
+		[Key("Menu", "a folder, right end")] public static Color FolderRight = H("1F336BF2");
+		[Key("Menu", "a folder's frame (00000000: none)")] public static Color FolderFrame = H("F2CC66");
+		[Key("Menu", "a folder's name")] public static Color FolderText = H("FFFFFF");
+		[Key("Menu", "its rim")] public static Color FolderTextRim = H("050A26CC");
+		[Key("Menu", "the RANDOM button (the sort tabs' last), top")] public static Color RandomLeft = H("8C59E6");
+		[Key("Menu", "the RANDOM button, bottom")] public static Color RandomRight = H("CCA6FF");
+		[Key("Menu", "the favourite star")] public static Color Favourite = H("FFD91A");
+		[Key("Menu", "the song's card, top")] public static Color CardTop = H("FFFDF0F7");
+		[Key("Menu", "the song's card, bottom")] public static Color CardBottom = H("FFF7D6F7");
+		[Key("Menu", "the card's frame (GC4: the hexagon round the jacket)")] public static Color CardFrame = H("FAD14C");
+		[Key("Menu", "the song's title on the card")] public static Color CardTitle = H("F23D99");
+		[Key("Menu", "the card's title rim")] public static Color CardTitleRim = H("FFFFFFE6");
+		[Key("Menu", "text on the card")] public static Color CardText = H("33264D");
+		[Key("Menu", "quieter text on the card")] public static Color CardTextDim = H("736680");
+		[Key("Menu", "a missing jacket")] public static Color JacketBack = H("1F144D");
 
-		[Key("Menu", "HOW TO PLAY: the page")] public static Color HowToPage = C(0.99f, 0.96f, 0.92f);
-		[Key("Menu", "HOW TO PLAY: its pink edges")] public static Color HowToEdge = C(0.95f, 0.45f, 0.52f);
-		[Key("Menu", "HOW TO PLAY: the banner")] public static Color HowToBanner = C(0.93f, 0.2f, 0.36f);
-		[Key("Menu", "HOW TO PLAY: a tile, top")] public static Color HowToTileTop = C(0.25f, 0.2f, 0.23f);
-		[Key("Menu", "HOW TO PLAY: a tile, bottom")] public static Color HowToTileBottom = C(0.19f, 0.15f, 0.17f);
-		[Key("Menu", "HOW TO PLAY: a tile's frame")] public static Color HowToTileFrame = C(0.93f, 0.25f, 0.42f);
-		[Key("Menu", "HOW TO PLAY: the rail in a tile")] public static Color HowToRail = C(0.2f, 0.65f, 0.95f);
-		[Key("Menu", "HOW TO PLAY: the controls banner, left end")] public static Color HowToTipLeft = C(0.12f, 0.25f, 0.5f, 0.95f);
-		[Key("Menu", "HOW TO PLAY: the controls banner, right end")] public static Color HowToTipRight = C(0.35f, 0.35f, 0.42f, 0.95f);
+		[Key("Menu", "the \"Let's GROOVE!\" band")] public static Color GrooveBand = H("1F0D2ED9");
+		[Key("Menu", "its lines")] public static Color GrooveLines = H("FF99D999");
+		[Key("Menu", "its words")] public static Color GrooveText = H("FF669E");
+		[Key("Menu", "their rim")] public static Color GrooveRim = H("FFFFFF");
 
-		[Key("Menu", "the title screen's rail")] public static Color TitleRail = C(0.18f, 0.75f, 0.85f, 0.85f);
-		[Key("Menu", "the title screen's subtitle")] public static Color TitleSubtitle = C(0.55f, 0.35f, 0.42f);
-		[Key("Menu", "PRESS ENTER / START")] public static Color TitlePress = C(0.93f, 0.2f, 0.36f);
+		[Key("Menu", "HOW TO PLAY: the page")] public static Color HowToPage = H("4D40B8");
+		[Key("Menu", "HOW TO PLAY: its edges")] public static Color HowToEdge = H("120D47");
+		[Key("Menu", "HOW TO PLAY: the banner")] public static Color HowToBanner = H("FFF299");
+		[Key("Menu", "HOW TO PLAY: the banner's words")] public static Color HowToTitle = H("F23D99");
+		[Key("Menu", "HOW TO PLAY: a tile, top")] public static Color HowToTileTop = H("1F142E");
+		[Key("Menu", "HOW TO PLAY: a tile, bottom")] public static Color HowToTileBottom = H("0F0A1A");
+		[Key("Menu", "HOW TO PLAY: a tile's frame")] public static Color HowToTileFrame = H("FFF299");
+		[Key("Menu", "HOW TO PLAY: the rail in a tile")] public static Color HowToRail = H("33A6F2");
+		[Key("Menu", "HOW TO PLAY: the controls box, left end")] public static Color HowToTipLeft = H("FFFFFFF2");
+		[Key("Menu", "HOW TO PLAY: the controls box, right end")] public static Color HowToTipRight = H("FFF7EBF2");
+		[Key("Menu", "HOW TO PLAY: the controls box's words")] public static Color HowToTipText = H("E6337F");
 
-		[Key("Menu", "CONTROLS: the left hand's controls")] public static Color ControlLeft = C(0.2f, 0.62f, 0.95f);
-		[Key("Menu", "CONTROLS: the right hand's controls")] public static Color ControlRight = C(0.93f, 0.3f, 0.5f);
+		[Key("Menu", "the title screen's rail")] public static Color TitleRail = H("2EE6F2D9");
+		[Key("Menu", "the title screen's subtitle")] public static Color TitleSubtitle = H("F2E6FF");
+		[Key("Menu", "PRESS ENTER / START")] public static Color TitlePress = H("FFE066");
+
+		[Key("Menu", "CONTROLS: the left hand's controls")] public static Color ControlLeft = H("339EF2");
+		[Key("Menu", "CONTROLS: the right hand's controls")] public static Color ControlRight = H("ED4C80");
 
 		// ---- [Hud]: over the play -------------------------------------------------------------------
 
@@ -260,23 +289,25 @@ namespace Ugcc
 			return k.a == 255 ? string.Format("{0:X2}{1:X2}{2:X2}", k.r, k.g, k.b) : string.Format("{0:X2}{1:X2}{2:X2}{3:X2}", k.r, k.g, k.b, k.a);
 		}
 
-		/// <summary>The built-in values as a commented skin.ini (the template).</summary>
-		public static void WriteIni(string path, string name, string author)
+		/// <summary>The look in use (the skin's values over its base) as a commented skin.ini: the template.</summary>
+		public static void WriteIni(string path, string name, string author, string baseLook)
 		{
 			StringBuilder s = new StringBuilder();
 			s.AppendLine("; UGCC skin -- change any value, delete the ones you keep as they are.");
 			s.AppendLine("; Colours: RRGGBB or RRGGBBAA in hex (AA = opacity, FF solid), or r, g, b[, a] in 0..255.");
 			s.AppendLine("; Lines starting with ; are comments.  The pictures and sounds a skin can replace are");
 			s.AppendLine("; listed in README.txt beside this file (docs/skins.md in the source).");
+			s.AppendLine("; Base: the built-in look a key left out keeps (GC4 or GC3).");
 			s.AppendLine();
 			s.AppendLine("[General]");
 			s.AppendLine("Name = " + name);
 			s.AppendLine("Author = " + author);
+			s.AppendLine("Base = " + baseLook);
 			string section = "";
 			foreach (FieldInfo f in Fields()) {
 				KeyAttribute k = f.GetCustomAttribute<KeyAttribute>();
 				if (k.Section != section) { section = k.Section; s.AppendLine(); s.AppendLine("[" + section + "]"); }
-				object v = defaults[f];
+				object v = f.GetValue(null);
 				string text = v is Color ? Hex((Color)v) : v is float ? ((float)v).ToString("0.###", CultureInfo.InvariantCulture) : v is bool ? ((bool)v ? "true" : "false") : v.ToString();
 				s.AppendLine(string.Format("{0} = {1}", f.Name, text).PadRight(38) + " ; " + k.Note);
 			}

@@ -1,12 +1,17 @@
 // Ui.cs -- the drawing kit of the menus (select music, select mode, how to
-// play, result), in the arcade's look: cream pages, pink-red header bands,
-// slanted bars with gradients, dark score panels, LED digits.  Text is IMGUI
-// with an OS font (Segoe UI, falling back to Yu Gothic UI and others for
-// Japanese titles); shapes are GL quads drawn in OnGUI's repaint, in GUI
-// coordinates (top-left origin), so they interleave with the text in order.
+// play, result), in the look of the skin in use: GC4 (purple pages with a
+// turning wireframe globe, a dark title band, the controls as big icons at
+// the bottom) or GC3 (cream pages, pink-red header bands); slanted bars with
+// gradients, dark score panels, LED digits.  Text is IMGUI with an OS font
+// (Segoe UI, falling back to Yu Gothic UI and others for Japanese titles);
+// shapes are GL quads drawn in OnGUI's repaint, in GUI coordinates (top-left
+// origin), so they interleave with the text in order.  A layer (Layer) fades
+// and moves everything drawn inside it -- shapes, text, pictures and the
+// buttons' hit areas alike -- which is how the menus animate.
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Ugcc.Core;
 
 namespace Ugcc
 {
@@ -20,6 +25,12 @@ namespace Ugcc
 		// the look's text and accent (Theme: the skin's)
 		public static Color Ink { get { return Theme.Text; } }
 		public static Color Orange { get { return Theme.Accent; } }
+
+		/// <summary>The GC4 layout (else GC3's): Theme.Look.</summary>
+		public static bool Gc4 { get { return !string.Equals((Theme.Look ?? "").Trim(), "GC3", StringComparison.OrdinalIgnoreCase); } }
+
+		/// <summary>The tune the session is on (the title band's TUNE n): one more after each result.</summary>
+		public static int Tune = 1;
 
 		const float CondSqueeze = 0.8f;       // the narrow face: the font drawn 80 % wide
 
@@ -67,6 +78,61 @@ namespace Ugcc
 
 		static bool Repaint { get { return UnityEngine.Event.current != null && UnityEngine.Event.current.type == EventType.Repaint; } }
 
+		// ---- layers: a fade and a move for everything drawn inside -------------------------------
+
+		static float alpha = 1f;
+		static Matrix4x4 xf = Matrix4x4.identity;
+		static bool moved;
+
+		/// <summary>The opacity of the layer being drawn (1 outside any).</summary>
+		public static float Alpha { get { return alpha; } }
+
+		/// <summary>Ends a layer (using: the state before it comes back).</summary>
+		public struct Scope : IDisposable
+		{
+			readonly float a;
+			readonly Matrix4x4 m, gm;
+			readonly bool mv;
+			readonly Color gc;
+
+			internal Scope(float a, Matrix4x4 m, bool mv, Color gc, Matrix4x4 gm) { this.a = a; this.m = m; this.mv = mv; this.gc = gc; this.gm = gm; }
+
+			public void Dispose()
+			{
+				alpha = a;
+				xf = m;
+				moved = mv;
+				GUI.color = gc;
+				GUI.matrix = gm;
+			}
+		}
+
+		/// <summary>A layer `a` as opaque (within the one around it).</summary>
+		public static Scope Fade(float a) { return Layer(a, Vector2.zero, Vector2.one, Vector2.zero); }
+
+		/// <summary>A layer faded by `a` and moved by `shift` pixels.</summary>
+		public static Scope Layer(float a, Vector2 shift) { return Layer(a, shift, Vector2.one, Vector2.zero); }
+
+		/// <summary>A layer faded by `a`, scaled by `scale` about `pivot`, then moved by `shift`.</summary>
+		public static Scope Layer(float a, Vector2 shift, Vector2 scale, Vector2 pivot)
+		{
+			Scope s = new Scope(alpha, xf, moved, GUI.color, GUI.matrix);
+			alpha *= Mathf.Clamp01(a);
+			if (shift != Vector2.zero || scale != Vector2.one) {
+				xf = xf * Matrix4x4.Translate(new Vector3(pivot.x + shift.x, pivot.y + shift.y, 0f)) *
+				     Matrix4x4.Scale(new Vector3(scale.x, scale.y, 1f)) * Matrix4x4.Translate(new Vector3(-pivot.x, -pivot.y, 0f));
+				moved = true;
+				GUI.matrix = xf;
+			}
+			GUI.color = new Color(1f, 1f, 1f, alpha);
+			return s;
+		}
+
+		/// <summary>A layer scaled by `s` about `pivot` (a pop) and faded by `a`.</summary>
+		public static Scope Pop(float a, float s, Vector2 pivot) { return Layer(a, Vector2.zero, new Vector2(s, s), pivot); }
+
+		static Color F(Color c) { c.a *= alpha; return c; }
+
 		// ---- text -------------------------------------------------------------------------------
 
 		static GUIStyle Style(float size, bool bold, bool condensed, TextAnchor anchor)
@@ -91,6 +157,8 @@ namespace Ugcc
 		                        float outline = 0f, Color rim = default(Color), bool condensed = false)
 		{
 			if (string.IsNullOrEmpty(s) || !Repaint) return;
+			c.a *= alpha;
+			if (c.a <= 0.002f) return;
 			GUIStyle g = Style(size, bold, condensed, anchor);
 			content.text = s;
 			Color o = GUI.color;
@@ -131,6 +199,13 @@ namespace Ugcc
 			Text(r, s, size, c, anchor, bold, outline, rim);
 		}
 
+		/// <summary>A picture in r, faded with the layer.</summary>
+		public static void Picture(Rect r, Texture t, ScaleMode mode = ScaleMode.StretchToFill)
+		{
+			if (t == null || !Repaint || alpha <= 0.002f) return;
+			GUI.DrawTexture(r, t, mode, true);
+		}
+
 		// ---- shapes -----------------------------------------------------------------------------
 
 		const int ColorMat = 0, SpriteMat = 1, SpriteAdd = 2;
@@ -142,6 +217,7 @@ namespace Ugcc
 			m.SetPass(0);
 			GL.PushMatrix();
 			GL.LoadPixelMatrix(0, Screen.width, Screen.height, 0);
+			if (moved) GL.MultMatrix(xf);
 			GL.Begin(mode);
 		}
 
@@ -154,12 +230,12 @@ namespace Ugcc
 		/// <summary>A quad a-b-c-d (clockwise from top-left) with a colour per corner.</summary>
 		public static void Quad(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color ca, Color cb, Color cc, Color cd)
 		{
-			if (!Repaint) return;
+			if (!Repaint || alpha <= 0.002f) return;
 			Begin(ColorMat, GL.QUADS);
-			GL.Color(ca); GL.Vertex3(a.x, a.y, 0);
-			GL.Color(cb); GL.Vertex3(b.x, b.y, 0);
-			GL.Color(cc); GL.Vertex3(c.x, c.y, 0);
-			GL.Color(cd); GL.Vertex3(d.x, d.y, 0);
+			GL.Color(F(ca)); GL.Vertex3(a.x, a.y, 0);
+			GL.Color(F(cb)); GL.Vertex3(b.x, b.y, 0);
+			GL.Color(F(cc)); GL.Vertex3(c.x, c.y, 0);
+			GL.Color(F(cd)); GL.Vertex3(d.x, d.y, 0);
 			End();
 		}
 
@@ -184,7 +260,7 @@ namespace Ugcc
 		/// <summary>A hexagonal tab: a bar with pointed left and right ends `tip` deep.</summary>
 		public static void Hex(Rect r, float tip, Color top, Color bottom)
 		{
-			if (!Repaint) return;
+			if (!Repaint || alpha <= 0.002f) return;
 			float my = r.center.y;
 			Color mid = Color.Lerp(top, bottom, 0.5f);
 			Begin(ColorMat, GL.TRIANGLES);
@@ -194,16 +270,25 @@ namespace Ugcc
 			End();
 		}
 
+		/// <summary>The outline of Hex.</summary>
+		public static void HexFrame(Rect r, float tip, Color c, float t)
+		{
+			float my = r.center.y;
+			Vector2 l = new Vector2(r.xMin, my), a = new Vector2(r.xMin + tip, r.yMin), b = new Vector2(r.xMax - tip, r.yMin);
+			Vector2 rr = new Vector2(r.xMax, my), cc = new Vector2(r.xMax - tip, r.yMax), d = new Vector2(r.xMin + tip, r.yMax);
+			Line(l, a, c, t); Line(a, b, c, t); Line(b, rr, c, t); Line(rr, cc, c, t); Line(cc, d, c, t); Line(d, l, c, t);
+		}
+
 		static void Tri(Vector2 a, Vector2 b, Vector2 c, Color ca, Color cb, Color cc)
 		{
-			GL.Color(ca); GL.Vertex3(a.x, a.y, 0);
-			GL.Color(cb); GL.Vertex3(b.x, b.y, 0);
-			GL.Color(cc); GL.Vertex3(c.x, c.y, 0);
+			GL.Color(F(ca)); GL.Vertex3(a.x, a.y, 0);
+			GL.Color(F(cb)); GL.Vertex3(b.x, b.y, 0);
+			GL.Color(F(cc)); GL.Vertex3(c.x, c.y, 0);
 		}
 
 		public static void Triangle(Vector2 a, Vector2 b, Vector2 c, Color col)
 		{
-			if (!Repaint) return;
+			if (!Repaint || alpha <= 0.002f) return;
 			Begin(ColorMat, GL.TRIANGLES);
 			Tri(a, b, c, col, col, col);
 			End();
@@ -236,7 +321,7 @@ namespace Ugcc
 
 		public static void Disc(Vector2 c, float r, Color col, int seg = 32)
 		{
-			if (!Repaint) return;
+			if (!Repaint || alpha <= 0.002f) return;
 			Begin(ColorMat, GL.TRIANGLES);
 			for (int i = 0; i < seg; i++) {
 				float a0 = i * Mathf.PI * 2f / seg, a1 = (i + 1) * Mathf.PI * 2f / seg;
@@ -245,20 +330,104 @@ namespace Ugcc
 			End();
 		}
 
+		/// <summary>A disc whose colour runs from `inner` at the centre to `outer` at the edge (a soft glow).</summary>
+		public static void Glow(Vector2 c, float r, Color inner, Color outer, int seg = 40)
+		{
+			if (!Repaint || alpha <= 0.002f) return;
+			Begin(ColorMat, GL.TRIANGLES);
+			for (int i = 0; i < seg; i++) {
+				float a0 = i * Mathf.PI * 2f / seg, a1 = (i + 1) * Mathf.PI * 2f / seg;
+				Tri(c, c + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * r, c + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * r, inner, outer, outer);
+			}
+			End();
+		}
+
 		public static void Ring(Vector2 c, float r, float t, Color col, int seg = 48)
 		{
-			if (!Repaint) return;
+			if (!Repaint || alpha <= 0.002f) return;
 			Begin(ColorMat, GL.QUADS);
+			GL.Color(F(col));
 			for (int i = 0; i < seg; i++) {
 				float a0 = i * Mathf.PI * 2f / seg, a1 = (i + 1) * Mathf.PI * 2f / seg;
 				Vector2 d0 = new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)), d1 = new Vector2(Mathf.Cos(a1), Mathf.Sin(a1));
-				GL.Color(col);
 				GL.Vertex3(c.x + d0.x * (r - t * 0.5f), c.y + d0.y * (r - t * 0.5f), 0);
 				GL.Vertex3(c.x + d0.x * (r + t * 0.5f), c.y + d0.y * (r + t * 0.5f), 0);
 				GL.Vertex3(c.x + d1.x * (r + t * 0.5f), c.y + d1.y * (r + t * 0.5f), 0);
 				GL.Vertex3(c.x + d1.x * (r - t * 0.5f), c.y + d1.y * (r - t * 0.5f), 0);
 			}
 			End();
+		}
+
+		/// <summary>A rectangle with corners rounded `rad` (a pill when rad is half its height), a vertical gradient.</summary>
+		public static void RoundRect(Rect r, float rad, Color top, Color bottom)
+		{
+			if (!Repaint || alpha <= 0.002f) return;
+			List<Vector2> o = RoundOutline(r, rad);
+			Vector2 c = r.center;
+			Color cc = Color.Lerp(top, bottom, 0.5f);
+			Begin(ColorMat, GL.TRIANGLES);
+			for (int i = 0; i < o.Count; i++) {
+				Vector2 a = o[i], b = o[(i + 1) % o.Count];
+				Tri(c, a, b, cc, Color.Lerp(top, bottom, (a.y - r.y) / r.height), Color.Lerp(top, bottom, (b.y - r.y) / r.height));
+			}
+			End();
+		}
+
+		/// <summary>The outline of RoundRect, `t` wide.</summary>
+		public static void RoundFrame(Rect r, float rad, Color col, float t)
+		{
+			if (!Repaint || alpha <= 0.002f) return;
+			List<Vector2> o = RoundOutline(r, rad);
+			Begin(ColorMat, GL.QUADS);
+			GL.Color(F(col));
+			for (int i = 0; i < o.Count; i++) {
+				Vector2 a = o[i], b = o[(i + 1) % o.Count], d = b - a;
+				float len = d.magnitude;
+				if (len < 1e-4f) continue;
+				Vector2 n = new Vector2(-d.y, d.x) / len * (t * 0.5f);
+				// a little past each end, so the joins close
+				Vector2 e = d / len * (t * 0.25f);
+				GL.Vertex3(a.x + n.x - e.x, a.y + n.y - e.y, 0); GL.Vertex3(b.x + n.x + e.x, b.y + n.y + e.y, 0);
+				GL.Vertex3(b.x - n.x + e.x, b.y - n.y + e.y, 0); GL.Vertex3(a.x - n.x - e.x, a.y - n.y - e.y, 0);
+			}
+			End();
+		}
+
+		static readonly List<Vector2> outline = new List<Vector2>();
+
+		static List<Vector2> RoundOutline(Rect r, float rad)
+		{
+			outline.Clear();
+			rad = Mathf.Max(0f, Mathf.Min(rad, r.width * 0.5f, r.height * 0.5f));
+			const int seg = 6;
+			Vector2[] cs = { new Vector2(r.xMax - rad, r.yMin + rad), new Vector2(r.xMax - rad, r.yMax - rad), new Vector2(r.xMin + rad, r.yMax - rad), new Vector2(r.xMin + rad, r.yMin + rad) };
+			for (int k = 0; k < 4; k++) {
+				float a0 = -Mathf.PI * 0.5f + k * Mathf.PI * 0.5f;
+				for (int i = 0; i <= seg; i++) {
+					float a = a0 + i * (Mathf.PI * 0.5f) / seg;
+					outline.Add(cs[k] + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * rad);
+				}
+			}
+			return outline;
+		}
+
+		/// <summary>A chevron (^ or v) `w` wide and `h` tall centred on c, `t` thick.</summary>
+		public static void Chevron(Vector2 c, float w, float h, bool up, Color col, float t)
+		{
+			float s = up ? 1f : -1f;
+			Vector2 a = new Vector2(c.x - w * 0.5f, c.y + h * 0.5f * s), tip = new Vector2(c.x, c.y - h * 0.5f * s), b = new Vector2(c.x + w * 0.5f, c.y + h * 0.5f * s);
+			Line(a, tip, col, t);
+			Line(tip, b, col, t);
+			Disc(tip, t * 0.5f, col, 10);
+		}
+
+		/// <summary>An angle bracket (&lt; or &gt;) `h` tall, its point at p.</summary>
+		public static void Bracket(Vector2 p, float h, bool left, Color col, float t)
+		{
+			float s = left ? 1f : -1f;
+			Line(new Vector2(p.x + h * 0.4f * s, p.y - h * 0.5f), p, col, t);
+			Line(p, new Vector2(p.x + h * 0.4f * s, p.y + h * 0.5f), col, t);
+			Disc(p, t * 0.5f, col, 10);
 		}
 
 		/// <summary>One of NoteArt's sprites: centre, half-size, turned `deg` clockwise.</summary>
@@ -272,11 +441,11 @@ namespace Ugcc
 		/// <summary>A sprite with its x axis along `ax` and its y axis along `ay` (half-extents, GUI space).</summary>
 		public static void SpriteAxes(Vector2 c, Vector2 ax, Vector2 ay, Art art, Color col, bool additive = false)
 		{
-			if (!Repaint) return;
+			if (!Repaint || alpha <= 0.002f) return;
 			Init();
 			Rect t = NoteArt.Uv(art);
 			Begin(additive ? SpriteAdd : SpriteMat, GL.QUADS);
-			GL.Color(col);
+			GL.Color(F(col));
 			// the atlas's v runs up, GUI y runs down: the sprite's top (+v) goes to -y
 			GL.TexCoord2(t.xMin, t.yMax); GL.Vertex3(c.x - ax.x - ay.x, c.y - ax.y - ay.y, 0);
 			GL.TexCoord2(t.xMax, t.yMax); GL.Vertex3(c.x + ax.x - ay.x, c.y + ax.y - ay.y, 0);
@@ -287,83 +456,424 @@ namespace Ugcc
 
 		// ---- the arcade's pieces ----------------------------------------------------------------------
 
-		/// <summary>The menus' page: cream, pink bands at the top and bottom, faint slanted panes.</summary>
+		/// <summary>The unit of the menus: one pixel of a 1080-px-short-side screen.</summary>
+		public static float Unit { get { return Mathf.Max(0.4f, Mathf.Min(Screen.width, Screen.height) / 1080f); } }
+
+		/// <summary>A screen taller than it is wide (the arcade's 9:16): the layouts stack.</summary>
+		public static bool Tall { get { return Screen.height > Screen.width * 1.1f; } }
+
+		/// <summary>The menus' page: the gradient, the globe (GC4) or the drifting panes (GC3), the stripes.</summary>
 		public static void Page(float t)
 		{
 			float W = Screen.width, H = Screen.height, u = Unit;
 			// a skin's picture in place of the page (cover: filled, the picture's shape kept)
 			Texture2D bg = Skin.Current.Image("menu/background.png");
 			if (bg != null) {
-				if (Repaint) {
-					float s = Mathf.Max(W / bg.width, H / bg.height);
-					float w = bg.width * s, h = bg.height * s;
-					GUI.DrawTexture(new Rect((W - w) * 0.5f, (H - h) * 0.5f, w, h), bg, ScaleMode.StretchToFill, true);
-				}
+				float s = Mathf.Max(W / bg.width, H / bg.height);
+				float w = bg.width * s, h = bg.height * s;
+				Picture(new Rect((W - w) * 0.5f, (H - h) * 0.5f, w, h), bg);
 				return;
 			}
-			VGrad(new Rect(0, 0, W, H), Theme.PageTop, Theme.PageBottom);
+			float mid = H * 0.5f;
+			VGrad(new Rect(0, 0, W, mid), Theme.PageTop, Theme.PageMiddle);
+			VGrad(new Rect(0, mid, W, H - mid), Theme.PageMiddle, Theme.PageBottom);
 			// the faint panes drifting across
-			for (int k = 0; k < 6; k++) {
-				float x = Mathf.Repeat(k * 0.23f + t * 0.012f, 1.3f) * W - 0.15f * W;
-				float y = H * (0.18f + 0.12f * k);
-				Rect r = new Rect(x, y, W * 0.18f, H * 0.3f);
-				Slant(r, -60 * u, Theme.PagePanes, Theme.A(Theme.PagePanes, 0.3f));
-				SlantFrame(r, -60 * u, Theme.PagePaneEdges, 1.5f * u);
+			if (Theme.PagePanes.a > 0.003f || Theme.PagePaneEdges.a > 0.003f) {
+				for (int k = 0; k < 6; k++) {
+					float x = Mathf.Repeat(k * 0.23f + t * 0.012f, 1.3f) * W - 0.15f * W;
+					float y = H * (0.18f + 0.12f * k);
+					Rect r = new Rect(x, y, W * 0.18f, H * 0.3f);
+					Slant(r, -60 * u, Theme.PagePanes, Theme.A(Theme.PagePanes, 0.3f));
+					SlantFrame(r, -60 * u, Theme.PagePaneEdges, 1.5f * u);
+				}
 			}
+			// the globe, turning
+			if (Theme.Globe.a > 0.003f)
+				Globe(Tall ? new Vector2(W * 0.5f, H * 0.47f) : new Vector2(W * 0.64f, H * 0.52f), Mathf.Min(W, H) * (Tall ? 0.27f : 0.3f), t, Theme.Globe, u);
 			// the stripes
-			for (int k = 0; k < 3; k++) {
-				Color c = Theme.A(Theme.PageStripes, 0.6f + 0.33f * k);
-				Fill(new Rect(0, (4 + k * 9) * u, W, 4 * u), c);
-				Fill(new Rect(0, H - (8 + k * 9) * u, W, 4 * u), c);
+			if (Gc4) {
+				Stripes(new Rect(0, H - 64 * u, W, 64 * u), Theme.PageStripes, t, false);
+			} else {
+				for (int k = 0; k < 3; k++) {
+					Color c = Theme.A(Theme.PageStripes, 0.6f + 0.33f * k);
+					Fill(new Rect(0, (4 + k * 9) * u, W, 4 * u), c);
+					Fill(new Rect(0, H - (8 + k * 9) * u, W, 4 * u), c);
+				}
 			}
 		}
 
-		/// <summary>The unit of the menus: one pixel of a 1080-px-short-side screen.</summary>
-		public static float Unit { get { return Mathf.Max(0.4f, Mathf.Min(Screen.width, Screen.height) / 1080f); } }
-
-		/// <summary>The screen's title band ("SELECT MUSIC"), with a pill on the right; returns its bottom.</summary>
-		public static float Header(string title, string pill, float u)
+		/// <summary>The page coming up out of the wash colour (the first moments of a screen).</summary>
+		public static void Wash(float k)
 		{
-			float W = Screen.width, y = 44 * u, h = 72 * u;
-			HGrad(new Rect(0, y, W * 0.62f, h), Theme.HeaderLeft, Theme.HeaderMiddle);
-			HGrad(new Rect(W * 0.62f, y, W * 0.38f, h), Theme.HeaderMiddle, Theme.HeaderRight);
-			Fill(new Rect(0, y - 3 * u, W, 2 * u), Theme.HeaderLines);
-			Fill(new Rect(0, y + h + 2 * u, W, 2 * u), Theme.A(Theme.HeaderLines, 0.75f));
-			Shadowed(new Rect(28 * u, y, W, h), title, 50 * u, Theme.HeaderText, TextAnchor.MiddleLeft, false, false, 2f * u);
-			if (!string.IsNullOrEmpty(pill)) {
-				float pw = Mathf.Max(200 * u, TextWidth(pill, 26 * u, true) + 60 * u);
-				Rect p = new Rect(W - pw - 30 * u, y + 12 * u, pw, h - 24 * u);
-				Hex(p, 18 * u, Theme.PillTop, Theme.PillBottom);
-				Text(p, pill, 26 * u, Theme.PillText, TextAnchor.MiddleCenter, true);
+			float a = Motion.Wash(k);
+			if (a > 0.003f) Fill(new Rect(0, 0, Screen.width, Screen.height), Theme.A(Theme.Wash, a));
+		}
+
+		/// <summary>The whole screen going over to the wash colour (a screen leaving), `p` 0 .. 1.</summary>
+		public static void WashOut(float p)
+		{
+			if (p > 0.003f) Fill(new Rect(0, 0, Screen.width, Screen.height), Theme.A(Theme.Wash, Mathf.Clamp01(p)));
+		}
+
+		/// <summary>The wireframe globe: meridians and parallels of a sphere turning about its axis, the
+		/// far side fainter, tilted toward the viewer; `r` its radius.</summary>
+		public static void Globe(Vector2 c, float r, float t, Color col, float u, float spinSpeed = 0.22f)
+		{
+			if (!Repaint || alpha <= 0.002f) return;
+			Glow(c, r * 1.02f, Theme.A(col, 0.1f), Theme.A(col, 0.03f));
+			float spin = t * spinSpeed, tilt = 0.38f, ct = Mathf.Cos(tilt), st = Mathf.Sin(tilt);
+			float w = Mathf.Max(1f, 1.4f * u);
+			Begin(ColorMat, GL.QUADS);
+			// meridians
+			for (int m = 0; m < 12; m++) {
+				float lon = m * Mathf.PI / 6f + spin;
+				Vector3 prev = Vector3.zero;
+				for (int i = 0; i <= 24; i++) {
+					float lat = -Mathf.PI * 0.5f + i * Mathf.PI / 24f;
+					Vector3 p = GlobePoint(c, r, lat, lon, ct, st);
+					if (i > 0) Seg(prev, p, col, w);
+					prev = p;
+				}
+			}
+			// parallels
+			for (int l = 1; l < 8; l++) {
+				float lat = -Mathf.PI * 0.5f + l * Mathf.PI / 8f;
+				Vector3 prev = Vector3.zero;
+				for (int i = 0; i <= 40; i++) {
+					float lon = i * Mathf.PI * 2f / 40f + spin;
+					Vector3 p = GlobePoint(c, r, lat, lon, ct, st);
+					if (i > 0) Seg(prev, p, col, w);
+					prev = p;
+				}
+			}
+			End();
+		}
+
+		/// <summary>A point of the globe on screen (x, y) with its depth (z, + toward the viewer).</summary>
+		static Vector3 GlobePoint(Vector2 c, float r, float lat, float lon, float ct, float st)
+		{
+			float cl = Mathf.Cos(lat);
+			float x = cl * Mathf.Sin(lon), y = Mathf.Sin(lat), z = cl * Mathf.Cos(lon);
+			float y2 = y * ct - z * st, z2 = y * st + z * ct;
+			return new Vector3(c.x + r * x, c.y - r * y2, z2);
+		}
+
+		/// <summary>One segment of a line batch (inside Begin / End of QUADS): the far side at a third.</summary>
+		static void Seg(Vector3 a, Vector3 b, Color col, float w)
+		{
+			Vector2 d = new Vector2(b.x - a.x, b.y - a.y);
+			float len = d.magnitude;
+			if (len < 1e-4f) return;
+			Vector2 n = new Vector2(-d.y, d.x) / len * (w * 0.5f);
+			float depth = (a.z + b.z) * 0.5f;
+			GL.Color(F(Theme.A(col, depth >= 0f ? 1f : 0.32f)));
+			GL.Vertex3(a.x + n.x, a.y + n.y, 0); GL.Vertex3(b.x + n.x, b.y + n.y, 0);
+			GL.Vertex3(b.x - n.x, b.y - n.y, 0); GL.Vertex3(a.x - n.x, a.y - n.y, 0);
+		}
+
+		/// <summary>Horizontal stripes across r, thicker toward its top (fromTop) or its bottom, shimmering.</summary>
+		public static void Stripes(Rect r, Color c, float t, bool fromTop)
+		{
+			const int n = 7;
+			for (int i = 0; i < n; i++) {
+				float f = i / (float)(n - 1);                       // 0 .. 1 toward the thick edge
+				float y = fromTop ? r.y + r.height * (1f - Mathf.Pow(f, 0.8f)) : r.y + r.height * Mathf.Pow(f, 0.8f);
+				float h = r.height * (0.03f + 0.09f * f);
+				float a = 0.3f + 0.7f * f;
+				a *= 0.82f + 0.18f * Mathf.Sin(t * 1.6f + i * 1.7f);
+				Fill(new Rect(r.x, y - h * 0.5f, r.width, h), Theme.A(c, a));
+			}
+		}
+
+		/// <summary>The screen's title: GC4's top bar and dark band (the title at the right, TUNE n at the
+		/// left), or GC3's pink band with the pill.  `k`: the seconds since the screen opened (the band
+		/// wipes in); `tune` > 0 shows TUNE.  Returns the bottom.</summary>
+		public static float Header(string title, string pill, float u, float k = 9f, int tune = 0)
+		{
+			return Gc4 ? HeaderGc4(title, pill, u, k, tune) : HeaderGc3(title, pill, u, k, tune);
+		}
+
+		static float HeaderGc4(string title, string pill, float u, float k, int tune)
+		{
+			float W = Screen.width;
+			float topH = (Tall ? 92f : 48f) * u;
+			// the top bar: violet, its lower part lined
+			VGrad(new Rect(0, 0, W, topH), Theme.TopBarTop, Theme.TopBarBottom);
+			for (int i = 0; i < 4; i++)
+				Fill(new Rect(0, topH * (0.58f + 0.11f * i), W, (1f + 0.8f * i) * u), Theme.A(Theme.TopBarLines, 0.45f + 0.18f * i));
+			if (!string.IsNullOrEmpty(pill))
+				Text(new Rect(24 * u, 0, W - 48 * u, topH * 0.58f), pill, (Tall ? 22f : 17f) * u, Theme.TopBarText, TextAnchor.MiddleLeft, true);
+			// the dark band, wiping in from the right
+			float by = topH + 2 * u, bh = (Tall ? 70f : 60f) * u, band = Motion.Band(k);
+			if (band > 0.002f) {
+				float bw = W * band, bx = W - bw;
+				HGrad(new Rect(bx, by, bw * 0.45f, bh), Theme.HeaderLeft, Theme.HeaderMiddle);
+				HGrad(new Rect(bx + bw * 0.45f, by, bw * 0.55f, bh), Theme.HeaderMiddle, Theme.HeaderRight);
+				Fill(new Rect(bx, by, bw, 1.5f * u), Theme.HeaderLines);
+				Fill(new Rect(bx, by + bh - 1.5f * u, bw, 1.5f * u), Theme.A(Theme.HeaderLines, 0.55f));
+			}
+			float tk = Motion.Title(k);
+			using (Layer(tk, new Vector2((1f - tk) * 40f * u, 0f))) {
+				if (tune > 0) {
+					float tw = TextWidth("TUNE", 30 * u);
+					Text(new Rect(26 * u, by + 4 * u, tw + 4 * u, bh), "TUNE", 30 * u, Theme.HeaderText, TextAnchor.MiddleLeft);
+					Text(new Rect(26 * u + tw + 10 * u, by, 200 * u, bh), tune.ToString(), 44 * u, Theme.HeaderText, TextAnchor.MiddleLeft);
+				}
+				Text(new Rect(0, by, W - 30 * u, bh), title, 44 * u, Theme.HeaderText, TextAnchor.MiddleRight);
+			}
+			return by + bh + 6 * u;
+		}
+
+		static float HeaderGc3(string title, string pill, float u, float k, int tune)
+		{
+			float W = Screen.width, y = 44 * u, h = 72 * u, band = Motion.Band(k);
+			// the band wipes in from the left
+			using (Layer(1f, new Vector2(-(1f - band) * W, 0f))) {
+				HGrad(new Rect(0, y, W * 0.62f, h), Theme.HeaderLeft, Theme.HeaderMiddle);
+				HGrad(new Rect(W * 0.62f, y, W * 0.38f, h), Theme.HeaderMiddle, Theme.HeaderRight);
+				Fill(new Rect(0, y - 3 * u, W, 2 * u), Theme.HeaderLines);
+				Fill(new Rect(0, y + h + 2 * u, W, 2 * u), Theme.A(Theme.HeaderLines, 0.75f));
+			}
+			float tk = Motion.Title(k);
+			using (Layer(tk, new Vector2(-(1f - tk) * 40f * u, 0f))) {
+				Shadowed(new Rect(28 * u, y, W, h), title, 50 * u, Theme.HeaderText, TextAnchor.MiddleLeft, false, false, 2f * u);
+				float right = W - 30 * u;
+				if (!string.IsNullOrEmpty(pill)) {
+					float pw = Mathf.Max(200 * u, TextWidth(pill, 26 * u, true) + 60 * u);
+					Rect p = new Rect(right - pw, y + 12 * u, pw, h - 24 * u);
+					Hex(p, 18 * u, Theme.PillTop, Theme.PillBottom);
+					Text(p, pill, 26 * u, Theme.PillText, TextAnchor.MiddleCenter, true);
+					right = p.x - 16 * u;
+				}
+				if (tune > 0 && right > W * 0.45f)
+					Shadowed(new Rect(W * 0.4f, y, right - W * 0.4f, h), "TUNE " + tune, 30 * u, Theme.HeaderText, TextAnchor.MiddleRight, true, false, 2f * u);
 			}
 			return y + h + 6 * u;
 		}
 
-		/// <summary>Where the help box's top is (its second line wraps, the box growing upward).</summary>
-		public static float HelpBarTop(string line2, float u)
+		/// <summary>The thin bright lines under GC4's tabs (nothing in GC3), from y; returns the bottom.</summary>
+		public static float BandStripes(float y, float t, float u)
 		{
-			float bw = Mathf.Min(Screen.width - 60 * u, 1500 * u);
-			int rows = Mathf.Max(1, Prompts.Wrap(line2, 21 * u, bw - 48 * u).Count);
-			return Screen.height - 118 * u - (rows - 1) * 32 * u;
+			if (!Gc4) return y;
+			Stripes(new Rect(0, y, Screen.width, 30 * u), Theme.TopBarLines, t, true);
+			return y + 30 * u;
 		}
 
-		/// <summary>The help box at the bottom: rounded pink-white with the controls.</summary>
-		public static void HelpBar(string line1, string line2, float u)
+		// ---- the help and the controls at the bottom ------------------------------------------------
+
+		static float LegendHeight(float u) { return (Tall ? 150f : 106f) * u; }
+
+		static string Joined(string legend, string more)
+		{
+			if (string.IsNullOrEmpty(more)) return legend ?? "";
+			if (string.IsNullOrEmpty(legend)) return more;
+			return legend + "   " + more;
+		}
+
+		/// <summary>Where the help's top is: GC4's line band over the controls' strip, or GC3's box (its
+		/// second line wrapping, the box growing upward).</summary>
+		public static float HelpBarTop(string legend, string more, float u)
 		{
 			float W = Screen.width, H = Screen.height;
+			if (Gc4) {
+				int rows = string.IsNullOrEmpty(more) ? 0 : Mathf.Max(1, Prompts.Wrap(more, 19 * u, W - 60 * u).Count);
+				return H - LegendHeight(u) - 52 * u - rows * 28 * u - 4 * u;
+			}
 			float bw = Mathf.Min(W - 60 * u, 1500 * u);
-			// the lines' button prompts are icons of the device in use (Prompts); a long second line wraps,
-			// the box growing upward
-			List<string> rows = Prompts.Wrap(line2, 21 * u, bw - 48 * u);
-			if (rows.Count == 0) rows.Add("");
-			float extra = (rows.Count - 1) * 32 * u;
-			Rect r = new Rect((W - bw) * 0.5f, H - 118 * u - extra, bw, 86 * u + extra);
-			VGrad(r, Theme.HelpTop, Theme.HelpBottom);
-			Frame(r, Theme.HelpFrame, 2f * u);
-			Prompts.Draw(new Rect(r.x + 24 * u, r.y + 8 * u, r.width - 48 * u, 34 * u), line1, 24 * u, Ink);
-			for (int k = 0; k < rows.Count; k++)
-				Prompts.Draw(new Rect(r.x + 24 * u, r.y + 44 * u + k * 32 * u, r.width - 48 * u, 32 * u), rows[k], 21 * u, Theme.TextDim);
+			int n = Mathf.Max(1, Prompts.Wrap(Joined(legend, more), 21 * u, bw - 48 * u).Count);
+			return H - 118 * u - (n - 1) * 32 * u;
 		}
+
+		/// <summary>The help at the bottom: what to do (`say`), the main controls (`legend`: GC4 draws them
+		/// as big icons with their words) and the others (`more`), sliding up as the screen opens.</summary>
+		public static void HelpBar(string say, string legend, string more, float u, float k = 9f)
+		{
+			float W = Screen.width, H = Screen.height, e = Motion.Help(k);
+			using (Layer(e, new Vector2(0f, (1f - e) * 60f * u))) {
+				if (Gc4) {
+					float top = HelpBarTop(legend, more, u), lh = LegendHeight(u);
+					Rect strip = new Rect(0, H - lh, W, lh);
+					VGrad(strip, Theme.HelpTop, Theme.HelpBottom);
+					Fill(new Rect(0, strip.y, W, 2 * u), Theme.HelpFrame);
+					// the line band: dark, fading out to the right
+					Rect band = new Rect(0, top, W, strip.y - top - 4 * u);
+					HGrad(new Rect(0, band.y, W * 0.7f, band.height), Theme.SayBand, Theme.SayBand);
+					HGrad(new Rect(W * 0.7f, band.y, W * 0.3f, band.height), Theme.SayBand, Theme.A(Theme.SayBand, 0.2f));
+					Fill(new Rect(0, band.y, W * 0.85f, 1.5f * u), Theme.A(Theme.HelpFrame, 0.7f));
+					Prompts.Draw(new Rect(24 * u, band.y + 8 * u, W - 48 * u, 36 * u), say, 26 * u, Theme.HelpText);
+					if (!string.IsNullOrEmpty(more)) {
+						List<string> rows = Prompts.Wrap(more, 19 * u, W - 60 * u);
+						for (int i = 0; i < rows.Count; i++)
+							Prompts.Draw(new Rect(26 * u, band.y + 46 * u + i * 28 * u, W - 52 * u, 28 * u), rows[i], 19 * u, Theme.HelpTextDim);
+					}
+					Legend(strip, legend, u, k);
+					return;
+				}
+				// GC3: the pink-white box
+				float bw = Mathf.Min(W - 60 * u, 1500 * u);
+				List<string> lines = Prompts.Wrap(Joined(legend, more), 21 * u, bw - 48 * u);
+				if (lines.Count == 0) lines.Add("");
+				float extra = (lines.Count - 1) * 32 * u;
+				Rect r = new Rect((W - bw) * 0.5f, H - 118 * u - extra, bw, 86 * u + extra);
+				VGrad(r, Theme.HelpTop, Theme.HelpBottom);
+				Frame(r, Theme.HelpFrame, 2f * u);
+				Prompts.Draw(new Rect(r.x + 24 * u, r.y + 8 * u, r.width - 48 * u, 34 * u), say, 24 * u, Theme.HelpText);
+				for (int i = 0; i < lines.Count; i++)
+					Prompts.Draw(new Rect(r.x + 24 * u, r.y + 44 * u + i * 32 * u, r.width - 48 * u, 32 * u), lines[i], 21 * u, Theme.HelpTextDim);
+			}
+		}
+
+		/// <summary>GC4's controls: each "[keys|pad] words" of `legend` as a big icon over its words, the
+		/// ones the device in use has no control for left out.</summary>
+		static void Legend(Rect strip, string legend, float u, float k)
+		{
+			List<KeyValuePair<string, string>> items = Prompts.Items(legend);
+			items.RemoveAll(it => !Prompts.Shows(it.Key));
+			if (items.Count == 0) return;
+			float slot = Mathf.Min(250 * u, (strip.width - 40 * u) / items.Count);
+			float iconH = strip.height * 0.4f, size = iconH / 1.25f;
+			for (int i = 0; i < items.Count; i++) {
+				float a = Motion.Out(k, 0.22f + 0.05f * i, 0.22f);
+				Rect cell = new Rect(24 * u + i * slot, strip.y, slot, strip.height);
+				using (Layer(a, new Vector2(0f, (1f - a) * 16f * u))) {
+					Prompts.Draw(new Rect(cell.x, cell.y + strip.height * 0.1f, cell.width, iconH * 1.1f), items[i].Key, size, Theme.HelpText, TextAnchor.MiddleCenter);
+					Fit(new Rect(cell.x + 6 * u, cell.y + strip.height * 0.56f, cell.width - 12 * u, strip.height * 0.3f), items[i].Value.Trim(), (Tall ? 24f : 21f) * u,
+					    Theme.HelpText, TextAnchor.MiddleCenter);
+				}
+			}
+		}
+
+		// ---- tabs, badges, effects --------------------------------------------------------------------
+
+		/// <summary>A tab: GC4 a box (chosen: a cream hexagon between chevrons), GC3 a hexagon (chosen:
+		/// orange, « »); `value` (optional) a second line under the name.</summary>
+		public static void Tab(Rect r, string label, bool on, float u, string value = null, Color valueOn = default(Color))
+		{
+			bool two = !string.IsNullOrEmpty(value);
+			if (Gc4) {
+				if (on) {
+					Rect h = new Rect(r.x - 4 * u, r.y - 5 * u, r.width + 8 * u, r.height + 10 * u);
+					Hex(h, h.height * 0.3f, Theme.TabOnTop, Theme.TabOnBottom);
+					float bh = h.height * 0.9f;
+					for (int i = 0; i < 2; i++) {
+						Bracket(new Vector2(h.x - (6 + 7 * i) * u, h.center.y), bh, true, Theme.Chevron, 3f * u);
+						Bracket(new Vector2(h.xMax + (6 + 7 * i) * u, h.center.y), bh, false, Theme.Chevron, 3f * u);
+					}
+				} else {
+					VGrad(r, Theme.TabOffTop, Theme.TabOffBottom);
+					if (Theme.TabFrame.a > 0.003f) Frame(r, Theme.TabFrame, Mathf.Max(1f, 1.5f * u));
+				}
+				Color ink = on ? Theme.TabOnText : Theme.TabOffText;
+				if (!two) { Fit(new Rect(r.x + 6 * u, r.y, r.width - 12 * u, r.height), label, r.height * 0.44f, ink, TextAnchor.MiddleCenter); return; }
+				Fit(new Rect(r.x + 6 * u, r.y + r.height * 0.04f, r.width - 12 * u, r.height * 0.46f), label, r.height * 0.3f, ink, TextAnchor.MiddleCenter);
+				Fit(new Rect(r.x + 10 * u, r.y + r.height * 0.5f, r.width - 20 * u, r.height * 0.42f), value, r.height * 0.24f,
+				    on && valueOn.a > 0f ? valueOn : ink, TextAnchor.MiddleCenter, true);
+				return;
+			}
+			if (on) Hex(r, Mathf.Min(22 * u, r.height * 0.36f), Theme.TabOnTop, Theme.TabOnBottom);
+			else Hex(r, Mathf.Min(22 * u, r.height * 0.36f), Theme.TabOffTop, Theme.TabOffBottom);
+			if (Theme.TabFrame.a > 0.003f) HexFrame(r, Mathf.Min(22 * u, r.height * 0.36f), Theme.TabFrame, Mathf.Max(1f, 1.5f * u));
+			Color c3 = on ? Theme.TabOnText : Theme.TabOffText;
+			float tip = Mathf.Min(16 * u, r.height * 0.36f);
+			if (!two) {
+				Fit(new Rect(r.x + tip, r.y, r.width - 2 * tip, r.height), (on ? "« " : "") + label + (on ? " »" : ""), Mathf.Min(20 * u, r.height * 0.45f), c3, TextAnchor.MiddleCenter, true);
+				return;
+			}
+			Text(new Rect(r.x, r.y + 4 * u, r.width, r.height * 0.5f), label, 22 * u, c3, TextAnchor.MiddleCenter, true);
+			Fit(new Rect(r.x + 18 * u, r.y + r.height * 0.48f, r.width - 36 * u, r.height * 0.45f), value, 18 * u, on ? (valueOn.a > 0f ? valueOn : Theme.HeaderLeft) : c3, TextAnchor.MiddleCenter, true);
+		}
+
+		/// <summary>A light sweeping across r (a choice made), `p` 0 .. 1.</summary>
+		public static void Flash(Rect r, float p)
+		{
+			if (p <= 0f || p >= 1f) return;
+			float bw = Mathf.Max(r.height * 0.9f, r.width * 0.18f), slant = r.height * 0.45f;
+			float x = Mathf.Lerp(r.x - bw - slant, r.xMax + bw, p);
+			Color c = Theme.A(Theme.Flash, Mathf.Sin(p * Mathf.PI));
+			// the band's corners held inside r; a corner pushed in by the edge is clear, so the band fades there
+			float[] tx = { x + slant, x + bw * 0.5f + slant, x + bw + slant }, bx = { x, x + bw * 0.5f, x + bw };
+			Vector2[] tp = new Vector2[3], bp = new Vector2[3];
+			Color[] tc = new Color[3], bc = new Color[3];
+			for (int i = 0; i < 3; i++) {
+				float a = i == 1 ? 1f : 0f;
+				tp[i] = new Vector2(Mathf.Clamp(tx[i], r.x, r.xMax), r.y);
+				bp[i] = new Vector2(Mathf.Clamp(bx[i], r.x, r.xMax), r.yMax);
+				tc[i] = Theme.A(c, tp[i].x != tx[i] ? 0f : a);
+				bc[i] = Theme.A(c, bp[i].x != bx[i] ? 0f : a);
+			}
+			Quad(tp[0], tp[1], bp[1], bp[0], tc[0], tc[1], bc[1], bc[0]);
+			Quad(tp[1], tp[2], bp[2], bp[1], tc[1], tc[2], bc[2], bc[1]);
+		}
+
+		/// <summary>A ring bursting out from c (a choice made), `p` 0 .. 1.</summary>
+		public static void Burst(Vector2 c, float p, float r0, float r1, Color col, float u)
+		{
+			if (p <= 0f || p >= 1f) return;
+			float e = 1f - Mathf.Pow(1f - p, 3f);
+			Ring(c, Mathf.Lerp(r0, r1, e), Mathf.Lerp(12f, 2f, p) * u, Theme.A(col, Mathf.Pow(1f - p, 1.4f)));
+			float p2 = Mathf.Clamp01(p * 1.4f - 0.2f);
+			if (p2 > 0f && p2 < 1f) Ring(c, Mathf.Lerp(r0, r1 * 0.8f, 1f - Mathf.Pow(1f - p2, 3f)), Mathf.Lerp(5f, 1f, p2) * u, Theme.A(col, 0.6f * (1f - p2)));
+		}
+
+		/// <summary>A folder: a pale sheet behind, a cream one in front with its tab.</summary>
+		public static void FolderIcon(Rect r, float u)
+		{
+			Rect back = new Rect(r.x, r.y + r.height * 0.12f, r.width * 0.78f, r.height * 0.7f);
+			RoundRect(back, 6 * u, new Color(0.62f, 0.8f, 0.9f), new Color(0.45f, 0.65f, 0.8f));
+			Rect tab = new Rect(r.x + r.width * 0.3f, r.y + r.height * 0.18f, r.width * 0.3f, r.height * 0.14f);
+			RoundRect(tab, 4 * u, new Color(1f, 0.98f, 0.8f), new Color(1f, 0.95f, 0.7f));
+			Rect front = new Rect(r.x + r.width * 0.22f, r.y + r.height * 0.28f, r.width * 0.78f, r.height * 0.62f);
+			RoundRect(front, 6 * u, new Color(1f, 0.99f, 0.82f), new Color(0.98f, 0.93f, 0.62f));
+		}
+
+		/// <summary>A small hexagonal badge (a rank or "--") in a difficulty's colour.</summary>
+		public static void HexBadge(Rect r, Color fill, string text, Color ink, float u)
+		{
+			Hex(r, r.height * 0.28f, Color.Lerp(fill, Color.white, 0.45f), fill);
+			Fit(new Rect(r.x + r.height * 0.2f, r.y, r.width - r.height * 0.4f, r.height), text, r.height * 0.66f, ink, TextAnchor.MiddleCenter, true, 1.2f * u, Theme.A(Color.white, 0.8f));
+		}
+
+		/// <summary>The skin's navigator (menu/navigator.png) standing at the bottom right, if it has one.</summary>
+		public static void Navigator(float u, float k)
+		{
+			Texture2D n = Skin.Current.Image("menu/navigator.png");
+			if (n == null) return;
+			float W = Screen.width, H = Screen.height;
+			float h = H * (Tall ? 0.42f : 0.62f), w = n.width * h / n.height;
+			float a = Motion.Out(k, 0.1f, 0.4f);
+			using (Layer(a, new Vector2((1f - a) * 50f * u, 0f)))
+				Picture(new Rect(W - w + w * 0.04f, H - h, w, h), n);
+		}
+
+		/// <summary>The song's band: GC4 a cream line with the title over a purple one with the artist, the
+		/// jacket over both; GC3 a pink gradient.  Returns its bottom.</summary>
+		public static float SongBand(Song song, float by, float u)
+		{
+			float W = Screen.width, bh = 150 * u;
+			Rect jr = new Rect(Mathf.Max(30 * u, W * 0.12f), by, bh - 10 * u, bh - 10 * u);
+			float tx = jr.xMax + 20 * u;
+			if (Gc4) {
+				HGrad(new Rect(0, by + 18 * u, W, 58 * u), Theme.CardTop, Theme.A(Theme.CardBottom, 0.85f));
+				HGrad(new Rect(0, by + 76 * u, W, 56 * u), Theme.A(Theme.SayBand, 1f), Theme.A(Theme.SayBand, 0.3f));
+				Fill(new Rect(0, by + 76 * u, W, 2 * u), Theme.A(Theme.CardFrame, 0.6f));
+				Fill(new Rect(jr.x - 4 * u, jr.y - 4 * u, jr.width + 8 * u, jr.height + 8 * u), Theme.JacketFrame);
+				Jackets.Draw(jr, song, true);
+				Fit(new Rect(tx, by + 18 * u, W - tx - 40 * u, 58 * u), OneLine(song.Title), 38 * u, Theme.CardTitle, TextAnchor.MiddleLeft, false, 1.4f * u, Theme.CardTitleRim);
+				Fit(new Rect(tx, by + 78 * u, W - tx - 40 * u, 34 * u), OneLine(song.Artist), 26 * u, Theme.Text, TextAnchor.MiddleLeft);
+				Text(new Rect(tx, by + 108 * u, W - tx - 40 * u, 24 * u), "BPM " + song.Bpm + (string.IsNullOrEmpty(song.Duration) ? "" : "      " + song.Duration), 18 * u,
+				        Theme.TextDim, TextAnchor.MiddleLeft, true);
+				return by + bh;
+			}
+			HGrad(new Rect(0, by + 20 * u, W * 0.7f, 64 * u), Theme.HeaderLeft, Theme.A(Theme.HeaderRight, 0.2f));
+			Fill(new Rect(0, by + bh - 6 * u, W, 2 * u), Theme.A(Theme.HeaderLines, 0.75f));
+			Fill(new Rect(jr.x - 4 * u, jr.y - 4 * u, jr.width + 8 * u, jr.height + 8 * u), Theme.JacketFrame);
+			Jackets.Draw(jr, song, true);
+			Fit(new Rect(tx, by + 20 * u, W - tx - 40 * u, 64 * u), OneLine(song.Title), 40 * u, Theme.CardTitle, TextAnchor.MiddleLeft, true, 2f * u, Theme.TitleRim);
+			Fit(new Rect(tx, by + 88 * u, W - tx - 40 * u, 40 * u), OneLine(song.Artist), 28 * u, Ink, TextAnchor.MiddleLeft);
+			return by + bh;
+		}
+
+		static string OneLine(string s) { return s == null ? "" : s.Replace("\r", "").Replace('\n', ' '); }
 
 		/// <summary>The rank badge: a dark square with the letter in yellow (S++ as S with ++ raised).</summary>
 		public static void RankBadge(Rect r, string rank, float u)

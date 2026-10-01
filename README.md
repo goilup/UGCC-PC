@@ -28,11 +28,20 @@ Nothing is copied or converted. Choose the folder on the first start, or pass
 The menus follow the arcade's flow: the title, SELECT MUSIC (with each song's
 preview playing), SELECT MODE, "Let's GROOVE!", HOW TO PLAY (can be turned off
 in the options), the play (opening on the song's own title card), RESULT.
-The game folder is chosen with Windows' folder dialog (Browse...) or typed.
+They come in two looks (Options -> Display -> Skin): **GC4**, the default,
+after GROOVE COASTER 4's menus -- purple pages with a turning wireframe globe,
+the chosen song opening up in the middle of a list that wraps round, the
+controls as big icons along the bottom -- and **GC3**, after GROOVE COASTER 3's
+cream pages. Both animate as the arcade's do: pages come up out of white,
+rows slide in one by one, a choice lights up and the page fades out, RANDOM
+spins the list, RESULT reveals itself line by line. SELECT MODE's item,
+effect and sound descriptions are the game's own English lines where its
+data has them. The game folder is chosen with Windows' folder dialog
+(Browse...) or typed.
 
 | Where | Keys | Pad |
 | --- | --- | --- |
-| SELECT MUSIC | ↑↓ or W S song, Shift+↑↓ (or Q E) folder to folder, ←→ or A D sort (new, genre, level, title, artist, score, plays, favourites), R random (a song drawn and on to SELECT MODE, as the arcade's RANDOM), Enter / Space / F / J decide or open / close a folder (folders start closed, one open at a time), Esc close the folder you are in (else back to the title), / or Ctrl+F (or a click on the box) search -- type, Enter done, Esc clears; Ctrl+D favourite, Tab autoplay, O options, F2 chart set | d-pad, LT/RT folder to folder, LB/RB sort, A decide, Y favourite, X autoplay, R3 random, B close the folder / back, View options |
+| SELECT MUSIC | ↑↓ or W S song, Shift+↑↓ (or Q E) folder to folder, ←→ or A D sort (new, genre, level -- GC4's "Difficulty", folders like HARD 12 --, title, artist, score, plays, favourites), R random (the list spins and stops on a song drawn at random, then on to SELECT MODE, as the arcade's RANDOM), Enter / Space / F / J decide or open / close a folder (folders start closed, one open at a time), Esc close the folder you are in (else back to the title), / or Ctrl+F (or a click on the box) search -- type, Enter done, Esc clears; Ctrl+D favourite, Tab autoplay, O options, F2 chart set | d-pad, LT/RT folder to folder, LB/RB sort, A decide, Y favourite, X autoplay, R3 random, B close the folder / back, View options |
 | SELECT MODE | ←→ or A D tabs (DIFFICULTY, ITEM, SKIN: the hit effects' pictures, SOUND: the hit sounds), ↑↓ or W S choose in the tab, Enter / F / J start (from any tab), F2 chart set (Wai Wai Party), Tab autoplay, O options, Esc back | d-pad, LB/RB chart set, A, X, B |
 | Play | left hand F / Space + W A S D, right hand J / Enter + arrows, Esc pause | Wai Wai Party's: the d-pad presses and points the left hand, the face buttons press and point the right (by where they sit), LB LT / RB RT press, the sticks point; Menu pause |
 | Anywhere | F1 screen mode (1:1, 9:16, free), F3 timing info | |
@@ -72,11 +81,12 @@ one item a play (SAFE, EASY TARGET, MIRROR, HIDDEN, SUDDEN, JUST, STEALTH ...),
 or Wai Wai Party's one item plus any of its free on / off ones; what each does
 is read from the game's code ([docs/items.md](docs/items.md)).
 
-**Skins** change the menus' colours, fonts, background and logo, the marks'
-colours, size and pictures, the hit effects' pictures and the hit sounds: a
-folder with a `skin.ini` (plain text, every setting commented) and any
-pictures and sounds to replace. Options -> Display -> "Write the built-in
-skin out as a template" gives one to start from; see [docs/skins.md](docs/skins.md).
+**Skins** change the menus' colours, fonts, background, logo and navigator,
+the marks' colours, size and pictures, the hit effects' pictures and the hit
+sounds: a folder with a `skin.ini` (plain text, every setting commented,
+based on GC4 or GC3) and any pictures and sounds to replace. Options ->
+Display -> "Make a new skin from this one" gives one to start from; see
+[docs/skins.md](docs/skins.md).
 
 Options -> Audio -> "Calibrate the judge offset" plays a click at 120 BPM through
 the same clock and input path as a song; tap a hit button on each click and

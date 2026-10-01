@@ -1,7 +1,8 @@
-// HowToPlay.cs -- the HOW TO PLAY page before a play, after the arcade's: a
-// cream page edged in pink, the banner, one dark tile per kind of mark the
-// chart holds (its name, the mark on a blue rail with its ring, a line
-// saying what to do), and a banner with the controls.  Enter / a press skips.
+// HowToPlay.cs -- the HOW TO PLAY page before a play, after the arcade's: the
+// page (GC4 purple with a light down its middle, GC3 cream edged in pink), the
+// banner, one dark tile per kind of mark the chart holds (its name, the mark
+// on a blue rail with its ring, the arcade's line saying what to do), and a
+// box with the controls.  Enter / a press skips.
 using System.Collections.Generic;
 using UnityEngine;
 using Ugcc.Core;
@@ -17,15 +18,15 @@ namespace Ugcc
 		static readonly string[] Names = { "HIT", "CRITICAL", "SLIDE", "DUAL SLIDE", "HOLD", "DUAL HOLD", "SLIDE HOLD", "SCRATCH", "BEAT", "AD-LIB" };
 		static readonly string[] Captions = {
 			"Tap a button",
-			"Tap both sides at once",
-			"Slide in the arrow's direction",
-			"Slide each side in its direction",
-			"Hold a button to the end",
-			"Hold both sides to the end",
-			"Slide, then keep holding the direction",
-			"Wiggle the direction to the end",
-			"Tap over and over to the end",
-			"Hidden: hit on the beat for a bonus",
+			"Tap both buttons",
+			"Slide in direction of arrows",
+			"Slide in both directions",
+			"Hold button down",
+			"Hold down both buttons",
+			"Keep sliding",
+			"Keep moving left and right",
+			"Tap button repeatedly",
+			"Find the hidden notes",
 		};
 
 		readonly List<Kind> kinds = new List<Kind>();
@@ -59,6 +60,12 @@ namespace Ugcc
 			float u = Ui.Unit, W = Screen.width, H = Screen.height;
 			// the page: cream, its edges pink
 			Ui.Fill(new Rect(0, 0, W, H), Theme.HowToPage);
+			if (Ui.Gc4) {
+				// the light down the middle
+				float lw = W * 0.24f;
+				Ui.HGrad(new Rect(W * 0.5f - lw, 0, lw, H), Theme.A(Theme.Wash, 0f), Theme.A(Theme.Wash, 0.45f));
+				Ui.HGrad(new Rect(W * 0.5f, 0, lw, H), Theme.A(Theme.Wash, 0.45f), Theme.A(Theme.Wash, 0f));
+			}
 			float edge = Mathf.Min(W * 0.18f, 260 * u);
 			Ui.HGrad(new Rect(0, 0, edge, H), Theme.HowToEdge, Theme.A(Theme.HowToPage, 0f));
 			Ui.HGrad(new Rect(W - edge, 0, edge, H), Theme.A(Theme.HowToPage, 0f), Theme.HowToEdge);
@@ -66,6 +73,7 @@ namespace Ugcc
 				Ui.Fill(new Rect((14 + k * 14) * u, 0, 2 * u, H), Theme.A(Theme.HowToBanner, 0.6f));
 				Ui.Fill(new Rect(W - (16 + k * 14) * u, 0, 2 * u, H), Theme.A(Theme.HowToBanner, 0.6f));
 			}
+			Ui.Wash(t);
 			float a = Mathf.Clamp01(t / 0.25f) * Mathf.Clamp01((Seconds - t) / 0.3f);
 
 			int n = Mathf.Max(1, kinds.Count), cols = Mathf.Min(n, W > H ? 5 : 3), rows = (n + cols - 1) / cols;
@@ -82,7 +90,7 @@ namespace Ugcc
 			Ui.HGrad(new Rect(br.center.x, br.y, br.width * 0.5f, br.height), Theme.A(Theme.HowToBanner, a), Theme.A(Theme.HowToBanner, 0f));
 			Ui.Fill(new Rect(br.x, br.y + 6 * u, br.width, 1.5f * u), Theme.A(Theme.HowToPage, a));
 			Ui.Fill(new Rect(br.x, br.yMax - 7 * u, br.width, 1.5f * u), Theme.A(Theme.HowToPage, a));
-			Ui.Text(br, "HOW TO PLAY", 54 * u, Theme.A(Theme.HeaderText, a), TextAnchor.MiddleCenter, false, 2f * u, Theme.TitleRim);
+			Ui.Text(br, "HOW TO PLAY", 54 * u, Theme.A(Theme.HowToTitle, a), TextAnchor.MiddleCenter, false, 2f * u, Theme.TitleRim);
 			y += bh + 36 * u;
 
 			// the tiles
@@ -99,15 +107,15 @@ namespace Ugcc
 			Rect cr = new Rect((W - cw) * 0.5f, y, cw, 96 * u);
 			Ui.HGrad(cr, Theme.A(Theme.HowToTipLeft, a), Theme.A(Theme.HowToTipRight, a));
 			Ui.Frame(cr, Theme.A(Theme.HowToTileFrame, a), 2f * u);
-			Ui.Fit(new Rect(cr.x + 24 * u, cr.y + 8 * u, cr.width - 48 * u, 42 * u), controls, 26 * u, Theme.A(Theme.PanelText, a), TextAnchor.MiddleCenter, true);
-			Ui.Fit(new Rect(cr.x + 24 * u, cr.y + 50 * u, cr.width - 48 * u, 36 * u), "Each hand has a button and a direction; a slide wants the direction, a critical both buttons.",
-			       20 * u, Theme.A(Theme.PanelLabel, a), TextAnchor.MiddleCenter);
+			Ui.Fit(new Rect(cr.x + 24 * u, cr.y + 8 * u, cr.width - 48 * u, 42 * u), controls, 26 * u, Theme.A(Theme.HowToTipText, a), TextAnchor.MiddleCenter, true);
+			Ui.Fit(new Rect(cr.x + 24 * u, cr.y + 50 * u, cr.width - 48 * u, 36 * u), "Either hand can hit a single note. Slides need the stick or the arrow keys.",
+			       20 * u, Theme.A(Theme.HowToTipText, 0.75f * a), TextAnchor.MiddleCenter);
 
 			// skip
 			Rect sk = new Rect((W - 300 * u) * 0.5f, H - 90 * u, 300 * u, 56 * u);
 			Ui.VGrad(sk, Theme.A(Theme.HelpTop, a), Theme.A(Theme.HelpBottom, a));
 			Ui.Frame(sk, Theme.A(Theme.HelpFrame, a), 2f * u);
-			Prompts.Draw(sk, "SKIP  [Enter|South]", 24 * u, Theme.A(Theme.PillText, a), TextAnchor.MiddleCenter, true);
+			Prompts.Draw(sk, "[Enter|South] Skip", 24 * u, Theme.A(Theme.HelpText, a), TextAnchor.MiddleCenter, true);
 			float left = Mathf.Clamp01(1f - t / Seconds);
 			Ui.Fill(new Rect(sk.x + 6 * u, sk.yMax - 6 * u, (sk.width - 12 * u) * left, 3 * u), Theme.A(Theme.HowToBanner, a));
 		}

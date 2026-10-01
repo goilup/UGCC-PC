@@ -34,27 +34,28 @@ namespace Ugcc
 			"break", "visible"
 		};
 
+		// UGCC's own lines, for a game whose boot/item.dat has none (GameText reads the game's first)
 		static readonly string[] Notes = {
-			"No item.",
-			"The first 10 MISSes become GOODs.",
-			"SLIDEs become HITs, every hold a HOLD, a DUAL SLIDE one CRITICAL.",
-			"The marks' sounds play at their times, however you play.",
-			"The picture is mirrored left to right (the stick too).",
-			"The rail is hidden.",
-			"The picture is turned upside down (the stick too).",
-			"The marks vanish 0.2 s before they reach you.",
-			"The marks appear only 0.5 s before they reach you.",
-			"Anything but a GREAT is a MISS.",
-			"The marks are hidden.",
-			"The first 20 MISSes become GOODs.",
-			"The rail and the marks are hidden.",
-			"The marks are hidden, and anything but a GREAT is a MISS.",
-			"(the arcade's currency)", "(the arcade's currency)", "(multiplayer)",
-			"CRITICALs become HITs, DUAL HOLDs HOLDs, a DUAL SLIDE one SLIDE.",
-			"The marks' sounds play at their times, AD-LIBs' too, however you play.",
-			"The score, the gauge and the judgements are hidden.",
-			"The song stops 2 s after the 10th MISS.",
-			"The AD-LIBs show their approach rings."
+			"Play without an item.",
+			"Up to 10 MISSes count as GOODs instead.",
+			"Turns tricky notes into HITs, HOLDs and CRITICALs.",
+			"The song plays in full, however you play.",
+			"Flips the screen left to right.",
+			"Hides the rail.",
+			"Turns the screen upside down.",
+			"Notes disappear just before they reach you.",
+			"Notes show up at the last moment.",
+			"Anything less than a GREAT is a MISS.",
+			"Every note is invisible.",
+			"Up to 20 MISSes count as GOODs instead.",
+			"No rail, no notes.",
+			"No notes, and anything less than a GREAT is a MISS.",
+			"Arcade only.", "Arcade only.", "Multiplayer only.",
+			"Every note can be played with one hand.",
+			"The song plays in full, ad-libs and all, however you play.",
+			"Hides the score, the gauge and the judgements.",
+			"The song ends after 10 MISSes.",
+			"Shows where the ad-libs are."
 		};
 
 		static readonly int[] ArcadeItems = { None, Safe, EasyTarget, MusicPlayer, Mirror, NoWay, Reverse, Hidden, Sudden, Just, Stealth, SuperSafe, Nothing, Impossible };
@@ -64,6 +65,9 @@ namespace Ugcc
 
 		public static string Name(int id) { return id >= 0 && id < Count ? Names[id] : "?"; }
 		public static string Note(int id) { return id >= 0 && id < Count ? Notes[id] : ""; }
+
+		/// <summary>The game's own line for an item (boot/item.dat), else UGCC's.</summary>
+		public static string Note(Game g, int id) { return GameText.Item(g, id) ?? Note(id); }
 
 		static bool Wwp(Game g) { return g != null && g.Info.Kind == GameKind.WaiWaiParty; }
 

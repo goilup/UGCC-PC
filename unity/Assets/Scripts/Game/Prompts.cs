@@ -115,6 +115,31 @@ namespace Ugcc
 			}
 		}
 
+		/// <summary>The hint's items: each prompt ("[keys|pad]") with the words after it (GC4's controls).</summary>
+		public static List<KeyValuePair<string, string>> Items(string hint)
+		{
+			List<KeyValuePair<string, string>> items = new List<KeyValuePair<string, string>>();
+			if (string.IsNullOrEmpty(hint)) return items;
+			int i = hint.IndexOf('[');
+			while (i >= 0) {
+				int e = hint.IndexOf(']', i + 1);
+				if (e < 0) break;
+				int next = hint.IndexOf('[', e + 1);
+				string words = next < 0 ? hint.Substring(e + 1) : hint.Substring(e + 1, next - e - 1);
+				items.Add(new KeyValuePair<string, string>(hint.Substring(i, e - i + 1), words.Trim()));
+				i = next;
+			}
+			return items;
+		}
+
+		/// <summary>Whether a prompt has something to show for the device in use.</summary>
+		public static bool Shows(string prompt)
+		{
+			bool pad = UsingPad;
+			foreach (Piece p in Parse(prompt)) if (p.Prompt && (pad ? p.Pad : p.Keys).Length > 0) return true;
+			return false;
+		}
+
 		/// <summary>The hint broken into lines that fit `width` at `size` (at prompts: a prompt keeps its words).</summary>
 		public static List<string> Wrap(string hint, float size, float width)
 		{

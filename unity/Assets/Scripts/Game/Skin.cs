@@ -2,9 +2,10 @@
 // fonts: Theme's keys) and, optionally, pictures and sounds that replace the
 // built-in ones by name (notes/hit.png, menu/background.png,
 // sounds/hit.wav ...; docs/skins.md).  Anything a skin leaves out keeps the
-// built-in look.  Skins are found in the Skins folder beside the game and in
-// the player's data folder; the built-in look can be written out as a
-// template to start from (Export).
+// built-in look it is based on: GC4 (Theme's own values, the default) or GC3
+// (the cream pages: the skin.ini text Gc3Ini below, built in).  Skins are
+// found in the Skins folder beside the game and in the player's data folder;
+// the look in use can be written out as a template to start from (Export).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -15,9 +16,10 @@ namespace Ugcc
 {
 	public sealed class Skin
 	{
-		public const string BuiltInName = "UGCC (built-in)";
+		public const string BuiltInName = "GC4 (built-in)";
+		public const string Gc3Name = "GC3 (built-in)";
 
-		public readonly string Name, Folder;              // Folder: null for the built-in look
+		public readonly string Name, Folder;              // Folder: null for a built-in look
 		readonly Dictionary<string, Dictionary<string, string>> ini = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
 		readonly Dictionary<string, Texture2D> images = new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
 
@@ -25,22 +27,32 @@ namespace Ugcc
 		/// <summary>Raised after a skin is put on (the atlas, fonts and sounds already follow it).</summary>
 		public static event Action Changed;
 
-		Skin(string name, string folder)
+		Skin(string name, string folder, string text = null)
 		{
 			Name = name;
 			Folder = folder;
-			if (folder != null) Read(Path.Combine(folder, "skin.ini"));
+			if (text != null) Read(text.Split('\n'));
+			if (folder == null) return;
+			string path = Path.Combine(folder, "skin.ini");
+			if (!File.Exists(path)) return;
+			string[] lines = File.ReadAllLines(path, Encoding.UTF8);
+			// [General] Base = GC3 -- or no Base, as every skin made before GC4 came -- puts the GC3 look under the
+			// skin's own values
+			Read(lines);
+			string b = Get("General", "Base");
+			if (b == null || IsGc3(b)) { ini.Clear(); Read(Gc3Ini.Split('\n')); Read(lines); }
 		}
 
 		static Skin() { Current = new Skin(BuiltInName, null); }
 
+		static bool IsGc3(string name) { return string.Equals(name.Trim(), "GC3", StringComparison.OrdinalIgnoreCase) || name == Gc3Name; }
+
 		// ---- skin.ini ----------------------------------------------------------------------------
 
-		void Read(string path)
+		void Read(string[] lines)
 		{
-			if (!File.Exists(path)) return;
 			Dictionary<string, string> sec = null;
-			foreach (string raw in File.ReadAllLines(path, Encoding.UTF8)) {
+			foreach (string raw in lines) {
 				string line = raw.Trim();
 				if (line.Length == 0 || line[0] == ';' || line[0] == '#' || line.StartsWith("//")) continue;
 				if (line[0] == '[' && line.EndsWith("]")) {
@@ -121,10 +133,10 @@ namespace Ugcc
 			}
 		}
 
-		/// <summary>The skins there are (the built-in look first), by name.</summary>
+		/// <summary>The skins there are (the built-in looks first), by name.</summary>
 		public static List<string> Available()
 		{
-			List<string> names = new List<string> { BuiltInName };
+			List<string> names = new List<string> { BuiltInName, Gc3Name };
 			foreach (string root in Roots) {
 				if (!Directory.Exists(root)) continue;
 				foreach (string d in Directory.GetDirectories(root))
@@ -142,13 +154,15 @@ namespace Ugcc
 			return null;
 		}
 
-		/// <summary>Put on the skin called `name` (the built-in look when it is empty or not found).</summary>
+		/// <summary>Put on the skin called `name`: GC4 when it is empty or not found, GC3 by its name (or "GC3").</summary>
 		public static void Use(string name)
 		{
-			string folder = string.IsNullOrEmpty(name) || name == BuiltInName ? null : FolderOf(name);
+			string folder = string.IsNullOrEmpty(name) || name == BuiltInName || IsGc3(name) ? null : FolderOf(name);
 			if (Current != null) Current.Release();
-			Current = folder != null ? new Skin(name, folder) : new Skin(BuiltInName, null);
-			Theme.Apply(Current.Folder != null ? Current : null);
+			if (folder != null) Current = new Skin(name, folder);
+			else if (!string.IsNullOrEmpty(name) && IsGc3(name)) Current = new Skin(Gc3Name, null, Gc3Ini);
+			else Current = new Skin(BuiltInName, null);
+			Theme.Apply(Current);
 			NoteArt.Refresh();
 			SynthHits.Reset();
 			Ui.Reset();
@@ -161,8 +175,9 @@ namespace Ugcc
 			images.Clear();
 		}
 
-		/// <summary>Write the built-in look as a skin to start from: skin.ini with every value, the
-		/// note pictures, the hit effects' pictures, the hit sounds and a README.  Returns the folder.</summary>
+		/// <summary>Write the look in use as a skin to start from: skin.ini with every value (based on GC4 or
+		/// GC3, whichever is on), the note pictures, the hit effects' pictures, the hit sounds and a
+		/// README.  Returns the folder.</summary>
 		public static string Export(string name)
 		{
 			string dir = Path.Combine(Roots[1], name);
@@ -171,7 +186,7 @@ namespace Ugcc
 				dir = Path.Combine(Roots[0], name);                    // beside the game when it can be written there
 			} catch (Exception) { }
 			Directory.CreateDirectory(dir);
-			Theme.WriteIni(Path.Combine(dir, "skin.ini"), name, "you");
+			Theme.WriteIni(Path.Combine(dir, "skin.ini"), name, "you", IsGc3(Theme.Look) ? "GC3" : "GC4");
 			NoteArt.Export(Path.Combine(dir, "notes"));
 			SynthHits.Export(Path.Combine(dir, "sounds"));
 			FxArt.Export(Path.Combine(dir, "effects"));
@@ -187,13 +202,15 @@ namespace Ugcc
 A skin is this folder: skin.ini and, if you like, pictures and sounds.  Put
 it in the Skins folder beside UGCC-PC.exe (Options -> Display -> Open the
 skins folder) and choose it in Options -> Display -> Skin.  Anything the
-skin does not set keeps UGCC's built-in look: delete what you do not change.
-The folder's name is the skin's name.
+skin does not set keeps the built-in look it is based on ([General] Base:
+GC4 or GC3; GC3 when it has none): delete what you do not change.  The folder's name is the
+skin's name.
 
 skin.ini
   Every colour, size and font by name, under [Menu], [Hud], [Notes],
   [Fonts] and [Sounds], each with a comment saying what it colours.
   Colours are RRGGBB or RRGGBBAA in hex (AA is the opacity, FF solid).
+  [Menu] Look picks the layout: GC4 or GC3.
 
 Pictures (PNG with transparency; any size, square ones for the marks)
   notes/hit.png          a HIT mark        notes/critical.png     CRITICAL
@@ -209,8 +226,9 @@ Pictures (PNG with transparency; any size, square ones for the marks)
   greys to have it applied, or set that colour to FFFFFF to keep yours.
   The pictures written here are the built-in ones: edit them or draw anew.
 
-  menu/background.png    the menus' page (in place of the pink page)
+  menu/background.png    the menus' page (in place of the drawn one)
   menu/logo.png          the title screen's name (in place of UGCC)
+  menu/navigator.png     a character standing at the bottom right of the menus
 
 Hit effects (used when Options -> Display -> Hit effects is set to the
 skin's; each a strip of 4 frames side by side, left to right, square
@@ -237,6 +255,133 @@ Sounds (WAV: 8/16/24/32-bit or float, any rate; stereo is mixed to mono)
   (the runs' sounds are looped for as long as the mark is held)
   They are used when Options -> Audio -> Hit sounds is set to the skin's.
 ";
+
+		/// <summary>The GC3 look: UGCC's first look, after GROOVE COASTER 3's cream pages, as a skin.ini's
+		/// [Menu] (every key; the other sections are GC4's, which are the same).</summary>
+		public const string Gc3Ini =
+			"[General]\n" +
+			"Name = GC3\n" +
+			"[Menu]\n" +
+			"Look = GC3\n" +
+			"PageTop = FCF7F2\n" +
+			"PageMiddle = FCF2EC\n" +
+			"PageBottom = FCEDE6\n" +
+			"Wash = FCF7F2\n" +
+			"Globe = 00000000\n" +
+			"PagePanes = FFBFCC1A\n" +
+			"PagePaneEdges = F28C9E1A\n" +
+			"PageStripes = F79EA84C\n" +
+			"TopBarTop = ED2954\n" +
+			"TopBarBottom = F78C9E\n" +
+			"TopBarLines = FFFFFF80\n" +
+			"TopBarText = FFFFFF\n" +
+			"HeaderLeft = ED2954\n" +
+			"HeaderMiddle = F78C9E\n" +
+			"HeaderRight = FCDBE0\n" +
+			"HeaderLines = ED4066CC\n" +
+			"HeaderText = FFFFFF\n" +
+			"PillTop = FFF7F5\n" +
+			"PillBottom = FFE6E6\n" +
+			"PillText = 735966\n" +
+			"Text = 382B30\n" +
+			"TextDim = 73616B\n" +
+			"TextShadow = 401A1F8C\n" +
+			"TitleRim = 8C1A33E6\n" +
+			"Accent = FF9E33\n" +
+			"Chevron = FF9E33\n" +
+			"Flash = FFFFFFD9\n" +
+			"Error = D91A33\n" +
+			"HelpTop = FFFFFFEB\n" +
+			"HelpBottom = FFE6EDEB\n" +
+			"HelpFrame = E699BFE6\n" +
+			"SayBand = FFFFFFEB\n" +
+			"HelpText = 382B30\n" +
+			"HelpTextDim = 73616B\n" +
+			"Difficulty1 = 59E6D9\n" +
+			"Difficulty2 = FAE059\n" +
+			"Difficulty3 = F25980\n" +
+			"Difficulty4 = C7C7D1\n" +
+			"PanelTop = 4C454CF0\n" +
+			"PanelBottom = 332E33F0\n" +
+			"PanelFrame = E64C73CC\n" +
+			"PanelLabel = E0E0ED\n" +
+			"PanelText = FFFFFF\n" +
+			"JacketFrame = 596680\n" +
+			"NewRecord = FFD933\n" +
+			"BadgeTop = 4C474C\n" +
+			"BadgeBottom = 2E292E\n" +
+			"BadgeFrame = BFB280CC\n" +
+			"Rank = FFED33\n" +
+			"RankRim = 594000\n" +
+			"PerfectTop = FF8CCC\n" +
+			"PerfectBottom = BF73FF\n" +
+			"FullChainTop = 73F28C\n" +
+			"FullChainBottom = 33B280\n" +
+			"NoMissTop = FFBF4C\n" +
+			"NoMissBottom = F28033\n" +
+			"ClearTop = 80CCFF\n" +
+			"ClearBottom = 4C8CF2\n" +
+			"FailedTop = 8C8C99\n" +
+			"FailedBottom = 666673\n" +
+			"BadgeText = FFFFFF\n" +
+			"StampTop = FFFFFF\n" +
+			"StampBottom = FFE08C\n" +
+			"StampRim = ED2954\n" +
+			"TabOnTop = FFDB73\n" +
+			"TabOnBottom = FF9E33\n" +
+			"TabOnText = 733300\n" +
+			"TabOffTop = DBD4D1\n" +
+			"TabOffBottom = BDB5B5\n" +
+			"TabOffText = 4C474C\n" +
+			"TabFrame = 00000000\n" +
+			"SearchBack = FFFFFFF2\n" +
+			"SearchFrame = D999B2\n" +
+			"SearchIcon = B2738C\n" +
+			"RowLeft = F58094\n" +
+			"RowRight = FCCCD4\n" +
+			"RowFrame = E64066\n" +
+			"RowOnLeft = FFA833\n" +
+			"RowOnRight = FFDB80\n" +
+			"RowOnFrame = F2661A\n" +
+			"RowGlow = FFBF338C\n" +
+			"RowText = FFFFFF\n" +
+			"RowTextRim = 731A2EE6\n" +
+			"FolderLeft = 8CCCFAF2\n" +
+			"FolderRight = BFE6FF59\n" +
+			"FolderFrame = 00000000\n" +
+			"FolderText = FFFFFF\n" +
+			"FolderTextRim = 3373BFCC\n" +
+			"RandomLeft = B273F2\n" +
+			"RandomRight = F2BFFF\n" +
+			"Favourite = FFD91A\n" +
+			"CardTop = FFB84CF5\n" +
+			"CardBottom = FFE08CF5\n" +
+			"CardFrame = F26633\n" +
+			"CardTitle = FFFFFF\n" +
+			"CardTitleRim = 8C400DE6\n" +
+			"CardText = 4C2E1A\n" +
+			"CardTextDim = 734726\n" +
+			"JacketBack = 4C4752\n" +
+			"GrooveBand = 383338EB\n" +
+			"GrooveLines = ED4C73CC\n" +
+			"GrooveText = FF6B8C\n" +
+			"GrooveRim = FFE6F2\n" +
+			"HowToPage = FCF5EB\n" +
+			"HowToEdge = F27385\n" +
+			"HowToBanner = ED335C\n" +
+			"HowToTitle = FFFFFF\n" +
+			"HowToTileTop = 40333B\n" +
+			"HowToTileBottom = 30262B\n" +
+			"HowToTileFrame = ED406B\n" +
+			"HowToRail = 33A6F2\n" +
+			"HowToTipLeft = 1F4080F2\n" +
+			"HowToTipRight = 59596BF2\n" +
+			"HowToTipText = FFFFFF\n" +
+			"TitleRail = 2EBFD9D9\n" +
+			"TitleSubtitle = 8C596B\n" +
+			"TitlePress = ED335C\n" +
+			"ControlLeft = 339EF2\n" +
+			"ControlRight = ED4C80\n";
 	}
 
 	/// <summary>A minimal WAV reader: PCM 8/16/24/32-bit and float 32, to mono at a given rate.</summary>

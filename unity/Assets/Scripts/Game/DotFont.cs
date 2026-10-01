@@ -149,7 +149,7 @@ namespace Ugcc
 					int row = (style == Style.Blocks ? rows : 0) + g / Cols;
 					Rect uv = new Rect((g % Cols) * uw, 1f - (row + 1) * vh, uw, vh);
 					Color c = colorOf != null ? colorOf(i) : color;
-					c.a *= color.a;
+					c.a *= color.a * Ui.Alpha;
 					Rect r = new Rect(left + i * cw, top, cw, height);
 					if (pass == 0) {
 						// the halo: the glyph a little larger and faint, twice

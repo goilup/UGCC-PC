@@ -379,6 +379,38 @@ others.
     STEALTH, NO WAY, NOTHING, VISIBLE, NO INFO), sound (MUSIC / PERFECT
     PLAYER: the marks' sounds at the chart's times -- not autoplay, which
     the 3DS port has wrong), the icon and uses left on the HUD.
+* **Round 8 (2026-10-01): GROOVE COASTER 4's menus.** From the player's own
+  GC4 footage (SELECT MUSIC / MODE, RESULT, HOW TO PLAY, the transitions
+  frame by frame):
+  * **Two built-in looks** ([skins.md](skins.md)): GC4, the new default
+    (Theme's values), and GC3, the first look, kept as a built-in skin
+    (Skin.Gc3Ini: every [Menu] key). `[General] Base` bases a skin on
+    either; `[Menu] Look` picks the layout. New keys for both: the page's
+    middle, the wash, the globe, the top bar, the chevrons, the light, the
+    help's band and text, tab and folder frames, the card's title, the big
+    result word, HOW TO PLAY's title and box text. `menu/navigator.png`.
+  * **The GC4 layout** (Ui.cs, SongSelect.cs, ModeSelect.cs,
+    ResultScreen.cs): the top bar and dark title band (TUNE n: the tunes of
+    the session), box tabs, the turning wireframe globe, the controls as big
+    icons; SELECT MUSIC's chosen song opened in the middle of a wrapping
+    list (the "Difficulty" sort: folders per difficulty and level), a
+    showcase beside it on wide screens; SELECT MODE's song band, the chosen
+    item row opened with its line; RESULT's big word, panels and the Total
+    Score box; the GC4 Let's GROOVE!, HOW TO PLAY and options panel.
+  * **Motion** (Motion.cs, Ui.Layer: a fade and a move for everything drawn
+    inside, the buttons' hit areas included), in both looks: pages up out of
+    the wash, the title band wiping in, rows in one by one, the controls
+    sliding up; the list scrolling in ~70 ms, the card unfolding; choosing:
+    the light sweeping over the card, the page washing out; RANDOM's spin;
+    a tab's content sliding in, a choice's ring; RESULT letter by letter and
+    line by line, "Let's play the next tune!"; Let's GROOVE! popping, the
+    globe swelling into white. The autotest walks the menus by their clocks
+    and shoots mid-animation too.
+  * **The games' own words** (GameText.cs): the items' lines from
+    boot/item.dat (the arcade's, Wai Wai Party's and its update's layouts),
+    the effect skins' from boot/skin.dat, the tap sets' from boot/se.dat;
+    UGCC's own lines (options, hints, prompts, calibration, the folder
+    screen) rewritten to read like the game's.
 
 ## 6. Milestones
 

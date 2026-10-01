@@ -41,8 +41,8 @@ namespace Ugcc
 
 		public string Hint {
 			get {
-				return listening ? "Press the key or button (or tilt the stick) to add it to " + RoleName(sel) + " or take it off   [Esc|] cancel"
-				                 : "[↑↓←→|DPad] role   [Enter|South] then press a control, or click one on the pictures   [Del|West] clear   [F5|North] defaults   [Q E|LB RB] tab   [Esc|East] back";
+				return listening ? "Press a key or button (or tilt a stick) to add it to " + RoleName(sel) + ", or press one it already has to remove it.   [Esc|] Cancel"
+				                 : "[↑↓←→|DPad] Select   [Enter|South] Change (or click a control in the pictures)   [Del|West] Clear   [F5|North] Reset all   [Q E|LB RB] Tabs   [Esc|East] Back";
 			}
 		}
 
@@ -94,11 +94,11 @@ namespace Ugcc
 			if (reset) {
 				if (now - resetAsked < 3f) {
 					set(Controls.Defaults());
-					message = "Every control is back to the defaults (Wai Wai Party's on a gamepad).";
+					message = "All controls reset.";
 					resetAsked = -10f;
 				} else {
 					resetAsked = now;
-					message = "Press F5 / Y again to put every control back to the defaults.";
+					message = "Press F5 (or Y) again to reset all the controls.";
 				}
 			}
 			return dv != 0 || dh != 0 || act || clear || reset;
@@ -116,11 +116,11 @@ namespace Ugcc
 			List<string>[] b = get();
 			int fam = Controls.PadFamily(Gamepad.current);
 			if (!Controls.Toggle(b, sel, path)) {
-				message = Controls.IsStick(sel) ? RoleName(sel) + " takes a stick." : "A stick goes in a STICK role.";
+				message = Controls.IsStick(sel) ? RoleName(sel) + " needs a stick." : "Sticks can only go in a STICK slot.";
 				return;
 			}
 			set(b);
-			message = Controls.Name(path, fam) + (b[sel].Contains(path) ? " now does " : " no longer does ") + RoleName(sel) + ".";
+			message = Controls.Name(path, fam) + (b[sel].Contains(path) ? " added to " : " removed from ") + RoleName(sel) + ".";
 		}
 
 		/// <summary>The control just pressed (or the stick tilted), as a binding path; null if none.</summary>
@@ -172,7 +172,7 @@ namespace Ugcc
 			DrawKeyboard(keyR, b, u);
 			// the line under the pictures: what the pointer is on, or what last happened
 			string line = hover.Length > 0 ? hover : message.Length > 0 ? message :
-			              "Chosen: " + RoleName(sel) + " -- its controls are ringed.  Click a control to give it this role or take it off.";
+			              "Editing " + RoleName(sel) + ". Its controls are circled. Click a control to add or remove it.";
 			Ui.Fit(new Rect(r.x, pics.yMax + 6 * u, r.width, lineH), line, 21 * u, Ui.Ink, TextAnchor.MiddleCenter);
 			DrawGrid(new Rect(r.x, r.yMax - gridH, r.width, gridH), b, fam, rowH, u);
 			if (listening) {
@@ -182,7 +182,7 @@ namespace Ugcc
 				Ui.Frame(c, Theme.CardFrame, 3f * u);
 				Ui.Fit(new Rect(c.x + 20 * u, c.y + 16 * u, c.width - 40 * u, 50 * u), RoleName(sel), 36 * u, Theme.CardText, TextAnchor.MiddleCenter, true);
 				Ui.Fit(new Rect(c.x + 20 * u, c.y + 70 * u, c.width - 40 * u, 40 * u),
-				       Controls.IsStick(sel) ? "Tilt a stick (Esc cancels)" : "Press a key or a button (Esc cancels)", 24 * u, Theme.CardTextDim, TextAnchor.MiddleCenter);
+				       Controls.IsStick(sel) ? "Tilt a stick...    (Esc: Cancel)" : "Press a key or button...    (Esc: Cancel)", 24 * u, Theme.CardTextDim, TextAnchor.MiddleCenter);
 			}
 		}
 
@@ -286,8 +286,8 @@ namespace Ugcc
 
 		void Click(Rect hit, string path, string label, string marks, bool bindable, bool over)
 		{
-			if (over) hover = label + (bindable ? (marks.Length > 0 ? "   " + marks : "   (nothing)") + "   -- click: " + (get()[sel].Contains(path) ? "take it off " : "give it ") + RoleName(sel)
-			                                    : "   (not bindable: it pauses)");
+			if (over) hover = label + (bindable ? (marks.Length > 0 ? "   " + marks : "   (unused)") + "   Click to " + (get()[sel].Contains(path) ? "remove it from " : "add it to ") + RoleName(sel) + "."
+			                                    : "   (Pause. Can't be changed.)");
 			if (bindable && !listening && GUI.Button(hit, GUIContent.none, GUIStyle.none)) Toggle(path);
 		}
 

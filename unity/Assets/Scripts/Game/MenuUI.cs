@@ -3,9 +3,9 @@
 // optional tabs, driven by the mouse, the keyboard or a gamepad alike --
 // arrows / W S, Enter / Space, Escape / Backspace, Q E or the shoulders for
 // tabs; held directions repeat.  Drawn in the menus' look with Ui's kit (the
-// skin's font, the cream page, the title band, hexagonal tabs, the pink rows
-// with the chosen one orange), as SELECT MUSIC is.  A tab may show a page of
-// its own (Page: the CONTROLS page) in place of the rows.
+// skin's font, its page, title band, tabs and rows), as SELECT MUSIC is.  A
+// tab may show a page of its own (Page: the CONTROLS page) in place of the
+// rows.
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -118,23 +118,30 @@ namespace Ugcc
 		{
 			// the panel: the menus' page in a frame, the title band across its top (as SELECT MUSIC's)
 			Ui.Fill(new Rect(area.x + 8 * u, area.y + 10 * u, area.width, area.height), new Color(0f, 0f, 0f, 0.3f));
-			Ui.VGrad(area, Theme.PageTop, Theme.PageBottom);
+			Ui.VGrad(new Rect(area.x, area.y, area.width, area.height * 0.5f), Theme.PageTop, Theme.PageMiddle);
+			Ui.VGrad(new Rect(area.x, area.center.y, area.width, area.height * 0.5f), Theme.PageMiddle, Theme.PageBottom);
 			Ui.Frame(area, Theme.HeaderLines, 2f * u);
 			float by = area.y + 18 * u, bh = 64 * u;
-			Ui.HGrad(new Rect(area.x, by, area.width * 0.62f, bh), Theme.HeaderLeft, Theme.HeaderMiddle);
-			Ui.HGrad(new Rect(area.x + area.width * 0.62f, by, area.width * 0.38f, bh), Theme.HeaderMiddle, Theme.HeaderRight);
-			Ui.Fill(new Rect(area.x, by - 3 * u, area.width, 2 * u), Theme.HeaderLines);
-			Ui.Fill(new Rect(area.x, by + bh + 2 * u, area.width, 2 * u), Theme.A(Theme.HeaderLines, 0.75f));
-			Ui.Shadowed(new Rect(area.x + 28 * u, by, area.width - 56 * u, bh), Title, 44 * u, Theme.HeaderText, TextAnchor.MiddleLeft, false, false, 2f * u);
+			if (Ui.Gc4) {
+				// the dark band, the title at its right
+				Ui.HGrad(new Rect(area.x, by, area.width * 0.45f, bh), Theme.HeaderLeft, Theme.HeaderMiddle);
+				Ui.HGrad(new Rect(area.x + area.width * 0.45f, by, area.width * 0.55f, bh), Theme.HeaderMiddle, Theme.HeaderRight);
+				Ui.Fill(new Rect(area.x, by, area.width, 1.5f * u), Theme.HeaderLines);
+				Ui.Fill(new Rect(area.x, by + bh - 1.5f * u, area.width, 1.5f * u), Theme.A(Theme.HeaderLines, 0.55f));
+				Ui.Text(new Rect(area.x + 28 * u, by, area.width - 56 * u, bh), Title, 42 * u, Theme.HeaderText, TextAnchor.MiddleRight);
+			} else {
+				Ui.HGrad(new Rect(area.x, by, area.width * 0.62f, bh), Theme.HeaderLeft, Theme.HeaderMiddle);
+				Ui.HGrad(new Rect(area.x + area.width * 0.62f, by, area.width * 0.38f, bh), Theme.HeaderMiddle, Theme.HeaderRight);
+				Ui.Fill(new Rect(area.x, by - 3 * u, area.width, 2 * u), Theme.HeaderLines);
+				Ui.Fill(new Rect(area.x, by + bh + 2 * u, area.width, 2 * u), Theme.A(Theme.HeaderLines, 0.75f));
+				Ui.Shadowed(new Rect(area.x + 28 * u, by, area.width - 56 * u, bh), Title, 44 * u, Theme.HeaderText, TextAnchor.MiddleLeft, false, false, 2f * u);
+			}
 			float x = area.x + 30 * u, w = area.width - 60 * u, y = by + bh + 20 * u;
 			if (Tabs != null && Tabs.Length > 1) {
 				float tw = w / Tabs.Length;
 				for (int i = 0; i < Tabs.Length; i++) {
-					Rect tr = new Rect(x + i * tw, y, tw - 6 * u, 46 * u);
-					bool on = i == Tab;
-					Ui.Hex(tr, 16 * u, on ? Theme.TabOnTop : Theme.TabOffTop, on ? Theme.TabOnBottom : Theme.TabOffBottom);
-					Ui.Fit(new Rect(tr.x + 14 * u, tr.y, tr.width - 28 * u, tr.height), (on ? "« " : "") + Tabs[i] + (on ? " »" : ""), 21 * u,
-					       on ? Theme.TabOnText : Theme.TabOffText, TextAnchor.MiddleCenter, true);
+					Rect tr = new Rect(x + i * tw + (Ui.Gc4 ? 14 * u : 0f), y, tw - (Ui.Gc4 ? 34 : 6) * u, 46 * u);
+					Ui.Tab(tr, Tabs[i], i == Tab, u);
 					if (GUI.Button(tr, GUIContent.none, GUIStyle.none)) { Tab = i; Sel = 0; top = 0; if (TabChanged != null) TabChanged(Tab); }
 				}
 				y += 62 * u;
