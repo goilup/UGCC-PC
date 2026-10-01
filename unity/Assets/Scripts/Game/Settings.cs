@@ -24,7 +24,7 @@ namespace Ugcc
 		public bool showTimingInfo = false;    // the clock / frame-rate line (F3)
 		public bool fullscreen = false;
 		public bool showStage = true;          // the 3D stage behind the play field
-		public string bindings = "";           // the control overrides (Input System JSON)
+		public string controls = "";           // the play's controls (Controls.Save; empty: the defaults)
 		public int lastSong = 0;
 		public int lastDifficulty = 1;
 		public int lastStyle = 0;              // 0 Standard, 1 Active (Wai Wai Party)

@@ -132,12 +132,8 @@ namespace Ugcc
 		[Key("Menu", "the title screen's subtitle")] public static Color TitleSubtitle = C(0.55f, 0.35f, 0.42f);
 		[Key("Menu", "PRESS ENTER / START")] public static Color TitlePress = C(0.93f, 0.2f, 0.36f);
 
-		[Key("Menu", "the options / pause box")] public static Color OptionsBack = C(0.02f, 0.025f, 0.05f, 0.92f);
-		[Key("Menu", "its accent (the top line, the chosen tab)")] public static Color OptionsAccent = C(0.3f, 0.85f, 1f);
-		[Key("Menu", "the chosen row")] public static Color OptionsSelected = C(0.25f, 0.55f, 1f, 0.35f);
-		[Key("Menu", "its text")] public static Color OptionsText = C(1f, 1f, 1f);
-		[Key("Menu", "a value")] public static Color OptionsValue = C(0.6f, 0.9f, 1f);
-		[Key("Menu", "the hint line")] public static Color OptionsHint = C(0.6f, 0.65f, 0.75f);
+		[Key("Menu", "CONTROLS: the left hand's controls")] public static Color ControlLeft = C(0.2f, 0.62f, 0.95f);
+		[Key("Menu", "CONTROLS: the right hand's controls")] public static Color ControlRight = C(0.93f, 0.3f, 0.5f);
 
 		// ---- [Hud]: over the play -------------------------------------------------------------------
 

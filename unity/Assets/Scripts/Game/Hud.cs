@@ -34,8 +34,10 @@ namespace Ugcc
 
 		static void Init()
 		{
-			if (text != null) return;
-			text = new GUIStyle(GUI.skin.label) { richText = false, clipping = TextClipping.Overflow, wordWrap = false };
+			if (text != null && text.font == Ui.SansFont) return;
+			// the skin's font, as the menus' (made again after a skin change)
+			text = new GUIStyle(GUI.skin.label) { richText = false, clipping = TextClipping.Overflow, wordWrap = false, font = Ui.SansFont };
+			if (white != null) return;
 			white = new Texture2D(1, 1);
 			white.SetPixel(0, 0, Color.white);
 			white.Apply();

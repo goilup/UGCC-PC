@@ -319,8 +319,22 @@ others.
     them). The play's top band: no rule under the name (GC1EX's), the chart
     (HARD, AUTO) on the PLAYER row so a long title has the width, and a
     title too long for it shrinks to fit.
-  * **RANDOM** is the arcade's gacha, not a sort: the tab (or R, pad X)
+  * **RANDOM** is the arcade's gacha, not a sort: the tab (or R, pad R3)
     draws a song from those listed and goes straight on to SELECT MODE.
+  * **The controls as Wai Wai Party's** (Controls.cs, PlayInput.cs; wwp3ds
+    PLAN.md 4.1, game-rules.md 8.1): twelve roles (per hand a press, four
+    directions, a stick), a control free to sit in several -- the d-pad
+    presses and points the left hand, the face buttons the right, the
+    shoulders and triggers press, the sticks point; held direction buttons
+    win over the stick (two make a diagonal); the stick's chatter guard
+    (LeverChatteringTime, 100 ms). OPTIONS -> CONTROLS (ControlsPage.cs):
+    a drawn gamepad (named as the connected pad names its buttons) and
+    keyboard showing each control's roles in its hand's colour, the chosen
+    role's controls ringed; click a control, or Enter and press it, to add
+    or remove it. `-inputtest` checks it all on a virtual gamepad.
+  * **One look for every menu**: the pause, quit and options menus drawn in
+    the menus' style and the skin's font (MenuList on Ui's kit), and the
+    play's text in the same font.
   * **SELECT MUSIC**: folders start closed, one open at a time; Esc / B
     closes the one you are in; Shift+up / down (Q E, LT RT) jump folder to
     folder; each row's squares show the charts' levels in their colours.

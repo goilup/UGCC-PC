@@ -32,10 +32,19 @@ The game folder is chosen with Windows' folder dialog (Browse...) or typed.
 
 | Where | Keys | Pad |
 | --- | --- | --- |
-| SELECT MUSIC | ↑↓ or W S song, Shift+↑↓ (or Q E) folder to folder, ←→ or A D sort (new, genre, level, title, artist, score, plays, favourites, random), Enter / Space / F / J decide or open / close a folder (folders start closed, one open at a time), Esc close the folder you are in (else back to the title), / or Ctrl+F (or a click on the box) search -- type, Enter done, Esc clears; Ctrl+D favourite, Tab autoplay, O options, F2 chart set | d-pad, LT/RT folder to folder, LB/RB sort, A decide, Y favourite, X autoplay, B close the folder / back, View options |
+| SELECT MUSIC | ↑↓ or W S song, Shift+↑↓ (or Q E) folder to folder, ←→ or A D sort (new, genre, level, title, artist, score, plays, favourites), R random (a song drawn and on to SELECT MODE, as the arcade's RANDOM), Enter / Space / F / J decide or open / close a folder (folders start closed, one open at a time), Esc close the folder you are in (else back to the title), / or Ctrl+F (or a click on the box) search -- type, Enter done, Esc clears; Ctrl+D favourite, Tab autoplay, O options, F2 chart set | d-pad, LT/RT folder to folder, LB/RB sort, A decide, Y favourite, X autoplay, R3 random, B close the folder / back, View options |
 | SELECT MODE | ←→ or A D tabs (DIFFICULTY, ITEM, SKIN: the hit effects' pictures, SOUND: the hit sounds), ↑↓ or W S choose in the tab, Enter / F / J start (from any tab), F2 chart set (Wai Wai Party), Tab autoplay, O options, Esc back | d-pad, LB/RB chart set, A, X, B |
-| Play | left hand F / Space + W A S D, right hand J / Enter + arrows (rebindable), Esc pause | sticks / d-pad, shoulders / triggers / A B |
+| Play | left hand F / Space + W A S D, right hand J / Enter + arrows, Esc pause | Wai Wai Party's: the d-pad presses and points the left hand, the face buttons press and point the right (by where they sit), LB LT / RB RT press, the sticks point; Menu pause |
 | Anywhere | F1 screen mode (1:1, 9:16, free), F3 timing info | |
+
+**Controls** are Wai Wai Party's: each hand is a press and a direction, and
+on a gamepad one button can be both -- the d-pad presses the left hand and
+points it, the face buttons press the right hand and point it by where they
+sit (top up, bottom down ...), the shoulders and triggers only press, the
+sticks only point (with the game's 100 ms guard against a stick springing
+back past the centre). Options -> Controls shows a gamepad and a keyboard
+with what every control does, coloured by its hand; click a control (or
+Enter, then press it) to give it the chosen role or take it off.
 
 Options -> Audio -> "Hit sounds" picks the game's own (the arcade's hit track,
 Wai Wai Party's sound set) or the skin's (UGCC's are synthesized, free to

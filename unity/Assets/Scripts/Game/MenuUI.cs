@@ -2,7 +2,10 @@
 // a list of rows (a label, a value, left / right to change it, Enter to act),
 // optional tabs, driven by the mouse, the keyboard or a gamepad alike --
 // arrows / W S, Enter / Space, Escape / Backspace, Q E or the shoulders for
-// tabs; held directions repeat.  Drawn with IMGUI through Hud's text helpers.
+// tabs; held directions repeat.  Drawn in the menus' look with Ui's kit (the
+// skin's font, the cream page, the title band, hexagonal tabs, the pink rows
+// with the chosen one orange), as SELECT MUSIC is.  A tab may show a page of
+// its own (Page: the CONTROLS page) in place of the rows.
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -46,15 +49,16 @@ namespace Ugcc
 		public List<MenuRow> Items = new List<MenuRow>();
 		public int Sel;
 		public string Overlay;              // a modal message (e.g. "press a key"); input is left alone
+		public IMenuPage Page;              // drawn in place of the rows (null: the rows)
 
 		float repeatAt;
-		int repeatDir;
-		Vector2 scroll;
+		int repeatDir, top;                 // top: the first row shown
 
 		/// <summary>Keyboard / gamepad for one frame.</summary>
 		public MenuResult Input(Keyboard kb, Gamepad pad)
 		{
 			if (Overlay != null) return MenuResult.None;
+			if (Page != null && Page.Input(kb, pad)) return MenuResult.None;
 			int v = 0, h = 0, tab = 0;
 			bool act = false, back = false;
 			if (kb != null) {
@@ -109,56 +113,85 @@ namespace Ugcc
 			}
 		}
 
-		/// <summary>Draw in `area` (GUI space); u = one unit of a 1080-px-tall screen.</summary>
+		/// <summary>Draw in `area` (GUI space); u = the menus' unit (Ui.Unit).</summary>
 		public void Draw(Rect area, float u)
 		{
-			Hud.Box(area, Theme.OptionsBack);
-			Hud.Box(new Rect(area.x, area.y, area.width, 3 * u), Theme.A(Theme.OptionsAccent, 0.9f));
-			float x = area.x + 40 * u, w = area.width - 80 * u, y = area.y + 24 * u;
-			Hud.Text(new Rect(x, y, w, 60 * u), Title, (int)(44 * u), Theme.OptionsText, TextAnchor.MiddleLeft, FontStyle.BoldAndItalic, 0f);
-			y += 70 * u;
+			// the panel: the menus' page in a frame, the title band across its top (as SELECT MUSIC's)
+			Ui.Fill(new Rect(area.x + 8 * u, area.y + 10 * u, area.width, area.height), new Color(0f, 0f, 0f, 0.3f));
+			Ui.VGrad(area, Theme.PageTop, Theme.PageBottom);
+			Ui.Frame(area, Theme.HeaderLines, 2f * u);
+			float by = area.y + 18 * u, bh = 64 * u;
+			Ui.HGrad(new Rect(area.x, by, area.width * 0.62f, bh), Theme.HeaderLeft, Theme.HeaderMiddle);
+			Ui.HGrad(new Rect(area.x + area.width * 0.62f, by, area.width * 0.38f, bh), Theme.HeaderMiddle, Theme.HeaderRight);
+			Ui.Fill(new Rect(area.x, by - 3 * u, area.width, 2 * u), Theme.HeaderLines);
+			Ui.Fill(new Rect(area.x, by + bh + 2 * u, area.width, 2 * u), Theme.A(Theme.HeaderLines, 0.75f));
+			Ui.Shadowed(new Rect(area.x + 28 * u, by, area.width - 56 * u, bh), Title, 44 * u, Theme.HeaderText, TextAnchor.MiddleLeft, false, false, 2f * u);
+			float x = area.x + 30 * u, w = area.width - 60 * u, y = by + bh + 20 * u;
 			if (Tabs != null && Tabs.Length > 1) {
 				float tw = w / Tabs.Length;
 				for (int i = 0; i < Tabs.Length; i++) {
-					Rect tr = new Rect(x + i * tw, y, tw - 8 * u, 50 * u);
-					Hud.Box(tr, i == Tab ? Theme.A(Theme.OptionsAccent, 0.35f) : Theme.A(Theme.OptionsText, 0.06f));
-					if (GUI.Button(tr, GUIContent.none, GUIStyle.none)) { Tab = i; Sel = 0; if (TabChanged != null) TabChanged(Tab); }
-					Hud.Text(tr, Tabs[i], (int)(26 * u), i == Tab ? Theme.OptionsText : Theme.OptionsHint, TextAnchor.MiddleCenter, FontStyle.Bold, 0f);
+					Rect tr = new Rect(x + i * tw, y, tw - 6 * u, 46 * u);
+					bool on = i == Tab;
+					Ui.Hex(tr, 16 * u, on ? Theme.TabOnTop : Theme.TabOffTop, on ? Theme.TabOnBottom : Theme.TabOffBottom);
+					Ui.Fit(new Rect(tr.x + 14 * u, tr.y, tr.width - 28 * u, tr.height), (on ? "« " : "") + Tabs[i] + (on ? " »" : ""), 21 * u,
+					       on ? Theme.TabOnText : Theme.TabOffText, TextAnchor.MiddleCenter, true);
+					if (GUI.Button(tr, GUIContent.none, GUIStyle.none)) { Tab = i; Sel = 0; top = 0; if (TabChanged != null) TabChanged(Tab); }
 				}
-				y += 66 * u;
+				y += 62 * u;
 			}
-			float rowH = 58 * u, listH = area.yMax - y - 70 * u;
-			float contentH = Items.Count * rowH;
-			// keep the selection in view
-			float selTop = Sel * rowH;
-			if (selTop < scroll.y) scroll.y = selTop;
-			if (selTop + rowH > scroll.y + listH) scroll.y = selTop + rowH - listH;
-			scroll = GUI.BeginScrollView(new Rect(x, y, w, listH), scroll, new Rect(0, 0, w - 20 * u, Mathf.Max(contentH, listH)), GUIStyle.none, GUIStyle.none);
-			for (int i = 0; i < Items.Count; i++) {
-				MenuRow it = Items[i];
-				Rect r = new Rect(0, i * rowH, w - 20 * u, rowH - 6 * u);
-				if (i == Sel) Hud.Box(r, Theme.OptionsSelected);
-				Color lc = it.Disabled ? Theme.A(Theme.OptionsText, 0.45f) : Theme.OptionsText;
-				Hud.Text(new Rect(r.x + 18 * u, r.y, r.width * 0.6f, r.height), it.Label, (int)(28 * u), lc, TextAnchor.MiddleLeft, FontStyle.Normal, 0f);
-				if (it.Value != null) {
-					string v = it.Value();
-					if (it.Adjust != null) v = "◀  " + v + "  ▶";
-					Hud.Text(new Rect(r.x + r.width * 0.45f, r.y, r.width * 0.55f - 18 * u, r.height), v, (int)(28 * u), Theme.OptionsValue, TextAnchor.MiddleRight, FontStyle.Bold, 0f);
+			Rect list = new Rect(x, y, w, area.yMax - y - 64 * u);
+			string hint = Page != null ? Page.Hint : Hint;
+			if (Page != null) {
+				Page.Draw(list, u);
+			} else {
+				float rowH = 54 * u;
+				int shown = Mathf.Max(1, (int)(list.height / rowH));
+				// keep the selection in view; the wheel scrolls
+				if (Sel < top) top = Sel;
+				if (Sel >= top + shown) top = Sel - shown + 1;
+				UnityEngine.Event ev = UnityEngine.Event.current;
+				if (ev.type == EventType.ScrollWheel && list.Contains(ev.mousePosition)) { top += ev.delta.y > 0 ? 1 : -1; ev.Use(); }
+				top = Mathf.Clamp(top, 0, Mathf.Max(0, Items.Count - shown));
+				for (int i = top; i < Items.Count && i < top + shown; i++) {
+					MenuRow it = Items[i];
+					Rect r = new Rect(list.x, list.y + (i - top) * rowH, list.width - 14 * u, rowH - 8 * u);
+					bool on = i == Sel;
+					float a = it.Disabled ? 0.45f : 1f;
+					if (on) {
+						Ui.HGrad(new Rect(r.x - 4 * u, r.y - 4 * u, r.width + 8 * u, r.height + 8 * u), Theme.RowGlow, Theme.A(Theme.RowGlow, 0.35f));
+						Ui.HGrad(r, Theme.RowOnLeft, Theme.RowOnRight);
+					} else {
+						Ui.HGrad(r, Theme.A(Theme.RowLeft, a), Theme.A(Theme.RowRight, a));
+					}
+					Ui.Frame(r, on ? Theme.RowOnFrame : Theme.A(Theme.RowFrame, a), 2f * u);
+					Ui.Fit(new Rect(r.x + 18 * u, r.y, r.width * 0.58f - 18 * u, r.height), it.Label, 25 * u, Theme.A(Theme.RowText, a), TextAnchor.MiddleLeft, true, 1.5f * u, Theme.A(Theme.RowTextRim, a));
+					if (it.Value != null) {
+						string v = it.Value();
+						if (it.Adjust != null) v = "◀  " + v + "  ▶";
+						Ui.Fit(new Rect(r.x + r.width * 0.45f, r.y, r.width * 0.55f - 18 * u, r.height), v, 25 * u, Theme.A(Theme.RowText, a), TextAnchor.MiddleRight, true, 1.5f * u, Theme.A(Theme.RowTextRim, a));
+					}
+					if (!it.Disabled && GUI.Button(r, GUIContent.none, GUIStyle.none)) {
+						Sel = i;
+						// a click on the value's left / right third steps it; elsewhere it activates
+						if (it.Adjust != null && ev.mousePosition.x > r.x + r.width * 0.45f)
+							it.Adjust(ev.mousePosition.x < r.x + r.width * 0.72f ? -1 : 1);
+						else if (it.Activate != null) it.Activate();
+					}
 				}
-				if (!it.Disabled && GUI.Button(r, GUIContent.none, GUIStyle.none)) {
-					Sel = i;
-					// a click on the value's left / right third steps it; elsewhere it activates
-					UnityEngine.Event ev = UnityEngine.Event.current;
-					if (it.Adjust != null && ev.mousePosition.x > r.x + r.width * 0.45f)
-						it.Adjust(ev.mousePosition.x < r.x + r.width * 0.72f ? -1 : 1);
-					else if (it.Activate != null) it.Activate();
+				// the scroll bar, when the rows do not all fit
+				if (Items.Count > shown) {
+					Rect bar = new Rect(list.xMax - 8 * u, list.y, 6 * u, shown * rowH - 8 * u);
+					Ui.Fill(bar, Theme.A(Theme.RowFrame, 0.25f));
+					Ui.Fill(new Rect(bar.x, bar.y + bar.height * top / Items.Count, bar.width, bar.height * shown / Items.Count), Theme.RowFrame);
 				}
 			}
-			GUI.EndScrollView();
-			Hud.Text(new Rect(x, area.yMax - 56 * u, w, 40 * u), Hint, (int)(20 * u), Theme.OptionsHint, TextAnchor.MiddleLeft, FontStyle.Normal, 0f);
+			Ui.Fit(new Rect(x, area.yMax - 54 * u, w, 40 * u), hint, 20 * u, Theme.TextDim, TextAnchor.MiddleLeft);
 			if (Overlay != null) {
-				Hud.Box(area, new Color(0f, 0f, 0f, 0.7f));
-				Hud.Text(area, Overlay, (int)(34 * u), Theme.OptionsText, TextAnchor.MiddleCenter, FontStyle.Bold, 0f);
+				Ui.Fill(area, new Color(0f, 0f, 0f, 0.45f));
+				Rect c = new Rect(area.x + 40 * u, area.center.y - 130 * u, area.width - 80 * u, 260 * u);
+				Ui.VGrad(c, Theme.CardTop, Theme.CardBottom);
+				Ui.Frame(c, Theme.CardFrame, 3f * u);
+				Ui.Text(c, Overlay, 30 * u, Theme.CardText, TextAnchor.MiddleCenter, true);
 			}
 		}
 	}

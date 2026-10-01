@@ -55,6 +55,9 @@ namespace Ugcc
 			}
 		}
 
+		/// <summary>The skin's text font (null: Unity's), for the IMGUI styles made elsewhere.</summary>
+		public static Font SansFont { get { Init(); return sans; } }
+
 		/// <summary>After a skin change: the fonts are made again on the next draw.</summary>
 		public static void Reset()
 		{

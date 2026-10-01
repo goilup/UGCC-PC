@@ -433,7 +433,7 @@ namespace Ugcc
 				if (pad.rightTrigger.wasPressedThisFrame) Page(1);
 				if (pad.buttonSouth.wasPressedThisFrame || pad.startButton.wasPressedThisFrame) go = true;
 				if (pad.buttonNorth.wasPressedThisFrame) fav = true;
-				if (pad.buttonWest.wasPressedThisFrame) random = true;
+				if (pad.rightStickButton.wasPressedThisFrame) random = true;      // (X toggles autoplay here)
 				if (pad.buttonEast.wasPressedThisFrame) {
 					if (query.Length > 0) { query = ""; Rebuild(); }
 					else if (!CloseFolder() && Back != null) Back();

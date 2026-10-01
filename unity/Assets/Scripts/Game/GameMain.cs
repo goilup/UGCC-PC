@@ -110,10 +110,12 @@ namespace Ugcc
 		readonly List<double> atShotAt = new List<double>();   // -shotat: song seconds to shoot
 		bool atSynth;                                          // -synth: UGCC's hit sounds
 		bool atRandom;                                         // -random: SELECT MUSIC's RANDOM instead of -song's pick
+		InputSelfTest inputTest;                               // -inputtest: the controls checked on a virtual pad first
 		string atSkin, atExportSkin;                           // -skin, -exportskin
 		int atStep, atFrame;
 		double atPauseUntil = -1;
 		bool atPaused;
+		int atPauseStep;
 		readonly StringBuilder atLog = new StringBuilder();
 
 		// ---- start-up ---------------------------------------------------------------------
@@ -136,6 +138,7 @@ namespace Ugcc
 				else if (a == "-aspect") atAspect = next.ToLowerInvariant();
 				else if (a == "-synth") atSynth = true;
 				else if (a == "-random") atRandom = true;
+				else if (a == "-inputtest") inputTest = new InputSelfTest();
 				else if (a == "-skin") atSkin = next;
 				else if (a == "-exportskin") atExportSkin = next;
 				else if (a == "-effects") st.hitEffects = next == "skin" ? 1 : next == "none" ? 2 : 0;
@@ -188,8 +191,7 @@ namespace Ugcc
 			gameObject.AddComponent<AudioListener>();
 			music = gameObject.AddComponent<AudioSource>();
 			music.playOnAwake = false;
-			input = new PlayInput();
-			input.LoadOverrides(st.bindings);
+			input = new PlayInput(Controls.Load(st.controls));
 			field = new PlayfieldRenderer(PlayLayer);
 			field.SetVisible(false);
 			BuildPauseMenu();
@@ -218,7 +220,7 @@ namespace Ugcc
 		/// <summary>Persist the settings -- not from an autotest run, which must leave the player's alone.</summary>
 		void SaveSettings()
 		{
-			st.bindings = input.SaveOverrides();
+			st.controls = Controls.Save(input.Bindings);
 			if (persist) st.Save();
 		}
 
@@ -385,8 +387,11 @@ namespace Ugcc
 				Hint = "↑↓ choose    ←→ change    Enter select    Q / E tab    Esc back"
 			};
 			options.TabChanged = t => FillOptions();
+			controlsPage = new ControlsPage(() => input.Bindings, b => { input.Apply(b); SaveSettings(); });
 			FillOptions();
 		}
+
+		ControlsPage controlsPage;
 
 		static string Pct(float v) { return Mathf.RoundToInt(v * 100f) + "%"; }
 		static float Step(float v, int d) { return Mathf.Clamp01(Mathf.Round((v + d * 0.05f) * 20f) / 20f); }
@@ -395,6 +400,7 @@ namespace Ugcc
 		{
 			MenuList m = options;
 			m.Items.Clear();
+			m.Page = m.Tab == 2 ? controlsPage : null;               // CONTROLS: the pictures and the two hands' roles
 			switch (m.Tab) {
 			case 0:
 				m.Items.Add(MenuRow.Choice("Master volume", () => Pct(st.masterVolume), d => { st.masterVolume = Step(st.masterVolume, d); ApplyVolume(); }));
@@ -450,17 +456,6 @@ namespace Ugcc
 				m.Items.Add(MenuRow.Toggle("Show timing info (F3)", () => st.showTimingInfo, v => st.showTimingInfo = v));
 				break;
 			case 2:
-				foreach (PlayInput.Binding b in input.Bindings) {
-					PlayInput.Binding bind = b;
-					m.Items.Add(new MenuRow {
-						Label = bind.Label, Value = () => { string s = input.Describe(bind); return string.IsNullOrEmpty(s) ? "-" : s; },
-						Activate = () => {
-							options.Overlay = "Press a " + (bind.Gamepad ? "gamepad button" : "key") + " for\n" + bind.Label + "\n\n(Esc cancels)";
-							input.Rebind(bind, ok => { options.Overlay = null; SaveSettings(); });
-						}
-					});
-				}
-				m.Items.Add(MenuRow.Act("Reset controls to the defaults", () => { input.ResetOverrides(); SaveSettings(); }));
 				break;
 			default:
 				m.Items.Add(MenuRow.Toggle("Autoplay", () => st.autoplay, v => st.autoplay = v));
@@ -486,7 +481,6 @@ namespace Ugcc
 		void CloseOptions()
 		{
 			optionsOpen = false;
-			input.CancelRebind();
 			options.Overlay = null;
 			SaveSettings();
 		}
@@ -503,6 +497,10 @@ namespace Ugcc
 				fpsStart = now;
 			}
 
+			if (inputTest != null && autotest) {
+				if (inputTest.Frame(input, Log)) inputTest = null;
+				return;
+			}
 			Keyboard kb = Keyboard.current;
 			Gamepad pad = Gamepad.current;
 			if (kb != null && kb.f1Key.wasPressedThisFrame) CycleAspect();
@@ -514,7 +512,7 @@ namespace Ugcc
 			if (nameEdit) {
 				NameKeys(kb);
 			} else if (optionsOpen) {
-				if (!input.Rebinding && options.Input(kb, pad) == MenuResult.Back) CloseOptions();
+				if (options.Input(kb, pad) == MenuResult.Back) CloseOptions();
 				if (play != null) play.Update();                         // paused: the clock holds
 			} else if (quitOpen) {
 				if (quitMenu.Input(kb, pad) == MenuResult.Back) quitOpen = false;
@@ -811,9 +809,10 @@ namespace Ugcc
 		void Styles()
 		{
 			float s = Mathf.Max(0.5f, Screen.height / 1080f);
-			if (Mathf.Approximately(s, uiScale) && sText != null) return;
+			Font font = Ui.SansFont;                                          // the skin's, as every other screen's text
+			if (Mathf.Approximately(s, uiScale) && sText != null && sText.font == font) return;
 			uiScale = s;
-			sText = new GUIStyle(GUI.skin.label) { fontSize = (int)(26 * s), richText = true };
+			sText = new GUIStyle(GUI.skin.label) { fontSize = (int)(26 * s), richText = true, font = font };
 			sText.normal.textColor = new Color(0.9f, 0.93f, 1f);
 			sSmall = new GUIStyle(sText) { fontSize = (int)(20 * s) };
 			sSmall.normal.textColor = new Color(0.65f, 0.7f, 0.8f);
@@ -824,7 +823,7 @@ namespace Ugcc
 			sRow = new GUIStyle(sText) { alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip, padding = new RectOffset((int)(16 * s), 0, 0, 0) };
 			sRowSel = new GUIStyle(sRow);
 			sRowSel.normal.textColor = Color.white;
-			sButton = new GUIStyle(GUI.skin.button) { fontSize = (int)(24 * s) };
+			sButton = new GUIStyle(GUI.skin.button) { fontSize = (int)(24 * s), font = font };
 		}
 
 		static void Box(Rect r, Color c) { Hud.Box(r, c); }
@@ -849,17 +848,19 @@ namespace Ugcc
 			}
 			if (state != State.Play && state != State.Folder && !string.IsNullOrEmpty(playError))
 				Ui.Text(new Rect(20 * s, 20 * s, Screen.width - 40 * s, 30 * s), playError, 22 * s, Theme.Error, TextAnchor.MiddleLeft, true);
-			float mw = Mathf.Min(Screen.width - 80 * s, 1100 * s), mh = Mathf.Min(Screen.height - 80 * s, 900 * s);
+			// the options, the pause and quit menus: panels in the menus' look and unit (Ui.Unit)
+			float mu = Ui.Unit;
+			float mw = Mathf.Min(Screen.width - 60 * mu, 1200 * mu), mh = Mathf.Min(Screen.height - 60 * mu, Mathf.Max(900 * mu, mw * 1.6f));
 			Rect area = new Rect((Screen.width - mw) * 0.5f, (Screen.height - mh) * 0.5f, mw, mh);
-			if (optionsOpen) options.Draw(area, s);
+			if (optionsOpen) options.Draw(area, mu);
 			else if (quitOpen) {
 				Box(new Rect(0, 0, Screen.width, Screen.height), new Color(0f, 0f, 0f, 0.45f));
-				float pw = Mathf.Min(Screen.width - 80 * s, 640 * s), ph = 360 * s;
-				quitMenu.Draw(new Rect((Screen.width - pw) * 0.5f, (Screen.height - ph) * 0.5f, pw, ph), s);
+				float pw = Mathf.Min(Screen.width - 60 * mu, 640 * mu), ph = 380 * mu;
+				quitMenu.Draw(new Rect((Screen.width - pw) * 0.5f, (Screen.height - ph) * 0.5f, pw, ph), mu);
 			} else if (state == State.Play && play != null && play.Paused) {
 				Box(new Rect(0, 0, Screen.width, Screen.height), new Color(0f, 0f, 0f, 0.55f));
-				float pw = Mathf.Min(Screen.width - 80 * s, 640 * s), ph = 480 * s;
-				pauseMenu.Draw(new Rect((Screen.width - pw) * 0.5f, (Screen.height - ph) * 0.5f, pw, ph), s);
+				float pw = Mathf.Min(Screen.width - 60 * mu, 640 * mu), ph = 500 * mu;
+				pauseMenu.Draw(new Rect((Screen.width - pw) * 0.5f, (Screen.height - ph) * 0.5f, pw, ph), mu);
 			}
 		}
 
@@ -1108,10 +1109,17 @@ namespace Ugcc
 					atPaused = true;
 					Log(string.Format("pause at {0:F3} s", play.NowSeconds));
 					play.Pause();
-					atPauseUntil = real + 1.0;
+					atPauseUntil = real + 1.6;
 				}
 				if (play.Paused && atPauseUntil > 0) {
-					if (real >= atPauseUntil - 0.5 && real < atPauseUntil - 0.45) ScreenCapture.CaptureScreenshot(Path.Combine(atShots, "15_pause.png"));
+					// the pause menu, then OPTIONS (AUDIO) and its CONTROLS page, then on
+					double left = atPauseUntil - real;
+					if (atPauseStep == 0 && left <= 1.3) { atPauseStep = 1; Shot("15_pause.png"); }
+					else if (atPauseStep == 1 && left <= 1.0) { atPauseStep = 2; optionsOpen = true; options.Tab = 0; FillOptions(); }
+					else if (atPauseStep == 2 && left <= 0.8) { atPauseStep = 3; Shot("16_options.png"); }
+					else if (atPauseStep == 3 && left <= 0.6) { atPauseStep = 4; options.Tab = 2; FillOptions(); }
+					else if (atPauseStep == 4 && left <= 0.4) { atPauseStep = 5; Shot("17_controls.png"); }
+					else if (atPauseStep == 5 && left <= 0.2) { atPauseStep = 6; CloseOptions(); }
 					if (real >= atPauseUntil) { atPauseUntil = -1; play.Resume(); Log("resumed"); }
 					return;
 				}
