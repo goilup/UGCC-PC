@@ -14,7 +14,11 @@
 //     nothing);
 //   * a held HOLD, SLIDE HOLD or DUAL HOLD throws a sparkle back along the
 //     rail every 4 frames, a SCRATCH one out to the side every 6, a BEAT two
-//     every 5.
+//     every 5;
+//   * every judgement flares at the rider (effect.dat clips 29..32, measured
+//     on the arcade recording): an orange starburst for a GREAT, a purple one
+//     for a COOL, a green star for a GOOD, a small white dot for a MISS, each
+//     spun by a random angle and following the rider for 12 frames (20).
 // Everything is worked out from song times (the judgement's, the hold's) on
 // the games' 60 Hz frame grid, so it looks the same at any frame rate and
 // after a pause.  The effects are camera-facing sprites under the marks,
@@ -174,6 +178,8 @@ namespace Ugcc
 				}
 			}
 
+			if (Theme.Flare) JudgeFlare(s, nowMs);
+
 			mesh.Clear();
 			mesh.subMeshCount = 3;
 			mesh.SetVertices(pos);
@@ -276,6 +282,34 @@ namespace Ugcc
 				if (t < PopT[k]) { s = Mathf.Lerp(PopS[k - 1], PopS[k], (t - PopT[k - 1]) / (PopT[k] - PopT[k - 1])); break; }
 			float a = t <= 2f ? 1f : Mathf.Lerp(1f, 0.251f, Mathf.Min(1f, (t - 2f) / 9f));
 			Sprite(p + move * (Mathf.Min(t, 11f) / 11f), half * s, list, ((int)t & 7) >> 1, Fade(c, a), 0f, 1);
+		}
+
+		// ---- the judgement flare at the rider (docs/hit-effects.md 6) ----------------------------------------
+
+		/// <summary>The last judgement's flare (one at a time; a new judgement restarts it): effect.dat clip 29 +
+		/// the result on skin/common list 0, 0.03 units a texel, added, over the marks (Wai Wai Party sub_73260).
+		/// GREAT: scale 1 -> 2.25 at frame 2 -> 2.75 at 11, alpha 0.882 -> 0 from frame 2 to 11; COOL / GOOD the
+		/// same with 2 -> 2.5 / 2.25; MISS: 0.25 -> 0.5, alpha 0.47 -> 0.78 over 20 frames.</summary>
+		void JudgeFlare(PlaySession s, int nowMs)
+		{
+			if (double.IsNaN(s.Judge.Born)) return;
+			int k = Mathf.Clamp(s.Judge.Result, 0, 3);
+			float t = (float)((s.NowSeconds - s.Judge.Born) * 60.0) - 1f;   // (the judging frame shows nothing yet: the recording)
+			if (t < 0f || t >= (k == 0 ? 20f : 12f)) return;
+			float scale, alpha;
+			if (k == 0) {
+				float f = Mathf.Min(t / 19f, 1f);
+				scale = Mathf.Lerp(0.25f, 0.5f, f);
+				alpha = Mathf.Lerp(0.471f, 0.784f, f);
+			} else {
+				float peak = k == 3 ? 2.25f : 2f, last = k == 3 ? 2.75f : k == 2 ? 2.5f : 2.25f;
+				float g = Mathf.Clamp01((t - 2f) / 9f);
+				scale = t < 2f ? Mathf.Lerp(1f, peak, t / 2f) : Mathf.Lerp(peak, last, g);
+				alpha = t < 2f ? (k == 3 ? 0.882f : Mathf.Lerp(1f, 0.882f, t / 2f)) : Mathf.Lerp(0.882f, 0f, g);
+			}
+			float half = FxArt.FlareTexels(k) * 0.03f * scale * Theme.EffectScale * 0.5f;
+			float deg = 360f * Hash((int)(s.Judge.Born * 1000.0), k, 0, 11);
+			Sprite(s.RailAt(nowMs), half, FxArt.FlareUv(k), Fade(new Color32(255, 255, 255, 255), alpha), deg, 2);
 		}
 
 		// ---- the sparks of a held mark (docs/hit-effects.md 7) ------------------------------------------------
@@ -381,10 +415,14 @@ namespace Ugcc
 		/// pass 0 alpha-blended, 1 added, 2 added over the marks (the MISS puff).</summary>
 		void Sprite(Vector3 c, float half, int list, int k, Color32 color, float deg, int pass)
 		{
+			Sprite(c, half, FxArt.Uv(list, k), color, deg, pass);
+		}
+
+		void Sprite(Vector3 c, float half, Rect t, Color32 color, float deg, int pass)
+		{
 			if (color.a == 0 || half <= 0f) return;
 			float a = deg * Mathf.Deg2Rad, ca = Mathf.Cos(a), sa = Mathf.Sin(a);
 			Vector3 rx = (right * ca - up * sa) * half, ry = (up * ca + right * sa) * half;
-			Rect t = FxArt.Uv(list, k);
 			int b = pos.Count;
 			pos.Add(c - rx - ry); pos.Add(c + rx - ry); pos.Add(c + rx + ry); pos.Add(c - rx + ry);
 			for (int i = 0; i < 4; i++) col.Add(color);

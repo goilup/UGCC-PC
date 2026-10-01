@@ -392,6 +392,8 @@ namespace Ugcc.Core
 
 		/// <summary>The BPM in force at tMs.</summary>
 		public int BpmAt(int tMs) { return Native.ugcc_chart_bpm_at(h, tMs); }
+		/// <summary>Beats since the chart's start at t (fractional).</summary>
+		public float BeatAt(int tMs) { return Native.ugcc_chart_beat_at(h, tMs); }
 
 		public Camera CameraAt(int judgeMs)
 		{

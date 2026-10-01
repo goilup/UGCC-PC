@@ -95,6 +95,7 @@ it plays one, is the chart's choice.
 | `scratch_spark.png`, `beat_spark.png` | a SCRATCH's and a BEAT's sparks |
 | `streak.png` | a streak a few charts ask for |
 | `miss.png` | the grey puff where a mark was missed |
+| `flare_great.png`, `flare_cool.png`, `flare_good.png`, `flare_miss.png` | the flare at the rider on each judgement (one picture each, square) |
 
 **Menus** (`menu/`): `background.png` (the menus' page, scaled to cover the
 screen, in place of the pink page), `logo.png` (the title screen's name, in

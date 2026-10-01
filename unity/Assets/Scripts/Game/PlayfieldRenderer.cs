@@ -284,7 +284,9 @@ namespace Ugcc
 
 			// the rider
 			Vector3 av = s.RailAt(nowMs);
-			Quad(av, AvatarR * 2.4f, Art.Glow, Theme.RiderGlow, 0f, true);
+			// its glow pulses with the beat: largest on it, half the size before the next (the games' clip 28)
+			float q = 1f - Mathf.Repeat(s.Chart.BeatAt(nowMs), 1f);
+			Quad(av, AvatarR * 2.4f * (0.5f + 0.5f * q) * 1.4f, Art.Glow, Theme.RiderGlow, 0f, true);
 			Quad(av, AvatarR, Art.Avatar, Theme.Rider, 0f, false);
 
 			mesh.Clear();

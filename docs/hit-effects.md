@@ -114,6 +114,31 @@ Display -> Hit effects: the game's pictures; Effect skin: each song's own
 or one for all) or its own, drawn by `FxArt.cs` in BASIC's manner, which a
 skin can replace (`effects/*.png`, [skins.md](skins.md)).
 
+## 6. The flare at the rider
+
+Every judgement also flares at the rider (not the mark), one flare at a
+time -- a new judgement restarts it (Wai Wai Party `sub_73260`; the kind is
+set for every resolved mark, 0x2cc3c): effect.dat clip 29 + the result on
+skin/common list 0 -- MISS rect 11 (a soft white disc, 32 texels), GOOD 8 (a
+thin green four-point star), COOL 9 (a purple glow with short rays), GREAT
+10 (an orange starburst: a yellow core, fine rays, a long cross), each 96
+texels -- at **0.03** units a texel, camera-facing, added, drawn after the
+marks, spun by a random angle per judgement, following the rider:
+
+| | frames | scale | alpha |
+|---|---|---|---|
+| GREAT | 12 | 1 -> 2.25 at frame 2 -> 2.75 at 11 | 0.882 to frame 2, -> 0 at 11 |
+| COOL | 12 | 1 -> 2 -> 2.5 | 1 -> 0.882 at 2, -> 0 at 11 |
+| GOOD | 12 | 1 -> 2 -> 2.25 | as COOL |
+| MISS | 20 | 0.25 -> 0.5 | 0.47 -> 0.78 |
+
+On the recording a GREAT's flare is ~125-140 px across for frames 1-6 and
+gone ~160 ms after the hit, as the model (frame by frame at 42.667 s, one
+frame after the judging frame). The rider's own glow pulses with the beat:
+largest on it, half the size before the next (clip 28). The pictures are the
+game's (skin/common) or UGCC's, which a skin can replace
+(`effects/flare_great.png` ...).
+
 ## 5. Checked against the arcade recording
 
 A PERFECT run of Play merrily EXTRA (effect skin BASIC), synchronised by the

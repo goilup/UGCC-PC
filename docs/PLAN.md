@@ -291,6 +291,10 @@ others.
     ring on every mark (the games' radius rule, half alpha), the slide's
     chevrons and arrowhead, the bands, the rider; the charts' own mark
     colours. NoteScale 1 is now the arcade's.
+  * **The judgement flare at the rider** (hit-effects.md 6; effect.dat clips
+    29..32, Wai Wai Party sub_73260): GREAT's orange starburst, COOL's purple,
+    GOOD's green star, MISS's white dot, frame by frame as the recording; the
+    rider's glow pulsing with the beat.
   * **SELECT MUSIC**: folders start closed, one open at a time; Esc / B
     closes the one you are in; Shift+up / down (Q E, LT RT) jump folder to
     folder; each row's squares show the charts' levels in their colours.

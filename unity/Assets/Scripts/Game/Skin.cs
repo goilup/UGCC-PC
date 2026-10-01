@@ -224,6 +224,8 @@ whether it plays one at all, is the chart's choice.
   effects/scratch_spark.png  a SCRATCH's    effects/beat_spark.png a BEAT's
   effects/streak.png     a streak a few charts ask for
   effects/miss.png       the grey puff where a mark was missed
+  effects/flare_great.png, flare_cool.png, flare_good.png, flare_miss.png
+                         the flare at the rider on each judgement (one picture each)
 
 Sounds (WAV: 8/16/24/32-bit or float, any rate; stereo is mixed to mono)
   sounds/hit.wav         a HIT             sounds/critical.wav    a CRITICAL

@@ -1,7 +1,9 @@
 // FxArt.cs -- the hit effects' sprites: nine lists of four frames each (the
 // games' uv.dat lists 13..21), in one atlas laid out as the games' effect
 // sheet (skin/<dir>/img.dat, 512 x 1024: lists 14..21) with a row under it
-// for list 13 (the MISS puff, which the games keep on skin/common).
+// for list 13 (the MISS puff, which the games keep on skin/common) and one
+// for the four judgement flares at the rider (skin/common list 0 rects 11,
+// 8, 9, 10: MISS, GOOD, COOL, GREAT; docs/hit-effects.md 6).
 //
 // Where the pictures come from (docs/hit-effects.md):
 //   * the game's own: the sheet of the song's effect skin (BASIC, FLOWER ...;
@@ -23,7 +25,7 @@ namespace Ugcc
 {
 	public static class FxArt
 	{
-		public const int W = 512, H = 1088, SheetW = 512, SheetH = 1024, CommonW = 512, CommonH = 512;
+		public const int W = 512, H = 1184, SheetW = 512, SheetH = 1024, CommonW = 512, CommonH = 512;
 		public const int First = 13, Count = 9;                 // lists 13..21
 
 		/// <summary>A skin's effects/<name>.png for each list, 13..21.</summary>
@@ -41,10 +43,28 @@ namespace Ugcc
 		static readonly int[] Cell = { 64, 128, 256, 128, 128, 64, 64, 64, 64 };
 		static readonly int[] TexelSize = { 32, 128, 256, 128, 128, 64, 64, 64, 64 };
 
+		// the judgement flares (0 MISS, 1 GOOD, 2 COOL, 3 GREAT): their cells in the atlas, their size in texels,
+		// and where the games keep them on skin/common (list 0 rects 11, 8, 9, 10)
+		public static readonly string[] FlareNames = { "flare_miss", "flare_good", "flare_cool", "flare_great" };
+		static readonly int[] FlX = { 288, 0, 96, 192 }, FlCell = { 64, 96, 96, 96 }, FlTexels = { 32, 96, 96, 96 };
+		const int FlY = 1088;
+		static readonly int[] FlSrcX = { 224, 16, 144, 272 }, FlSrcY = { 480, 16, 16, 16 };
+
 		static Color32[] basePx;                                  // UGCC's drawn lists (straight alpha, bottom row first)
 
 		/// <summary>The list's size in the games' texels (its world size is this x the texel's).</summary>
 		public static float Texels(int list) { return list >= First && list < First + Count ? TexelSize[list - First] : 64; }
+
+		/// <summary>A judgement flare's size in the games' texels (MISS 32, the others 96).</summary>
+		public static float FlareTexels(int k) { return FlTexels[Mathf.Clamp(k, 0, 3)]; }
+
+		/// <summary>A judgement flare (0 MISS, 1 GOOD, 2 COOL, 3 GREAT) in the atlas, as UVs.</summary>
+		public static Rect FlareUv(int k)
+		{
+			k = Mathf.Clamp(k, 0, 3);
+			float h = 0.5f, s = FlCell[k];
+			return new Rect((FlX[k] + h) / W, 1f - (FlY + s - h) / H, (s - 2 * h) / W, (s - 2 * h) / H);
+		}
 
 		/// <summary>Frame k of the list in the atlas, as UVs (half a texel in).</summary>
 		public static Rect Uv(int list, int k)
@@ -80,6 +100,7 @@ namespace Ugcc
 					if (src == null) continue;
 					int[] cx = { 0, 32, 64, 96 }, cy = { 480, 480, 480, 480 };
 					CopyList(px, 0, src, w, h, CommonW, CommonH, cx, cy, 32);
+					for (int k = 0; k < 4; k++) CopyRect(px, FlX[k], FlY, FlCell[k], src, w, h, CommonW, CommonH, FlSrcX[k], FlSrcY[k], FlTexels[k]);
 					break;
 				}
 			} else {
@@ -94,6 +115,14 @@ namespace Ugcc
 								px[Index(FX[i][k] + x, FY[i][k] + s - 1 - y)] = c;
 							}
 					source = "the skin's (" + Skin.Current.Name + ")";
+				}
+				for (int k = 0; k < 4; k++) {
+					Texture2D t = Skin.Current.Image("effects/" + FlareNames[k] + ".png");
+					if (t == null) continue;
+					int s = FlCell[k];
+					for (int y = 0; y < s; y++)
+						for (int x = 0; x < s; x++)
+							px[Index(FlX[k] + x, FlY + s - 1 - y)] = t.GetPixelBilinear((x + 0.5f) / s, (y + 0.5f) / s);
 				}
 			}
 			for (int i = 0; i < px.Length; i++) {
@@ -115,14 +144,19 @@ namespace Ugcc
 		/// nominally nw x nh: its rects are in those units) into atlas list i.</summary>
 		static void CopyList(Color32[] px, int i, Color32[] src, int w, int h, int nw, int nh, int[] sx, int[] sy, int ss)
 		{
-			int s = Cell[i];
+			for (int k = 0; k < 4; k++) CopyRect(px, FX[i][k], FY[i][k], Cell[i], src, w, h, nw, nh, sx[k], sy[k], ss);
+		}
+
+		/// <summary>Copy a source rect (sx, sy, ss x ss, in the sheet's nominal nw x nh units) into the atlas cell
+		/// (dx, dy top-down, s x s).</summary>
+		static void CopyRect(Color32[] px, int dx, int dy, int s, Color32[] src, int w, int h, int nw, int nh, int sx, int sy, int ss)
+		{
 			float fx = (float)w / nw, fy = (float)h / nh;
-			for (int k = 0; k < 4; k++)
-				for (int y = 0; y < s; y++)
-					for (int x = 0; x < s; x++) {
-						float u = (sx[k] + (x + 0.5f) * ss / s) * fx - 0.5f, v = (sy[k] + (y + 0.5f) * ss / s) * fy - 0.5f;
-						px[Index(FX[i][k] + x, FY[i][k] + y)] = Sample(src, w, h, u, v);
-					}
+			for (int y = 0; y < s; y++)
+				for (int x = 0; x < s; x++) {
+					float u = (sx + (x + 0.5f) * ss / s) * fx - 0.5f, v = (sy + (y + 0.5f) * ss / s) * fy - 0.5f;
+					px[Index(dx + x, dy + y)] = Sample(src, w, h, u, v);
+				}
 		}
 
 		/// <summary>Bilinear sample of a bottom-row-first image at top-down pixel coordinates.</summary>
@@ -298,9 +332,49 @@ namespace Ugcc
 			return o;
 		}
 
+		/// <summary>UGCC's judgement flare k (0 MISS, 1 GOOD, 2 COOL, 3 GREAT) at (x, y) in [-1, 1]^2, straight alpha:
+		/// a soft white disc; a thin green four-point star; a purple glow with short rays; an orange starburst
+		/// (a yellow core, fine rays and a long cross) -- the manner of the games' own.</summary>
+		static Color Flare(int k, float x, float y, float px)
+		{
+			float r = Mathf.Sqrt(x * x + y * y), ang = Mathf.Atan2(y, x);
+			Color o = new Color(0, 0, 0, 0);
+			switch (k) {
+			case 0:
+				o = Over(o, White, Mathf.Pow(Mathf.Clamp01(1f - r), 1.5f));
+				break;
+			case 1:
+				o = Over(o, new Color(0f, 1f, 0.67f, 0.5f), Glow(r, 0.25f));
+				o = Over(o, new Color(0.3f, 1f, 0.8f, 0.5f), Sparkle(x, y, 0.95f, 0.05f, px));
+				break;
+			case 2: {
+				float rays = Mathf.Pow(Mathf.Abs(Mathf.Cos(ang * 6f)), 12f) * Mathf.Clamp01(1f - r / 0.7f);
+				o = Over(o, new Color(0.7f, 0.37f, 0.85f, 0.9f), Glow(r, 0.4f));
+				o = Over(o, new Color(0.85f, 0.55f, 1f, 0.8f), rays);
+				break;
+			}
+			default: {
+				float fine = Mathf.Pow(Mathf.Abs(Mathf.Cos(ang * 12f + 0.3f * Mathf.Sin(ang * 5f))), 30f) * Mathf.Clamp01(1f - r) * 0.8f;
+				o = Over(o, new Color(1f, 0.72f, 0f, 0.8f), Glow(r, 0.3f));
+				o = Over(o, new Color(1f, 0.75f, 0.1f, 0.9f), fine);
+				o = Over(o, new Color(1f, 0.85f, 0.2f), Sparkle(x, y, 1f, 0.06f, px));
+				o = Over(o, new Color(1f, 1f, 0.2f), Glow(r, 0.14f));
+				break;
+			}
+			}
+			return o;
+		}
+
 		static void Draw()
 		{
 			Color32[] px = new Color32[W * H];
+			for (int k = 0; k < 4; k++) {
+				int s = FlCell[k];
+				float step = 2f / s;
+				for (int y = 0; y < s; y++)
+					for (int x = 0; x < s; x++)
+						px[Index(FlX[k] + x, FlY + s - 1 - y)] = Flare(k, (x + 0.5f) * step - 1f, (y + 0.5f) * step - 1f, step);
+			}
 			for (int i = 0; i < Count; i++) {
 				int s = Cell[i];
 				float step = 2f / s;
@@ -331,6 +405,18 @@ namespace Ugcc
 				t.SetPixels32(strip);
 				t.Apply();
 				File.WriteAllBytes(Path.Combine(dir, FileNames[i] + ".png"), t.EncodeToPNG());
+				UnityEngine.Object.Destroy(t);
+			}
+			for (int k = 0; k < 4; k++) {
+				int s = FlCell[k];
+				Color32[] cell = new Color32[s * s];
+				for (int y = 0; y < s; y++)
+					for (int x = 0; x < s; x++)
+						cell[y * s + x] = basePx[Index(FlX[k] + x, FlY + s - 1 - y)];
+				Texture2D t = new Texture2D(s, s, TextureFormat.RGBA32, false);
+				t.SetPixels32(cell);
+				t.Apply();
+				File.WriteAllBytes(Path.Combine(dir, FlareNames[k] + ".png"), t.EncodeToPNG());
 				UnityEngine.Object.Destroy(t);
 			}
 		}

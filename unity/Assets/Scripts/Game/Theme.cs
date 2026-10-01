@@ -184,6 +184,7 @@ namespace Ugcc
 		[Key("Effects", "their opacity (0 .. 1)")] public static float EffectOpacity = 1f;
 		[Key("Effects", "the grey puff where a mark was missed (true / false)")] public static bool MissPuff = true;
 		[Key("Effects", "the sparks a held mark throws (true / false)")] public static bool Sparks = true;
+		[Key("Effects", "the flare at the rider on every judgement (true / false)")] public static bool Flare = true;
 
 		// ---- [Fonts] and [Sounds] ---------------------------------------------------------------------
 

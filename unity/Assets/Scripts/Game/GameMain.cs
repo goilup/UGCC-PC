@@ -1097,7 +1097,7 @@ namespace Ugcc
 				if (!double.IsNaN(play.Hundred.Born) && play.Hundred.Result >= 200 && play.NowSeconds - play.Hundred.Born > 0.12 && !atShot.Contains("hundred")) { atShot.Add("hundred"); Shot("09_hundred.png"); }
 				if (!double.IsNaN(play.Done.Born) && play.NowSeconds - play.Done.Born > 0.8 && !atShot.Contains("done")) { atShot.Add("done"); Shot("85_end.png"); }
 				for (int k = 0; k < atShotAt.Count; k++)
-					if (play.NowSeconds >= atShotAt[k] && !atShot.Contains("at" + k)) { atShot.Add("at" + k); Shot(string.Format("30_at_{0:000.00}s.png", atShotAt[k])); Log(string.Format("  shot at {0:F1} s: screen effect kind {1}, particles {2}, hit effect sprites {3}", play.NowSeconds, stageR != null ? stageR.FxKind : 0, stageR != null ? stageR.ParticlesDrawn : 0, field.Effects != null ? field.Effects.Drawn : 0)); break; }
+					if (play.NowSeconds >= atShotAt[k] && !atShot.Contains("at" + k)) { atShot.Add("at" + k); Shot(string.Format("30_at_{0:000.00}s.png", atShotAt[k])); Log(string.Format("  shot at {0:F3} s: screen effect kind {1}, particles {2}, hit effect sprites {3}; last judgement {4} at {5:F3} s", play.NowSeconds, stageR != null ? stageR.FxKind : 0, stageR != null ? stageR.ParticlesDrawn : 0, field.Effects != null ? field.Effects.Drawn : 0, play.Judge.Result, play.Judge.Born)); break; }
 				// a pause in the middle: one second, then on
 				if (!atPaused && play.NowSeconds >= Math.Min(12.0, (atSeconds > 0 ? atSeconds : 1e9) * 0.5)) {
 					atPaused = true;
