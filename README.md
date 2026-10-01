@@ -14,7 +14,8 @@ controller menus.
 This repository contains **no game data**. The game plays GROOVE COASTER
 content from a folder you point it at, reading the files as they are:
 
-* the **arcade** release (GC1EX): its install folder or its `data` folder;
+* the **arcade** release, any version from GC1EX to GC4MAX (their song lists'
+  layouts differ and are told apart): its install folder or its `data` folder;
 * **Wai Wai Party** (Switch): a romfs dump -- or the folder holding the base
   game, its update and the DLC packs (each a romfs), which are read as one
   game. Songs with both chart sets offer Standard and Active (F2).

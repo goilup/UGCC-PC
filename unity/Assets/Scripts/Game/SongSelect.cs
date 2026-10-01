@@ -1,5 +1,7 @@
 // SongSelect.cs -- SELECT MUSIC, after the arcade's: sort tabs across the top
-// (new, genre, level, title, artist, score, play count, favourites, random),
+// (new, genre, level, title, artist, score, play count, favourites) and RANDOM,
+// which is not a sort but the arcade's gacha: it picks a song from those listed
+// and goes straight on with it (SELECT MODE),
 // the songs in folders under light-blue headers -- closed to begin with, one
 // open at a time (Enter opens or closes one, Esc / B closes the one you are
 // in, Shift+up / down and Q / E jump folder to folder) -- each row a pink bar
@@ -19,15 +21,18 @@ namespace Ugcc
 {
 	public sealed class SongSelect
 	{
+		// (Random: the tab after the sorts, an action -- PickRandom -- never the list's sort)
 		public enum Sort { New, Genre, Level, Title, Artist, Score, Plays, Favorites, Random, Count }
+		const int Sorts = (int)Sort.Random;
 
 		static readonly string[] SortNames = { "NEW", "GENRE", "LEVEL", "TITLE", "ARTIST", "SCORE", "PLAYS", "FAVORITES", "RANDOM" };
 		static readonly string[] GenresArcade = { "OTHER", "ANIME / POP", "VOCALOID", "GAME", "VARIETY", "ORIGINAL" };
+		static readonly string[] GenresArcadeLater = { "OTHER", "ANIME / POP", "VOCALOID", "MUSIC GAME", "GAME", "VARIETY", "ORIGINAL", "TOUHOU" };
 		static readonly string[] GenresWwp = { "OTHER", "ANIME / POP", "VOCALOID", "VARIETY", "GAME", "MUSIC GAME", "ORIGINAL", "TOUHOU" };
 
 		struct Entry
 		{
-			public int Kind;          // 0 song, 1 folder header, 2 random
+			public int Kind;          // 0 song, 1 folder header
 			public int Song;          // Game.Songs index
 			public int Slot;          // the chart it stands for (the LEVEL folders), else -1
 			public string Folder;     // the folder's name (a header: its own)
@@ -54,14 +59,14 @@ namespace Ugcc
 		static readonly CompareInfo Cmp = CultureInfo.InvariantCulture.CompareInfo;
 		const CompareOptions CmpOpt = CompareOptions.IgnoreCase | CompareOptions.IgnoreKanaType | CompareOptions.IgnoreWidth;
 
-		public Sort Mode { get { return (Sort)Mathf.Clamp(st.sortMode, 0, (int)Sort.Count - 1); } }
+		public Sort Mode { get { return (Sort)Mathf.Clamp(st.sortMode, 0, Sorts - 1); } }
 		public Song Selected { get { return songSel >= 0 && game != null ? game.Songs[songSel] : null; } }
 
 		public void Open(Game g, Records r, Settings s, int song)
 		{
 			rec = r;
 			st = s;
-			if (game != g) openFolder = null;
+			if (game != g) { openFolder = null; arcadeGenres = null; }
 			game = g;
 			songSel = Mathf.Clamp(song, 0, g.Songs.Length - 1);
 			Rebuild();
@@ -83,9 +88,23 @@ namespace Ugcc
 
 		string GenreName(int g)
 		{
-			string[] n = game.Info.Kind == GameKind.WaiWaiParty ? GenresWwp : GenresArcade;
+			string[] n = game.Info.Kind == GameKind.WaiWaiParty ? GenresWwp : ArcadeGenres();
 			return g > 0 && g < n.Length ? n[g] : "OTHER";
 		}
+
+		/// <summary>The arcade's genre names: GC1EX numbers five, the later versions seven, with MUSIC GAME
+		/// put in at 3 (the RANDOM entries of GC4MAX's song list name them: ANIME-POPS, VOCALOID, OTOGAME,
+		/// GAME, VARIETY, ORIGINAL, TOUHOU).  A game with a genre past 5 numbers them the later way.</summary>
+		string[] ArcadeGenres()
+		{
+			if (arcadeGenres == null) {
+				int max = 0;
+				foreach (Song s in game.Songs) max = Math.Max(max, s.Info.Genre);
+				arcadeGenres = max > 5 ? GenresArcadeLater : GenresArcade;
+			}
+			return arcadeGenres;
+		}
+		string[] arcadeGenres;
 
 		/// <summary>The index folder of a title or artist: A-Z, 0-9, the kana rows, or OTHER.</summary>
 		static string Initial(string s)
@@ -139,10 +158,10 @@ namespace Ugcc
 			return -1;
 		}
 
-		void Rebuild()
+		/// <summary>The songs the list shows: those with a chart, matching the search (and favourites
+		/// in FAVORITES).</summary>
+		List<int> Listed()
 		{
-			entries.Clear();
-			songFolder = null;
 			List<int> songs = new List<int>();
 			for (int i = 0; i < game.Songs.Length; i++) {
 				Song s = game.Songs[i];
@@ -151,9 +170,15 @@ namespace Ugcc
 				if (Mode == Sort.Favorites && !rec.IsFavorite(game, s)) continue;
 				songs.Add(i);
 			}
-			Sort mode = Mode;
-			if (query.Length > 0 && mode == Sort.Random) mode = Sort.Title;
-			switch (mode) {
+			return songs;
+		}
+
+		void Rebuild()
+		{
+			entries.Clear();
+			songFolder = null;
+			List<int> songs = Listed();
+			switch (Mode) {
 			case Sort.New:
 				songs.Sort((a, b) => { int c = game.Songs[b].Info.Id.CompareTo(game.Songs[a].Info.Id); return c != 0 ? c : b.CompareTo(a); });
 				Flat(songs);
@@ -179,11 +204,6 @@ namespace Ugcc
 				break;
 			case Sort.Plays:
 				songs.Sort((a, b) => { int c = rec.Plays(game, game.Songs[b]).CompareTo(rec.Plays(game, game.Songs[a])); return c != 0 ? c : ByTitle(a, b); });
-				Flat(songs);
-				break;
-			case Sort.Random:
-				entries.Add(new Entry { Kind = 2, Song = -1, Slot = -1, Folder = "RANDOM" });
-				songs.Sort(ByTitle);
 				Flat(songs);
 				break;
 			default:
@@ -269,12 +289,25 @@ namespace Ugcc
 		/// <summary>Another sort: its folders all closed, the cursor on the chosen song's folder.</summary>
 		void SetMode(int m)
 		{
-			st.sortMode = ((m % (int)Sort.Count) + (int)Sort.Count) % (int)Sort.Count;
+			if (m == (int)Sort.Random) { PickRandom(); return; }
+			st.sortMode = ((m % Sorts) + Sorts) % Sorts;
 			openFolder = null;
 			Rebuild();
 		}
 
-		void SetSort(int d) { SetMode((int)Mode + d); }
+		/// <summary>RANDOM, the arcade's gacha: a song drawn from those listed, its folder opened on it, and
+		/// straight on to SELECT MODE with it (its last-played difficulty), as if it had been chosen.</summary>
+		public void PickRandom()
+		{
+			List<int> songs = Listed();
+			if (songs.Count == 0) return;
+			songSel = songs[rng.Next(songs.Count)];
+			Rebuild();
+			if (songFolder != null) { openFolder = songFolder; Rebuild(); }
+			if (Decide != null) Decide(game.Songs[songSel], -1);
+		}
+
+		void SetSort(int d) { SetMode((((int)Mode + d) % Sorts + Sorts) % Sorts); }
 
 		/// <summary>Open a folder (closing the one that was open), or close it if it is the open one.</summary>
 		void Fold(int k)
@@ -311,14 +344,6 @@ namespace Ugcc
 			if (k < 0 || k >= entries.Count) return;
 			Entry e = entries[k];
 			if (e.Kind == 1) { Fold(k); return; }
-			if (e.Kind == 2) {
-				List<int> all = new List<int>();
-				foreach (Entry x in entries) if (x.Kind == 0) all.Add(x.Song);
-				if (all.Count == 0) return;
-				songSel = all[rng.Next(all.Count)];
-				if (Decide != null) Decide(game.Songs[songSel], -1);
-				return;
-			}
 			songSel = e.Song;
 			if (Decide != null) Decide(game.Songs[e.Song], e.Slot);
 		}
@@ -365,7 +390,7 @@ namespace Ugcc
 		{
 			if (game == null) return;
 			int v = 0, tab = 0;
-			bool go = false, fav = false, byFolder = false;
+			bool go = false, fav = false, byFolder = false, random = false;
 			if (kb != null && searching) {
 				// the box has the keys: typing edits, the arrows still move through the results
 				bool ctrl = kb.ctrlKey.isPressed;
@@ -396,6 +421,7 @@ namespace Ugcc
 				if ((ctrl && kb.fKey.wasPressedThisFrame) || kb.slashKey.wasPressedThisFrame) Search(true);
 				if (ctrl && kb.dKey.wasPressedThisFrame) fav = true;
 				if (kb.oKey.wasPressedThisFrame && Options != null) Options();
+				if (kb.rKey.wasPressedThisFrame && !ctrl) random = true;
 			}
 			if (pad != null) {
 				Vector2 s = pad.leftStick.ReadValue();
@@ -407,6 +433,7 @@ namespace Ugcc
 				if (pad.rightTrigger.wasPressedThisFrame) Page(1);
 				if (pad.buttonSouth.wasPressedThisFrame || pad.startButton.wasPressedThisFrame) go = true;
 				if (pad.buttonNorth.wasPressedThisFrame) fav = true;
+				if (pad.buttonWest.wasPressedThisFrame) random = true;
 				if (pad.buttonEast.wasPressedThisFrame) {
 					if (query.Length > 0) { query = ""; Rebuild(); }
 					else if (!CloseFolder() && Back != null) Back();
@@ -426,6 +453,7 @@ namespace Ugcc
 				if (Mode == Sort.Favorites) Rebuild();
 			}
 			if (go) Activate(sel);
+			else if (random) PickRandom();
 		}
 
 		// ---- drawing --------------------------------------------------------------------------------
@@ -445,6 +473,13 @@ namespace Ugcc
 			float ty = y + 14 * u, th = 44 * u;
 			for (int i = 0; i < (int)Sort.Count; i++) {
 				Rect r = new Rect(20 * u + i * tw, ty, tw - 6 * u, th);
+				if (i == (int)Sort.Random) {
+					// RANDOM: a button, not a sort -- a click draws a song and goes on with it
+					Ui.Hex(r, 16 * u, Theme.RandomLeft, Theme.RandomRight);
+					Ui.Fit(new Rect(r.x + 14 * u, r.y, r.width - 28 * u, r.height), "? " + SortNames[i], 20 * u, Theme.RowText, TextAnchor.MiddleCenter, true);
+					if (GUI.Button(r, GUIContent.none, GUIStyle.none)) PickRandom();
+					continue;
+				}
 				bool on = i == (int)Mode;
 				if (on) Ui.Hex(r, 16 * u, Theme.TabOnTop, Theme.TabOnBottom);
 				else Ui.Hex(r, 16 * u, Theme.TabOffTop, Theme.TabOffBottom);
@@ -483,7 +518,7 @@ namespace Ugcc
 			string count = query.Length > 0 ? found + (found == 1 ? " song" : " songs") + " found" : "";
 			Ui.HelpBar("Choose a song to play." + (count.Length > 0 ? "   (" + count + ")" : "") + (Status.Length > 0 ? "      " + Status : ""),
 				searching ? "Type to search titles, artists and readings   ↑↓ move through the results   Enter done   Esc clear"
-				          : "↑↓ W S select   Shift+↑↓ folder to folder   ←→ A D sort   Enter F J decide / open   Esc close / back   / search   Ctrl+D favourite   Tab autoplay   O options", u);
+				          : "↑↓ W S select   Shift+↑↓ folder to folder   ←→ A D sort   Enter F J decide / open   Esc close / back   R random   / search   Ctrl+D favourite   Tab autoplay   O options", u);
 		}
 
 		void DrawList(Rect area, float u, float dt)
@@ -511,7 +546,6 @@ namespace Ugcc
 				Entry e = entries[k];
 				bool on = k == sel;
 				if (e.Kind == 1) FolderRow(r, e, on, u);
-				else if (e.Kind == 2) RandomRow(r, on, u);
 				else SongRow(r, e, on, u);
 				if (GUI.Button(r, GUIContent.none, GUIStyle.none)) {
 					Search(false);
@@ -530,14 +564,6 @@ namespace Ugcc
 			bool isOpen = IsOpen(e.Folder);
 			Ui.Text(new Rect(r.x + 18 * u, r.y, r.width, r.height), (isOpen ? "▼ " : "▶ ") + e.Folder + "   (" + e.Count + ")", 26 * u, Theme.FolderText,
 			        TextAnchor.MiddleLeft, true, 1.5f * u, Theme.FolderTextRim);
-		}
-
-		void RandomRow(Rect r, bool on, float u)
-		{
-			Rect g = r;
-			Ui.HGrad(g, Theme.RandomLeft, Theme.RandomRight);
-			Ui.Frame(g, on ? Ui.Orange : Theme.RandomFrame, (on ? 3f : 2f) * u);
-			Ui.Shadowed(new Rect(r.x + 24 * u, r.y, r.width, r.height), "?   RANDOM SELECT", 30 * u, Theme.RowText, TextAnchor.MiddleLeft, true);
 		}
 
 		void SongRow(Rect r, Entry e, bool on, float u)
@@ -610,16 +636,11 @@ namespace Ugcc
 		void DrawCard(Rect c, float u, float t)
 		{
 			Song s = Selected;
-			bool random = sel >= 0 && sel < entries.Count && entries[sel].Kind == 2;
 			bool folder = sel >= 0 && sel < entries.Count && entries[sel].Kind == 1;
 			// the orange card
 			Ui.HGrad(new Rect(c.x - 6 * u, c.y - 6 * u, c.width + 12 * u, c.height + 12 * u), Theme.A(Theme.CardFrame, 0.25f), Theme.A(Theme.CardTop, 0.1f));
 			Ui.VGrad(c, Theme.CardTop, Theme.CardBottom);
 			Ui.Frame(c, Theme.CardFrame, 3f * u);
-			if (random) {
-				Ui.Shadowed(c, "?  RANDOM", 70 * u, Theme.RowText, TextAnchor.MiddleCenter, true);
-				return;
-			}
 			if (folder) {
 				Entry e = entries[sel];
 				Ui.Shadowed(new Rect(c.x, c.y, c.width, c.height * 0.5f), e.Folder, 56 * u, Theme.RowText, TextAnchor.LowerCenter, true);

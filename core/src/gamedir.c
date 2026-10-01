@@ -66,6 +66,27 @@ static char* rd_str(Rd* r)
 	return s;
 }
 
+/* a string in place (not copied): its bytes and length */
+static const u8* rd_view(Rd* r, u32* len)
+{
+	const u8* s;
+	*len = rd_u8(r);
+	if (r->bad || r->p + *len > r->n) { r->bad = true; *len = 0; return NULL; }
+	s = r->b + r->p;
+	r->p += *len;
+	return s;
+}
+
+/* a string of at most `max` printable ASCII bytes with no spaces (a file name, a suffix) */
+static bool rd_name(Rd* r, u32 max)
+{
+	u32 n, i;
+	const u8* s = rd_view(r, &n);
+	if (r->bad || n > max) return false;
+	for (i = 0; i < n; i++) if (s[i] <= ' ' || s[i] > '~') return false;
+	return true;
+}
+
 /* skip a string; true if it is empty or a short decimal ("13.2") */
 static bool rd_skip_num(Rd* r)
 {
@@ -105,29 +126,93 @@ static char* find_file(const GameDir* g, const u32* order, u32 n, const char* re
 	return NULL;
 }
 
-/* ---- the arcade (GC1EX) ---------------------------------------------------------------------
+/* ---- the arcade (GC1EX .. GC4MAX) -------------------------------------------------------------
  *
- * boot/stage_param.dat, measured on GC1EX (tools/import_gc1ex.py):
- *     u16 count (256)
- *     count x { u32 id; str title, short, artist, sort; u8 genre; str duration;
- *               u8 level[4]; str bpm; u8 vol[5]; u32 u0, preview_start_ms,
- *               preview_end_ms; u8 u1[2]; str bgm; str bgm_alt[3]; str variant;
- *               str chart[4]; str region; u32 u2; u8 u3[3] }
- *     (u1[0] is the song's effect skin, as Wai Wai Party's StageParam+0xe4)
- *     142 bytes of trailer
- * RANDOM entries have no BGM and no charts.
+ * boot/stage_param.dat, measured on GC1EX (tools/import_gc1ex.py) and GC4MAX:
+ *     u16 count (GC1EX 256, GC4MAX 809)
+ *     count x { u32 id; str title, short, artist; [str source]; str sort; u8 genre;
+ *               str duration; u8 level[4]; str bpm; u8 vol[V]; u32 u0,
+ *               preview_start_ms, preview_end_ms; u8 u1[2]; str bgm; str mid[M];
+ *               str chart[4]; str region; u8 tail[T] }
+ *     a trailer (GC1EX 142 bytes, GC4MAX 2554)
+ *   GC1EX:  no source, V 5, M 4, T 7.  GC4MAX: source ("from <game>"), V 8, M 8, T 8.
+ *   The last four of mid[] are the hit track's suffix for EASY NORMAL HARD EXTRA (_e, _hn,
+ *   _x ...; GC4MAX's first four are always empty).  u1[0] is the song's effect skin, as Wai
+ *   Wai Party's StageParam+0xe4.  Levels run 1..10 on GC1EX, 1..15 on GC4MAX.
+ * The versions in between are not measured: their layout is found by trying the field counts
+ * until every record reads as a song (arc_fits).  RANDOM entries have no BGM and no charts;
+ * GC4MAX's unused slots are titled "-".
  */
+typedef struct { u32 source, nvol, nmid, ntail; } ArcLayout;
+
+/* whether every record of the list reads sensibly with this layout: the durations "m:ss", the
+ * levels small, the file names and suffixes plain ASCII */
+static bool arc_fits(const u8* b, size_t n, ArcLayout L)
+{
+	Rd r;
+	u32 count, i, k, len, ps;
+	const u8* s;
+	r.b = b;
+	r.n = n;
+	r.p = 0;
+	r.bad = false;
+	count = rd_u16(&r);
+	if (count == 0 || count > 20000) return false;
+	for (i = 0; i < count; i++) {
+		rd_u32(&r);
+		for (k = 0; k < 4 + L.source; k++) rd_view(&r, &len);                     /* title, short, artist, [source], sort */
+		if (rd_u8(&r) > 64) return false;                                          /* genre */
+		s = rd_view(&r, &len);
+		if (r.bad || len > 8) return false;
+		for (k = 0; k < len; k++) if (!(s[k] == ':' || (s[k] >= '0' && s[k] <= '9'))) return false;
+		if (len && !memchr(s, ':', len)) return false;
+		for (k = 0; k < 4; k++) if (rd_u8(&r) > 40) return false;                  /* level */
+		rd_view(&r, &len);                                                         /* bpm ("90-180" ...): any */
+		for (k = 0; k < L.nvol; k++) rd_u8(&r);
+		rd_u32(&r);
+		ps = rd_u32(&r);
+		if (ps > 3600000u || rd_u32(&r) > 3600000u) return false;                 /* the preview's times */
+		rd_u8(&r);
+		rd_u8(&r);
+		if (!rd_name(&r, 96)) return false;                                        /* bgm */
+		for (k = 0; k < L.nmid; k++) if (!rd_name(&r, 12)) return false;           /* the tracks' suffixes */
+		for (k = 0; k < 4; k++) if (!rd_name(&r, 96)) return false;                /* charts */
+		if (!rd_name(&r, 12)) return false;                                        /* region */
+		for (k = 0; k < L.ntail; k++) rd_u8(&r);
+		if (r.bad) return false;
+	}
+	return true;
+}
+
+/* the layout of this list: GC1EX's or GC4MAX's, else the first that reads every record */
+static bool arc_layout(const u8* b, size_t n, ArcLayout* out)
+{
+	static const ArcLayout known[] = { { 0, 5, 4, 7 }, { 1, 8, 8, 8 } };
+	ArcLayout L;
+	u32 i;
+	for (i = 0; i < sizeof known / sizeof known[0]; i++)
+		if (arc_fits(b, n, known[i])) { *out = known[i]; return true; }
+	for (L.source = 0; L.source <= 1; L.source++)
+		for (L.nmid = 4; L.nmid <= 10; L.nmid++)
+			for (L.nvol = 4; L.nvol <= 10; L.nvol++)
+				for (L.ntail = 4; L.ntail <= 12; L.ntail++)
+					if (arc_fits(b, n, L)) { *out = L; return true; }
+	return false;
+}
+
 static const char* arcade_read(GameDir* g)
 {
 	char path[1200], rel[512];
 	size_t n = 0;
 	u8* b;
 	Rd r;
+	ArcLayout L;
 	u32 count, i, k, order = 0;
 
 	if (!u_join(path, sizeof path, g->roots[0], "boot/stage_param.dat")) return "path too long";
 	b = u_read_all(path, &n, GD_MAX_LIST);
 	if (!b) return "cannot read boot/stage_param.dat";
+	if (!arc_layout(b, n, &L)) { free(b); return "boot/stage_param.dat: not a song list this reader knows (a GROOVE COASTER version not seen yet)"; }
 	r.b = b;
 	r.n = n;
 	r.p = 0;
@@ -146,27 +231,25 @@ static const char* arcade_read(GameDir* g)
 		s->text[GD_TEXT_TITLE] = rd_str(&r);
 		s->text[GD_TEXT_SHORT] = shrt = rd_str(&r);
 		s->text[GD_TEXT_ARTIST] = rd_str(&r);
+		if (L.source) free(rd_str(&r));                   /* the source: "from <game>" */
 		s->text[GD_TEXT_SORT] = rd_str(&r);
 		s->genre = rd_u8(&r);
 		s->text[GD_TEXT_DURATION] = rd_str(&r);
 		for (k = 0; k < 4; k++) s->level[k] = rd_u8(&r);
 		s->text[GD_TEXT_BPM] = rd_str(&r);
-		for (k = 0; k < 5; k++) rd_u8(&r);                /* vol[5] */
+		for (k = 0; k < L.nvol; k++) rd_u8(&r);           /* vol[] */
 		rd_u32(&r);                                       /* u0 */
 		s->preview_start_ms = rd_u32(&r);
 		s->preview_end_ms = rd_u32(&r);
 		s->fx_skin = rd_u8(&r);                           /* the effect skin, 1..12 (Play merrily 1 = BASIC) */
 		rd_u8(&r);
 		bgm = rd_str(&r);
-		for (k = 0; k < 3; k++) alt[k] = rd_str(&r);       /* bgm_alt[3]: the hit track suffix of EASY NORMAL HARD */
-		alt[3] = rd_str(&r);                              /* variant: EXTRA's */
+		for (k = 0; k + 4 < L.nmid; k++) free(rd_str(&r));
+		for (k = 0; k < 4; k++) alt[k] = rd_str(&r);       /* the hit track's suffix of EASY NORMAL HARD EXTRA */
 		for (k = 0; k < 4; k++) chart[k] = rd_str(&r);
 		free(rd_str(&r));                                 /* region */
-		rd_u32(&r);
-		rd_u8(&r);
-		rd_u8(&r);
-		rd_u8(&r);
-		listed = bgm[0] != 0;
+		for (k = 0; k < L.ntail; k++) rd_u8(&r);
+		listed = bgm[0] != 0 && strcmp(s->text[GD_TEXT_TITLE], "-") != 0;   /* GC4MAX's unused slots: "-" */
 		s->cam_dist_scale = 1.0f;                         /* the arcade frame is the native 9:16 one */
 
 		if (bgm[0]) {
@@ -208,10 +291,10 @@ static const char* arcade_read(GameDir* g)
 			free(chart[k]);
 		}
 		song_fill_empty(s);
-		if (s->text[GD_TEXT_MUSIC_PATH][0] && any) {
+		if (listed && s->text[GD_TEXT_MUSIC_PATH][0] && any) {
 			g->count++;
 		} else {
-			if (listed || any) g->skipped++;               /* RANDOM entries and anything whose files are missing */
+			if (listed) g->skipped++;                      /* anything whose files are missing (RANDOM entries and unused slots are not songs) */
 			song_free(s);
 		}
 	}

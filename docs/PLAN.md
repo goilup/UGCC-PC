@@ -309,6 +309,18 @@ others.
     held. The holds' built-in sound is a pitchless hiss (as Wai Wai Party's
     hold sound, band-limited noise), not a chord that could clash with the
     song.
+  * **The later arcade versions** (GC4MAX measured: 710 songs, 2,272 charts,
+    levels to 15): the song list's records grew in four places (a source
+    line, eight volumes, eight track suffixes, a longer tail; core
+    gamedir.c), so the reader tries GC1EX's and GC4MAX's layouts and, for
+    the versions between, the field counts until every record reads; the
+    unused slots (titled "-") are left out; the genres numbered the later
+    way (MUSIC GAME at 3, TOUHOU at 7: the song list's RANDOM entries name
+    them). The play's top band: no rule under the name (GC1EX's), the chart
+    (HARD, AUTO) on the PLAYER row so a long title has the width, and a
+    title too long for it shrinks to fit.
+  * **RANDOM** is the arcade's gacha, not a sort: the tab (or R, pad X)
+    draws a song from those listed and goes straight on to SELECT MODE.
   * **SELECT MUSIC**: folders start closed, one open at a time; Esc / B
     closes the one you are in; Shift+up / down (Q E, LT RT) jump folder to
     folder; each row's squares show the charts' levels in their colours.

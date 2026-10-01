@@ -109,6 +109,7 @@ namespace Ugcc
 		readonly HashSet<string> atShot = new HashSet<string>();
 		readonly List<double> atShotAt = new List<double>();   // -shotat: song seconds to shoot
 		bool atSynth;                                          // -synth: UGCC's hit sounds
+		bool atRandom;                                         // -random: SELECT MUSIC's RANDOM instead of -song's pick
 		string atSkin, atExportSkin;                           // -skin, -exportskin
 		int atStep, atFrame;
 		double atPauseUntil = -1;
@@ -134,6 +135,7 @@ namespace Ugcc
 				else if (a == "-shots") atShots = next;
 				else if (a == "-aspect") atAspect = next.ToLowerInvariant();
 				else if (a == "-synth") atSynth = true;
+				else if (a == "-random") atRandom = true;
 				else if (a == "-skin") atSkin = next;
 				else if (a == "-exportskin") atExportSkin = next;
 				else if (a == "-effects") st.hitEffects = next == "skin" ? 1 : next == "none" ? 2 : 0;
@@ -1055,7 +1057,10 @@ namespace Ugcc
 					if (atFrame == 62) select.Set(SongSelect.Sort.Genre, "");
 					if (atFrame == 63) select.OpenSongFolder();
 					if (atFrame == 68) Shot("00d_genre.png");
-					if (atFrame == 70) select.Decide(game.Songs[sel], Slot);
+					if (atFrame == 70) {
+						if (atRandom) select.PickRandom();                // RANDOM, as the button: a song drawn and on to SELECT MODE
+						else select.Decide(game.Songs[sel], Slot);
+					}
 				} else if (state == State.Mode) {
 					if (atFrame == 90) Shot("01_mode.png");
 					if (atFrame == 92) mode.ShowTab(1);

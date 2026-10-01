@@ -1,7 +1,7 @@
 // Hud.cs -- the play screen's overlay in the arcade's layout (its 720 x 1280
 // portrait frame, measured on a GROOVE COASTER arcade capture):
-//   the top band   PLAYER and name, then the title (centre) with the chart
-//                  (right), SCORE right-aligned, the GROOVE gauge across
+//   the top band   PLAYER and name with the chart (right), then the title
+//                  (centre), SCORE right-aligned, the GROOVE gauge across
 //   30 % down      the judgement word in LED letters at a fixed place on the
 //                  right, the CHAIN under it
 //   48 % down      FEVER (CHAIN x2) / TRANCE (CHAIN x4) as the chain's
@@ -70,6 +70,16 @@ namespace Ugcc
 			GUI.color = c;
 			GUI.Label(r, s, text);
 			GUI.color = o;
+		}
+
+		/// <summary>The font size (at most `size`) at which `s` fits in `width`.</summary>
+		static int Fit(string s, int size, float width)
+		{
+			Init();
+			text.fontSize = Mathf.Max(6, size);
+			text.fontStyle = FontStyle.Normal;
+			float w = text.CalcSize(new GUIContent(s)).x;
+			return w > width ? Mathf.Max(6, (int)(size * width / w)) : size;
 		}
 
 		public static string Score(float v)
@@ -190,10 +200,11 @@ namespace Ugcc
 
 			// ---- the top band ----
 			DotFont.Draw(X(b.x + 250 * u), Y(b.y + 44 * u), 14 * u, "PLAYER", dim, DotFont.Style.Dots, A(TextAnchor.MiddleLeft));
-			Text(R(new Rect(b.x + 262 * u, b.y + 52 * u, 300 * u, 26 * u)), player, (int)(22 * u), fg, A(TextAnchor.MiddleLeft), FontStyle.Normal, 1f);
-			Box(R(new Rect(b.x, b.y + 80 * u, b.width, Mathf.Max(1f, u))), Theme.A(fg, 0.35f));
-			Text(R(new Rect(b.x + 150 * u, b.y + 80 * u, b.width - 300 * u, 34 * u)), title, (int)(28 * u), fg, TextAnchor.MiddleCenter, FontStyle.Normal, 1.5f);
-			DotFont.Draw(X(b.xMax - 18 * u), Y(b.y + 97 * u), 20 * u, chart, chartColor, DotFont.Style.Dots, A(TextAnchor.MiddleRight));
+			Text(R(new Rect(b.x + 262 * u, b.y + 52 * u, 255 * u, 26 * u)), player, (int)(22 * u), fg, A(TextAnchor.MiddleLeft), FontStyle.Normal, 1f);
+			// the chart (HARD, AUTO) on the PLAYER row's right, above the title, so a long title has the
+			// width (GC1EX's rule under the name, a thing of that version, is left out)
+			DotFont.Draw(X(b.xMax - 18 * u), Y(b.y + 60 * u), 20 * u, chart, chartColor, DotFont.Style.Dots, A(TextAnchor.MiddleRight));
+			Text(R(new Rect(b.x + 24 * u, b.y + 80 * u, b.width - 48 * u, 34 * u)), title, Fit(title, (int)(28 * u), b.width - 48 * u), fg, TextAnchor.MiddleCenter, FontStyle.Normal, 1.5f);
 			if (info) {
 				DotFont.Draw(X(b.xMax - 32 * u), Y(b.y + 131 * u), 17 * u, "SCORE:" + Score(ps.Score), fg, DotFont.Style.Dots, A(TextAnchor.MiddleRight));
 				DotFont.Draw(X(b.x + 30 * u), Y(b.y + 153 * u), 17 * u, "GROOVE", fg, DotFont.Style.Dots, A(TextAnchor.MiddleLeft));

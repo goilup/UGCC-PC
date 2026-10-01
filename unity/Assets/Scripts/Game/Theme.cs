@@ -102,9 +102,8 @@ namespace Ugcc
 		[Key("Menu", "a folder header, right end")] public static Color FolderRight = C(0.75f, 0.9f, 1f, 0.35f);
 		[Key("Menu", "a folder's name")] public static Color FolderText = C(1f, 1f, 1f);
 		[Key("Menu", "its rim")] public static Color FolderTextRim = C(0.2f, 0.45f, 0.75f, 0.8f);
-		[Key("Menu", "the RANDOM row, left end")] public static Color RandomLeft = C(0.7f, 0.45f, 0.95f);
-		[Key("Menu", "the RANDOM row, right end")] public static Color RandomRight = C(0.95f, 0.75f, 1f);
-		[Key("Menu", "the RANDOM row's frame")] public static Color RandomFrame = C(0.55f, 0.3f, 0.8f);
+		[Key("Menu", "the RANDOM button (the sort tabs' last), top")] public static Color RandomLeft = C(0.7f, 0.45f, 0.95f);
+		[Key("Menu", "the RANDOM button, bottom")] public static Color RandomRight = C(0.95f, 0.75f, 1f);
 		[Key("Menu", "the favourite star")] public static Color Favourite = C(1f, 0.85f, 0.1f);
 		[Key("Menu", "the song's card, top")] public static Color CardTop = C(1f, 0.72f, 0.3f, 0.96f);
 		[Key("Menu", "the song's card, bottom")] public static Color CardBottom = C(1f, 0.88f, 0.55f, 0.96f);
