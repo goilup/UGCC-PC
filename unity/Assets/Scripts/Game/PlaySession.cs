@@ -52,6 +52,8 @@ namespace Ugcc
 		/// <summary>A judge time (the core's ms) to the drawn timeline.</summary>
 		public int JudgeToDrawMs { get { return VisualLeadMs - JudgeOffsetMs; } }
 		int judgeNowMs;                    // the frame's judge time
+		int lastJudgeMs = int.MinValue / 2;   // the last judgement's (the free taps keep quiet 200 ms after it)
+		byte heldWas0, heldWas1;
 		public Shown Judge = new Shown { Born = double.NaN };
 		public Shown Timing = new Shown { Born = double.NaN };
 		public Shown Adlib = new Shown { Born = double.NaN };
@@ -129,7 +131,7 @@ namespace Ugcc
 			source.clip = clip;
 			source.volume = st.musicVolume;
 			source.loop = false;
-			Hits = new HitSounds(host, game, song, slot, st.hitVolume, st.hitSounds == 1, st.seSet, Notes, Duals, endMs, Chart.BpmAt, Mods.AutoSe, Mods.AutoAdlibSe);
+			Hits = new HitSounds(host, game, song, slot, st.hitVolume, (HitSounds.Mode)Mathf.Clamp(st.hitSounds, 0, 2), st.seSet, Notes, Duals, endMs, Chart.BpmAt, Mods.AutoSe, Mods.AutoAdlibSe);
 			Clock.LatencySeconds = SongClock.DeviceLatency() + st.audioOffsetMs / 1000.0;
 			Clock.Begin(source, LeadSeconds);
 			Hits.Schedule(Clock.StartDsp, 0.0);
@@ -162,7 +164,17 @@ namespace Ugcc
 					PlayInput.Change ch = input.Changes[i];
 					int t = (int)Math.Floor(Clock.SongSecondsAt(ch.Real) * 1000.0) + JudgeOffsetMs;
 					CoreInput ci = Flip(ch.State);
+					bool left = ci.Held0 != 0 && heldWas0 == 0, right = ci.Held1 != 0 && heldWas1 == 0;
+					heldWas0 = ci.Held0;
+					heldWas1 = ci.Held1;
 					Native.ugcc_play_update(t, ref ci);
+					if (left || right) {
+						// a press: did a mark take it (judged by it, or one still open for it)?  If not, a free tap
+						int judged = DrainEvents(t);
+						PlayState now;
+						Native.ugcc_play_state(out now);
+						Hits.OnPress(left, right, t, judged > 0 || now.Open > 0, lastJudgeMs);
+					}
 				}
 				input.Changes.Clear();
 				CoreInput cur = Flip(input.State);
@@ -170,7 +182,7 @@ namespace Ugcc
 			} else {
 				Native.ugcc_play_update(judgeNowMs, IntPtr.Zero);
 			}
-			DrainEvents();
+			DrainEvents(judgeNowMs);
 			Native.ugcc_play_state(out State);
 			Hits.Tick(judgeNowMs - JudgeOffsetMs);                     // the chart's own sounds: with the music
 			Hits.OnState(State, dt);
@@ -201,9 +213,11 @@ namespace Ugcc
 			if (NowMs > endMs + 1500 || (NowMs > endMs && !source.isPlaying)) Finish();
 		}
 
-		void DrainEvents()
+		/// <summary>The core's judgement events up to judge time `t`: the sounds, the HUD's words.  Returns
+		/// how many were judgements of a mark (not hold ticks).</summary>
+		int DrainEvents(int t)
 		{
-			int n;
+			int n, judged = 0;
 			while ((n = Native.ugcc_play_events(events, events.Length)) > 0) {
 				for (int i = 0; i < n; i++) {
 					CoreEvent e = events[i];
@@ -211,6 +225,8 @@ namespace Ugcc
 					Note note = Notes[e.Note];
 					Hits.OnEvent(e, note, note.Dual >= 0);
 					if (e.Kind == 1) continue;                                          // hold ticks
+					lastJudgeMs = t;
+					if (e.Kind == 0) judged++;
 					bool miss = e.Result == Judgement.Miss || e.Kind == 2;
 					if (e.Adlib != 0 && miss) continue;                                 // an AD-LIB let pass: nothing to show
 					Judge.Born = NowSeconds;                                            // an AD-LIB hit's grade too: AD-LIB is its own field
@@ -224,6 +240,7 @@ namespace Ugcc
 					}
 				}
 			}
+			return judged;
 		}
 
 		/// <summary>The stick as the judge sees it under MIRROR / REVERSE: the picture is flipped, so the
@@ -288,7 +305,7 @@ namespace Ugcc
 		{
 			if (Finished) return;
 			Native.ugcc_play_finish(judgeNowMs, out Result);
-			DrainEvents();
+			DrainEvents(judgeNowMs);
 			Finished = true;
 			source.Stop();
 			Hits.Stop();

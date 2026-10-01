@@ -341,6 +341,14 @@ others.
     Gamepads polled at 1000 Hz (60 Hz stamped presses up to 16 ms late).
   * **Previews with the hit track**: the arcade's songs come in two tracks
     and the _SHOT one carries parts of the song; the preview mixes it in.
+  * **Hit sounds as the arcade has them**: the song's hit track (_SHOT)
+    always plays, muted by a miss; over it the arcade's tap sets
+    (ArcadeSets.cs: GC4MAX's boot/se.dat, 25 sets of {ad-lib, right tap,
+    left tap}; GC1EX's one) -- the ad-lib's sound and a free tap (a press
+    no mark took, quiet 200 ms after a judgement and after a MISS until the
+    next hit: FreeTapDisableTimeAfterMark / AfterMissMark, as Wai Wai Party,
+    whose LTAP / RTAP free taps now sound too) -- or UGCC's sounds as a
+    second track, or none. `-mash` plays with a virtual pad tapping.
   * **Button prompts** (Prompts.cs): every hint line shows keycaps or the
     pad's own buttons (Xbox / PlayStation / Nintendo), whichever was used
     last; long lines wrap. A click on a menu no longer reaches the screen

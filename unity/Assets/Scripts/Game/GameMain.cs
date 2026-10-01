@@ -25,6 +25,7 @@ using System.IO;
 using System.Text;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using Ugcc.Core;
 using CoreCamera = Ugcc.Core.Camera;
 
@@ -111,6 +112,10 @@ namespace Ugcc
 		bool atSynth;                                          // -synth: UGCC's hit sounds
 		bool atRandom;                                         // -random: SELECT MUSIC's RANDOM instead of -song's pick
 		InputSelfTest inputTest;                               // -inputtest: the controls checked on a virtual pad first
+		bool atMash;                                           // -mash: no autoplay, a virtual pad tapping both sides through the play
+		Gamepad mashPad;
+		double mashNext;
+		int mashStep;
 		string atSkin, atExportSkin;                           // -skin, -exportskin
 		int atStep, atFrame;
 		double atPauseUntil = -1;
@@ -140,6 +145,9 @@ namespace Ugcc
 				else if (a == "-random") atRandom = true;
 				else if (a == "-inputtest") inputTest = new InputSelfTest();
 				else if (a == "-padicons") Prompts.ForcePad = true;
+				else if (a == "-hitsounds") int.TryParse(next, out st.hitSounds);
+				else if (a == "-seset") int.TryParse(next, out st.seSet);
+				else if (a == "-mash") atMash = true;
 				else if (a == "-skin") atSkin = next;
 				else if (a == "-exportskin") atExportSkin = next;
 				else if (a == "-effects") st.hitEffects = next == "skin" ? 1 : next == "none" ? 2 : 0;
@@ -335,7 +343,7 @@ namespace Ugcc
 
 		void BeginPlay()
 		{
-			StartPlay(pendingSong, pendingSlot, st.autoplay || autotest);
+			StartPlay(pendingSong, pendingSlot, st.autoplay || (autotest && !atMash));
 			if (play == null) GoSelect();
 		}
 
@@ -397,6 +405,16 @@ namespace Ugcc
 
 		ControlsPage controlsPage;
 
+		/// <summary>The options' hit sounds: over the arcade's hit track, the game's own set, the skin's, none.</summary>
+		string HitSoundsLabel()
+		{
+			if (st.hitSounds == 1) return "the skin's (" + Skin.Current.Name + ")";
+			if (st.hitSounds == 2) return game != null && game.Info.Kind != GameKind.WaiWaiParty ? "none (the hit track only)" : "none";
+			List<ArcadeSets.Set> sets = ArcadeSets.Of(game);
+			if (sets.Count > 0) return "the arcade's tap set: " + sets[Mathf.Clamp(st.seSet, 0, sets.Count - 1)].Name;
+			return st.seSet >= 1 && st.seSet <= HitSounds.SetNames.Length ? "the game's set: " + HitSounds.SetNames[st.seSet - 1] : "the game's own";
+		}
+
 		static string Pct(float v) { return Mathf.RoundToInt(v * 100f) + "%"; }
 		static float Step(float v, int d) { return Mathf.Clamp01(Mathf.Round((v + d * 0.05f) * 20f) / 20f); }
 
@@ -410,7 +428,7 @@ namespace Ugcc
 				m.Items.Add(MenuRow.Choice("Master volume", () => Pct(st.masterVolume), d => { st.masterVolume = Step(st.masterVolume, d); ApplyVolume(); }));
 				m.Items.Add(MenuRow.Choice("Music volume", () => Pct(st.musicVolume), d => { st.musicVolume = Step(st.musicVolume, d); ApplyVolume(); }));
 				m.Items.Add(MenuRow.Choice("Hit sound volume", () => Pct(st.hitVolume), d => { st.hitVolume = Step(st.hitVolume, d); ApplyVolume(); }));
-				m.Items.Add(MenuRow.Choice("Hit sounds", () => st.hitSounds == 1 ? "the skin's (" + Skin.Current.Name + ")" : "the game's own", d => st.hitSounds = 1 - st.hitSounds));
+				m.Items.Add(MenuRow.Choice("Hit sounds", HitSoundsLabel, d => st.hitSounds = ((st.hitSounds + d) % 3 + 3) % 3));
 				m.Items.Add(MenuRow.Choice("Audio offset", () => st.audioOffsetMs + " ms  (+ = the music is heard later)",
 					d => st.audioOffsetMs = Mathf.Clamp(st.audioOffsetMs + d, -500, 500)));
 				m.Items.Add(MenuRow.Choice("Judge offset", () => st.judgeOffsetMs + " ms  (+ = presses judged later)",
@@ -784,6 +802,7 @@ namespace Ugcc
 			if (autotest) {
 				Log(string.Format("stopped at {0:F2} s after {1} frames ({2:F0} fps mean)", play.NowSeconds, play.Frames,
 					play.Frames / Math.Max(0.001, play.NowSeconds + PlaySession.LeadSeconds)));
+				if (atMash) Log(string.Format("mash: {0} presses, {1} free taps sounded", mashStep / 2, play.Hits.FreeTaps));
 				LogDrift();
 			}
 			if (showResults) {
@@ -1033,7 +1052,7 @@ namespace Ugcc
 			else if (atAspect == "free") st.aspect = AspectMode.Free;
 			else if (atAspect == "square" || atAspect == "1:1") st.aspect = AspectMode.Square;
 			ApplyFrameRate();
-			st.autoplay = true;
+			st.autoplay = !atMash;
 			if (atSynth) st.hitSounds = 1;
 			st.howToPlay = true;
 			SetState(State.Title);
@@ -1078,8 +1097,10 @@ namespace Ugcc
 					if (atFrame == 90) Shot("01_mode.png");
 					if (atFrame == 92) mode.ShowTab(1);
 					if (atFrame == 96) Shot("01b_item.png");
-					if (atFrame == 98) mode.ShowTab(0);
-					if (atFrame == 100) mode.Start(mode.Slot);
+					if (atFrame == 97) mode.ShowTab(3);
+					if (atFrame == 100) Shot("01c_sound.png");
+					if (atFrame == 102) mode.ShowTab(0);
+					if (atFrame == 104) mode.Start(mode.Slot);
 				} else if (state == State.Groove) {
 					if (StateTime >= 0.6f && !atShot.Contains("groove")) { atShot.Add("groove"); Shot("02_groove.png"); }
 				} else if (state == State.HowTo) {
@@ -1087,7 +1108,7 @@ namespace Ugcc
 					if (StateTime >= 2.0f) BeginPlay();
 				} else if (state == State.Play && play != null) {
 					Log(string.Format("play {0} ({1}) {2}: {3} notes, end {4} ms; hit sounds: {5}", lastSong.Title, lastSong.Short, ChartName(lastSlot),
-						play.Notes.Length, play.Chart.Info.EndMs, play.Hits.Synth ? "UGCC synthesized" : play.Hits.HasTrack ? "the hit track" : play.Hits.HasSet ? "sound set " + lastSong.Info.SeSet : "none"));
+						play.Notes.Length, play.Chart.Info.EndMs, play.Hits.Label));
 					Log(stage != null ? string.Format("stage: {0} objects, {1} of {2} model slots read", stage.Info.ObjectCount, stage.Info.ModelsLoaded, stage.Info.ModelCount) : "stage: " + stageNote);
 					if (atSynth && play.Hits.TrackClip != null) SaveWav(play.Hits.TrackClip, Path.Combine(atShots, "synth_track.wav"));
 					if (stageR != null) Log(string.Format("stage effects: {0} spawner records, {1} particles planned", stage.Spawners().Length, stageR.ParticlesPlanned));
@@ -1116,6 +1137,17 @@ namespace Ugcc
 				if (!double.IsNaN(play.Done.Born) && play.NowSeconds - play.Done.Born > 0.8 && !atShot.Contains("done")) { atShot.Add("done"); Shot("85_end.png"); }
 				for (int k = 0; k < atShotAt.Count; k++)
 					if (play.NowSeconds >= atShotAt[k] && !atShot.Contains("at" + k)) { atShot.Add("at" + k); Shot(string.Format("30_at_{0:000.00}s.png", atShotAt[k])); Log(string.Format("  shot at {0:F3} s: screen effect kind {1}, particles {2}, hit effect sprites {3}; last judgement {4} at {5:F3} s", play.NowSeconds, stageR != null ? stageR.FxKind : 0, stageR != null ? stageR.ParticlesDrawn : 0, field.Effects != null ? field.Effects.Drawn : 0, play.Judge.Result, play.Judge.Born)); break; }
+				// -mash: a virtual pad pressing a side every 120 ms (left, right in turn), each press held 40 ms
+				if (atMash && !play.Paused) {
+					if (mashPad == null) { mashPad = InputSystem.AddDevice<Gamepad>("UGCC mash pad"); mashNext = real + 0.5; }
+					if (real >= mashNext) {
+						GamepadState gs = new GamepadState();
+						if (mashStep % 2 == 0) gs = gs.WithButton(mashStep % 4 == 0 ? GamepadButton.LeftShoulder : GamepadButton.East, true);
+						InputSystem.QueueStateEvent(mashPad, gs);
+						mashNext = real + (mashStep % 2 == 0 ? 0.04 : 0.08);
+						mashStep++;
+					}
+				}
 				// a pause in the middle: one second, then on
 				if (!atPaused && play.NowSeconds >= Math.Min(12.0, (atSeconds > 0 ? atSeconds : 1e9) * 0.5)) {
 					atPaused = true;

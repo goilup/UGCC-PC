@@ -3,6 +3,12 @@
 //   The arcade: every chart has a hit-sound track (stage/sound/<bgm>[_x]_SHOT.wav)
 //   that plays with the music in step with the marks; a miss mutes it and the
 //   next hit brings it back (the game drops its volume to 0 and restores it).
+//   It always plays.  On top of it the hit sounds the player picks: one of the
+//   arcade's tap sets (ArcadeSets: the ad-lib's sound, and a free tap -- a press
+//   that hits no mark -- per side, quiet for 200 ms after a judgement and after
+//   a MISS until the next hit: FreeTapDisableTimeAfterMark / AfterMissMark),
+//   UGCC's own (the skin's: a track rendered from the chart's marks, muted with
+//   the hit track), or none.
 //
 //   Wai Wai Party: one-shot sounds per judgement from the song's sound set
 //   (sound/se_<set>_<role>.wav.opus, volumes from sound/SEList.csv), chosen by
@@ -31,9 +37,16 @@ namespace Ugcc
 			"dualslide_good", "hold", "slidehold", "scratch", "beat", "adlib", "ltap", "rtap"
 		};
 		const float SustainFade = 0.2f;
+		const int FreeTapQuietMs = 200;                        // FreeTapDisableTimeAfterMark (both games)
 
-		readonly AudioSource track, oneShot, sustain;
-		readonly AudioClip trackClip;
+		/// <summary>The player's choice: the game's own sounds (its set), the skin's (UGCC's), none.</summary>
+		public enum Mode { Game = 0, Skin = 1, None = 2 }
+
+		readonly AudioSource track, track2, oneShot, sustain;
+		readonly AudioClip trackClip, track2Clip;              // the game's hit track; UGCC's rendered one
+		readonly bool taps;                                    // the set has free-tap sounds
+		bool missLatch;                                        // no free tap after a MISS until the next hit
+		string label = "none";
 		readonly AudioClip bellClip;                           // UGCC's sounds: the ad-lib one-shot
 		readonly AudioClip[] se = new AudioClip[(int)Se.Count];
 		readonly float[] seVol = new float[(int)Se.Count];
@@ -46,15 +59,19 @@ namespace Ugcc
 		readonly Note[] autoNotes;
 		int autoNext = -1, autoSusUntil = int.MinValue, autoSusType;
 
-		public bool HasTrack { get { return trackClip != null; } }
+		public bool HasTrack { get { return trackClip != null || track2Clip != null; } }
 		public bool HasSet { get { return se[(int)Se.TapGreat] != null; } }
 		public bool Synth { get; private set; }
 		public AudioClip TrackClip { get { return trackClip; } }
+		/// <summary>(The log) free taps sounded so far.</summary>
+		public int FreeTaps;
+		/// <summary>What is playing, for the log ("the hit track + the set Ver.3 Set").</summary>
+		public string Label { get { return label; } }
 
-		/// <summary>`synth`: UGCC's own sounds (SynthHits) instead of the game's -- a track rendered from
-		/// the chart's marks, played and muted like the arcade's.  `set`: Wai Wai Party's sound set
-		/// 1..8 in place of the song's own (0: the song's).</summary>
-		public HitSounds(GameObject host, Game game, Song song, int slot, float vol, bool synth, int set, Note[] notes, Note[] duals, int endMs, Func<int, int> bpmAt,
+		/// <summary>`mode`: the game's own hit sounds (`set`: Wai Wai Party's 1..8 or 0 the song's own; the
+		/// arcade's tap set by index), UGCC's (SynthHits: a track rendered from the chart's marks, played
+		/// and muted like the arcade's), or none.  The arcade's hit track plays whatever the choice.</summary>
+		public HitSounds(GameObject host, Game game, Song song, int slot, float vol, Mode mode, int set, Note[] notes, Note[] duals, int endMs, Func<int, int> bpmAt,
 		                 bool autoSe = false, bool autoAdlib = false)
 		{
 			volume = vol;
@@ -62,27 +79,55 @@ namespace Ugcc
 			autoAdlib_ = autoAdlib;
 			autoNotes = notes;
 			track = host.AddComponent<AudioSource>();
+			track2 = host.AddComponent<AudioSource>();
 			oneShot = host.AddComponent<AudioSource>();
 			sustain = host.AddComponent<AudioSource>();
-			foreach (AudioSource a in new[] { track, oneShot, sustain }) { a.playOnAwake = false; a.loop = false; }
-			if (synth) {
+			foreach (AudioSource a in new[] { track, track2, oneShot, sustain }) { a.playOnAwake = false; a.loop = false; }
+			List<string> parts = new List<string>();
+			// the arcade's hit track: always (a miss mutes it)
+			string path = song.HitTrack[slot];
+			if (!string.IsNullOrEmpty(path)) {
+				try { trackClip = AudioLoad.Clip(path, "hit track"); } catch (Exception e) { Debug.LogWarning("hit track: " + e.Message); }
+				if (trackClip != null) { track.clip = trackClip; track.volume = volume; parts.Add("the hit track"); }
+			}
+			if (mode == Mode.Skin) {
 				int rate = AudioSettings.outputSampleRate > 0 ? AudioSettings.outputSampleRate : 48000;
-				trackClip = SynthHits.RenderTrack(notes, duals, endMs, rate, bpmAt);
-				track.clip = trackClip;
-				track.volume = volume;
+				track2Clip = SynthHits.RenderTrack(notes, duals, endMs, rate, bpmAt);
+				track2.clip = track2Clip;
+				track2.volume = volume;
 				float[] bell = SynthHits.Get(SynthHits.Voice.Adlib, rate);
 				bellClip = AudioClip.Create("UGCC ad-lib", bell.Length, 1, rate, false);
 				bellClip.SetData(bell, 0);
 				Synth = true;
-				return;
+				parts.Add("UGCC synthesized");
+			} else if (mode == Mode.Game) {
+				List<ArcadeSets.Set> arcade = ArcadeSets.Of(game);
+				if (arcade.Count > 0) {
+					ArcadeSets.Set a = arcade[Mathf.Clamp(set, 0, arcade.Count - 1)];
+					LoadArcadeSet(game, a);
+					parts.Add("the tap set " + a.Name);
+				} else if (game.Info.Kind == GameKind.WaiWaiParty) {
+					int k = set >= 1 && set <= Sets.Length ? set : song.Info.SeSet;
+					if (k >= 1 && k <= Sets.Length) { LoadSet(game, Sets[k - 1]); parts.Add("sound set " + k); }
+				}
 			}
-			string path = song.HitTrack[slot];
-			if (!string.IsNullOrEmpty(path)) {
-				try { trackClip = AudioLoad.Clip(path, "hit track"); } catch (Exception e) { Debug.LogWarning("hit track: " + e.Message); }
-				if (trackClip != null) { track.clip = trackClip; track.volume = volume; }
-			} else {
-				int k = set >= 1 && set <= Sets.Length ? set : song.Info.SeSet;
-				if (k >= 1 && k <= Sets.Length) LoadSet(game, Sets[k - 1]);
+			taps = se[(int)Se.LTap] != null || se[(int)Se.RTap] != null;
+			if (parts.Count > 0) label = string.Join(" + ", parts.ToArray());
+		}
+
+		/// <summary>An arcade tap set: its ad-lib sound and the two free taps (sound/<name>.wav).</summary>
+		void LoadArcadeSet(Game game, ArcadeSets.Set a)
+		{
+			Dictionary<string, float> vols = ReadVolumes(game.Find("sound/SEList.csv"));
+			string[] names = { a.Adlib, a.RTap, a.LTap };
+			Se[] ids = { Se.Adlib, Se.RTap, Se.LTap };
+			for (int i = 0; i < 3; i++) {
+				if (string.IsNullOrEmpty(names[i])) continue;
+				string p = game.Find("sound/" + names[i] + ".wav");
+				if (string.IsNullOrEmpty(p)) continue;
+				try { se[(int)ids[i]] = AudioLoad.Clip(p, names[i]); } catch (Exception e) { Debug.LogWarning("tap sound " + names[i] + ": " + e.Message); }
+				float v;
+				seVol[(int)ids[i]] = vols.TryGetValue(names[i].ToLowerInvariant(), out v) ? v : 0.8f;
 			}
 		}
 
@@ -119,21 +164,28 @@ namespace Ugcc
 		public void SetVolume(float v)
 		{
 			volume = v;
-			track.volume = trackOn ? volume : 0f;
+			track.volume = track2.volume = trackOn ? volume : 0f;
 		}
 
-		/// <summary>Start the hit track with the music (the same dsp instant, the same offset into the song).</summary>
+		/// <summary>Start the hit tracks with the music (the same dsp instant, the same offset into the song).</summary>
 		public void Schedule(double dspStart, double songOffsetSeconds)
 		{
-			if (trackClip == null) return;
-			track.Stop();
-			track.time = (float)Math.Max(0.0, Math.Min(songOffsetSeconds, trackClip.length - 0.01));
-			if (songOffsetSeconds < trackClip.length) track.PlayScheduled(dspStart);
+			Start(track, trackClip, dspStart, songOffsetSeconds);
+			Start(track2, track2Clip, dspStart, songOffsetSeconds);
+		}
+
+		static void Start(AudioSource a, AudioClip c, double dspStart, double songOffsetSeconds)
+		{
+			if (c == null) return;
+			a.Stop();
+			a.time = (float)Math.Max(0.0, Math.Min(songOffsetSeconds, c.length - 0.01));
+			if (songOffsetSeconds < c.length) a.PlayScheduled(dspStart);
 		}
 
 		public void Pause()
 		{
 			if (trackClip != null) track.Pause();
+			if (track2Clip != null) track2.Pause();
 			sustain.Stop();
 			susOn = false;
 			susFadeLeft = -1f;
@@ -142,6 +194,7 @@ namespace Ugcc
 		public void Stop()
 		{
 			track.Stop();
+			track2.Stop();
 			oneShot.Stop();
 			sustain.Stop();
 			susOn = false;
@@ -151,21 +204,26 @@ namespace Ugcc
 		public void OnEvent(CoreEvent e, Note n, bool hasPartner)
 		{
 			bool miss = (e.Kind == 0 && e.Result == Judgement.Miss) || e.Kind == 2;
+			if (e.Kind != 1 && e.Adlib == 0) missLatch = miss;           // the free taps: quiet after a MISS until a hit
 			if (autoSe_) {
 				// the chart plays the marks' sounds (Tick); a player's AD-LIB hit still sounds, unless PERFECT PLAYER plays them all
 				if (!autoAdlib_ && e.Kind == 0 && e.Adlib != 0 && !miss) {
 					if (bellClip != null) oneShot.PlayOneShot(bellClip, volume);
-					else if (HasSet) Play(Se.Adlib);
+					else Play(Se.Adlib);
 				}
 				return;
 			}
 			if (HasTrack) {
 				if (miss && e.Adlib == 0) trackOn = false;                 // a missed ad-lib costs nothing
 				else if (!miss) trackOn = true;
-				track.volume = trackOn ? volume : 0f;
-				if (bellClip != null && e.Kind == 0 && e.Adlib != 0 && !miss) oneShot.PlayOneShot(bellClip, volume);
+				track.volume = track2.volume = trackOn ? volume : 0f;
+			}
+			if (e.Kind == 0 && e.Adlib != 0 && !miss) {                    // the ad-lib's sound: UGCC's bell, the set's
+				if (bellClip != null) oneShot.PlayOneShot(bellClip, volume);
+				else Play(Se.Adlib);
 				return;
 			}
+			if (HasTrack) return;                                          // the marks sound through the track
 			if (!HasSet || e.Kind != 0 || miss) return;
 			Se id;
 			bool good = e.Result == Judgement.Good;
@@ -179,6 +237,17 @@ namespace Ugcc
 				default: return;                                          // sustained marks: OnState
 			}
 			Play(id);
+		}
+
+		/// <summary>A press: a free tap (no mark took it) sounds its side's tap -- not within 200 ms of a
+		/// judgement (`lastJudgeMs`), nor after a MISS until the next hit (both games' rules).</summary>
+		public void OnPress(bool left, bool right, int tMs, bool tookAMark, int lastJudgeMs)
+		{
+			if (!taps || tookAMark || missLatch || autoSe_) return;
+			if (tMs - lastJudgeMs < FreeTapQuietMs) return;
+			if (right) Play(Se.RTap);
+			if (left) Play(Se.LTap);
+			FreeTaps++;
 		}
 
 		void Play(Se id)
@@ -201,7 +270,7 @@ namespace Ugcc
 				if (n.IsAdlib) {
 					if (!autoAdlib_) continue;
 					if (bellClip != null) oneShot.PlayOneShot(bellClip, volume);
-					else if (HasSet) Play(Se.Adlib);
+					else Play(Se.Adlib);
 					continue;
 				}
 				if (HasTrack || !HasSet) continue;
@@ -258,9 +327,11 @@ namespace Ugcc
 		{
 			Stop();
 			UnityEngine.Object.Destroy(track);
+			UnityEngine.Object.Destroy(track2);
 			UnityEngine.Object.Destroy(oneShot);
 			UnityEngine.Object.Destroy(sustain);
 			if (trackClip != null) UnityEngine.Object.Destroy(trackClip);
+			if (track2Clip != null) UnityEngine.Object.Destroy(track2Clip);
 			if (bellClip != null) UnityEngine.Object.Destroy(bellClip);
 			foreach (AudioClip c in se) if (c != null) UnityEngine.Object.Destroy(c);
 		}

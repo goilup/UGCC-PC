@@ -104,7 +104,9 @@ place of UGCC).
 ## Sounds
 
 WAV files (8/16/24/32-bit or float, any rate; stereo is mixed to mono) in
-`sounds/`, used when Options -> Audio -> Hit sounds is set to *the skin's*:
+`sounds/`, used when Options -> Audio -> Hit sounds is set to *the skin's*
+(on the arcade's data they play with the song's own hit track, muted with
+it by a miss):
 
 | file | | file | |
 |---|---|---|---|

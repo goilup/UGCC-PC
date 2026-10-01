@@ -46,10 +46,16 @@ back past the centre). Options -> Controls shows a gamepad and a keyboard
 with what every control does, coloured by its hand; click a control (or
 Enter, then press it) to give it the chosen role or take it off.
 
-Options -> Audio -> "Hit sounds" picks the game's own (the arcade's hit track,
-Wai Wai Party's sound set) or the skin's (UGCC's are synthesized, free to
-ship: a kick, a tom, a tick and a bell modelled on the arcade's tracks,
-rendered per chart and muted by a miss like the arcade's).
+**Hit sounds.** On the arcade's data the song's hit track (its `_SHOT.wav`)
+always plays with the music and is muted by a miss until the next hit, as
+the arcade does it. Over it (SELECT MODE's SOUND tab, or Options -> Audio ->
+"Hit sounds"): one of the arcade's tap sets (GC4MAX's 25 from its
+`boot/se.dat` -- Ver.3 Set, Latin Percussion, DARIUS ...; GC1EX's one):
+the ad-lib's sound, and a tap's when a press hits no mark; or the skin's
+(UGCC's are synthesized, free to ship: a kick, a tom, a tick and a bell
+modelled on the arcade's tracks, rendered per chart and muted with the hit
+track); or none. Wai Wai Party's data plays its sound sets (each song's own,
+or one of the eight), its free taps included, or the skin's, or none.
 
 The hit effects are the chart's own: each mark names the effect it plays
 (most a single burst, some a ring or a line of copies, some none), a miss

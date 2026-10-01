@@ -93,9 +93,22 @@ namespace Ugcc
 				choices.Add(new Choice { Name = "NONE", Note = "no hit effects", Pick = () => st.hitEffects = 2, Chosen = () => st.hitEffects == 2 });
 			} else if (tab == 3) {
 				bool wwp = game.Info.Kind == GameKind.WaiWaiParty;
-				string own = wwp && song.Info.SeSet >= 1 && song.Info.SeSet <= HitSounds.SetNames.Length ? HitSounds.SetNames[song.Info.SeSet - 1] : "";
-				choices.Add(new Choice { Name = "DEFAULT", Note = wwp ? "each song's own" + (own.Length > 0 ? ": " + own : "") : "the song's hit track", Pick = () => { st.hitSounds = 0; st.seSet = 0; },
-				                         Chosen = () => st.hitSounds == 0 && (!wwp || st.seSet <= 0) });
+				List<ArcadeSets.Set> arcade = ArcadeSets.Of(game);
+				if (arcade.Count > 0) {
+					// the arcade: its hit track always plays (muted by a miss); over it one of its tap sets (the
+					// ad-lib's sound and a tap's when a press hits no mark), UGCC's sounds, or none
+					for (int k = 0; k < arcade.Count; k++) {
+						int id = k;
+						if (st.hitSounds == 0 && Mathf.Clamp(st.seSet, 0, arcade.Count - 1) == id) choice = choices.Count;
+						choices.Add(new Choice { Name = arcade[k].Name.ToUpperInvariant(), Note = "the arcade's tap sounds" + (k == 0 ? " (the default)" : ""),
+						                         Pick = () => { st.hitSounds = 0; st.seSet = id; },
+						                         Chosen = () => st.hitSounds == 0 && Mathf.Clamp(st.seSet, 0, arcade.Count - 1) == id });
+					}
+				} else {
+					string own = wwp && song.Info.SeSet >= 1 && song.Info.SeSet <= HitSounds.SetNames.Length ? HitSounds.SetNames[song.Info.SeSet - 1] : "";
+					choices.Add(new Choice { Name = "DEFAULT", Note = wwp ? "each song's own" + (own.Length > 0 ? ": " + own : "") : "the song's hit track", Pick = () => { st.hitSounds = 0; st.seSet = 0; },
+					                         Chosen = () => st.hitSounds == 0 && (!wwp || st.seSet <= 0) });
+				}
 				if (wwp) {
 					for (int k = 1; k <= HitSounds.SetNames.Length; k++) {
 						int id = k;
@@ -105,7 +118,9 @@ namespace Ugcc
 					}
 				}
 				if (st.hitSounds == 1) choice = choices.Count;
-				choices.Add(new Choice { Name = "SKIN", Note = "the skin's: " + Skin.Current.Name, Pick = () => st.hitSounds = 1, Chosen = () => st.hitSounds == 1 });
+				choices.Add(new Choice { Name = "SKIN", Note = "the skin's: " + Skin.Current.Name + (wwp ? "" : ", with the hit track"), Pick = () => st.hitSounds = 1, Chosen = () => st.hitSounds == 1 });
+				if (st.hitSounds == 2) choice = choices.Count;
+				choices.Add(new Choice { Name = "NONE", Note = wwp ? "no hit sounds" : "the hit track only", Pick = () => st.hitSounds = 2, Chosen = () => st.hitSounds == 2 });
 			}
 		}
 
@@ -137,6 +152,9 @@ namespace Ugcc
 			case 2: return st.hitEffects == 2 ? "NONE" : st.hitEffects == 1 ? "SKIN" : st.fxSkin > 0 ? game.FxSkinName(st.fxSkin) : "DEFAULT";
 			default:
 				if (st.hitSounds == 1) return "SKIN";
+				if (st.hitSounds == 2) return "NONE";
+				List<ArcadeSets.Set> arcade = ArcadeSets.Of(game);
+				if (arcade.Count > 0) return arcade[Mathf.Clamp(st.seSet, 0, arcade.Count - 1)].Name.ToUpperInvariant();
 				return st.seSet >= 1 && st.seSet <= HitSounds.SetNames.Length && game.Info.Kind == GameKind.WaiWaiParty ? HitSounds.SetNames[st.seSet - 1] : "DEFAULT";
 			}
 		}
