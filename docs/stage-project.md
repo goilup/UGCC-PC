@@ -54,6 +54,7 @@ note to the nearest millisecond).
 | `tempo` | instead of `bpm`, tempo changes: `[{"beat": 0, "bpm": 150}, {"beat": 64, "bpm": 160}]`, in beat order |
 | `preview` | the stretch the song list plays, in beats |
 | `levels` | the level of each difficulty that has a chart file |
+| `sections` | the song's parts, `[{"beat": 0, "name": "intro"}, ...]` (the editor finds them; the course and camera help uses them) |
 | `end` | the beat the stage ends on (default: the end of the music) |
 | `genre` | the target game's genre number (default 99: UGCC lists it under CUSTOM) |
 | `camera_scale` | Wai Wai Party's per-song camera distance multiplier (1; the games use 1 to 1.4) |
@@ -140,6 +141,39 @@ shipped courses turn under 5 degrees a point).
 
 ## camera.json
 
+The camera is **shots** (what the editor's COURSE & CAMERA tab makes) or,
+for full control, the games' own **keys**.
+
+```json
+{
+	"shots": [
+		{ "beat": 0, "shot": "follow" },
+		{ "beat": 32, "shot": "high", "blend": 2 },
+		{ "beat": 48, "shot": "spin" },
+		{ "beat": 52, "shot": "side_right", "blend": 2, "dist": 24 }
+	]
+}
+```
+
+A shot lasts until the next one. `blend` is beats of turning into the shot
+from the one before (0, the default: a cut). A shot **turns with the course**:
+its yaw is from behind the rider and its target offset points along the
+course, so a follow shot stays behind the rider through every turn and
+spiral (the build puts a key every beat along the course's heading).
+
+| key | meaning |
+|---|---|
+| `shot` | `follow` (the games' default: distance 20, elevation 120), `near`, `far`, `high`, `low`, `top`, `behind`, `side_right`, `side_left`, `front`, `spin` (a follow shot rolling a full turn over its length), `tripod` (the eye left where the shot starts, turning to follow the rider), `fixed` (the whole view left where it starts), `free` (`eye` and `target` given) |
+| `blend` | beats of turning into this shot |
+| `course` | false: yaw and offset in world terms instead (default true; false for `free`) |
+| `dist`, `yaw`, `elev`, `roll`, `offset` | the shot's own numbers instead of its kind's: as for keys below, `yaw` from behind the rider |
+| `spin` | degrees of roll over the shot (the spin shot: 360) |
+| `target`, `eye` | `[x, y, z]` for a free shot |
+
+A project with no camera.json gets one follow shot, turning with the course.
+
+**Keys** instead:
+
 ```json
 {
 	"keys": [
@@ -167,8 +201,8 @@ following the rider, `poses` blends the two cameras' positions.
 | `place` | `follow` (default), `fixed` (frozen at the key's point), `hold` (keep the previous camera), `tripod` (eye fixed, turning to follow), `free`, `free_eye`, `free_target` |
 | `target`, `eye` | `[x, y, z]` for the free places |
 
-The presets' yaw is for a course heading along +z: add the course's heading.
-(The editor's Camera tab will do that, and offer an automatic follow camera.)
+A key's yaw is in world terms: for a course heading along +z; add the
+course's heading (shots do that themselves).
 
 ## stage.json
 
@@ -188,8 +222,40 @@ The presets' yaw is for a course heading along +z: add the course's heading.
 | `background` | keys of the background: `colors` one (flat), two (top, bottom) or four (top-left, top-right, bottom-left, bottom-right); `lerp` blends into the next key (default true); `pulse` pulses with the beat |
 | `fog` | on, its density (0.01 the usual) and colour |
 | `way` | how many beats of the way are drawn ahead, and its colours ahead and passed |
+| `objects` | the scenery (below) |
+| `effects` | screen effects: `{ "beat": 32, "effect": "rays", "color": "#ffffff4c" }`; `effect` off, spokes, bands, spectrum, rings, rays, wheel or arcs, each until the next |
+| `particles` | particle spawners: `{ "beat": 0, "mode": "scatter", "sprite": 3, "every": 0.5, "life": 8, "drift": [0, 0, 0], "size": 120, "color": "#ffffff7f" }`; `mode` off, scatter, grid or circle; `sprite` one of the game's five particle pictures; `every` and `life` in beats |
+| `particle_spread` | how far round the rider the particles are spread |
 
-Scenery (the 3D objects) comes with the editor's Stage tab (step E4).
+**Scenery.** Every object is one of the game's own models, by its name (the
+`model/<name>.tumo` files; nothing is copied, so the stage plays for anyone
+who has the game, and the DLC when it names a DLC model). The names below
+stand for ones picked from the editor's library:
+
+```json
+"objects": [
+	{ "name": "pillars", "model": "<a model>", "at": 0, "every": 2, "until": 31,
+	  "offset": [12, 0, 0], "mirror": true, "pulse": 0.15, "near": [16, 4] },
+	{ "model": "<another model>", "pos": [0, 40, 300], "scatter": 24, "spread": [200, 40, 200], "seed": 3, "spin": 30 }
+]
+```
+
+| key | meaning |
+|---|---|
+| `model` | the game's model |
+| `at` | a beat on the course: the object stands where the rider is then (else `pos`, `[x, y, z]` in the world) |
+| `every`, `until` | a copy every so many beats, to that beat |
+| `offset` | from the rider at that beat: right, up, ahead |
+| `mirror` | also on the other side |
+| `face` | turned to the course's heading (default: on the course) |
+| `scale`, `rotate` | a number or `[x, y, z]`; pitch, yaw, roll in degrees |
+| `color`, `wire`, `hue`, `nofade` | its colour; drawn as lines; the colours cycling on the beat; not faded at the course's end |
+| `show`, `near`, `fade` | visible from, to (beats); visible this many beats before and after its own beat; fading out from, to |
+| `pulse`, `spin`, `bob` | bigger by this much on every beat; degrees a beat about its up axis; up and down this far |
+| `scatter`, `spread`, `seed` | (in the world) this many copies scattered round `pos`, over this much |
+
+The behaviours become the scene's own key channels: the build writes what the
+games read (section 9 of the chart).
 
 ## Building
 
@@ -247,13 +313,57 @@ An **error** stops the build; a **warning** builds anyway.
 | a note less than 1/8 beat after a sustain ends | warning | none of the 403 base charts has one: the hand is still on the button |
 | a sustain across a tempo change | warning | the games count its length at the tempo where it starts |
 | a DUAL SLIDE's arrows within 45 degrees | warning | the judge cannot tell the hands apart |
+| the camera's elevation blending through straight above or below the rider | warning | the picture turns over |
 | a note off the 1:1 view at its time | warning | the shipped charts keep 99.95 % (Wai Wai Party) and 99.45 % (GC1EX) of notes inside it then |
 | no AD-LIB | note | FULL CHAIN needs at least one AD-LIB hit |
 | a key the build does not know | warning | a misspelling |
+| the scene: models over 32 (48), objects over 700 (1,700), keys over 20,000 (47,137) | warning (error) | the shipped stages' envelope (and its ceiling) |
+| a model not in the game (an export) | error | the game has nothing to draw |
+| a model only in a DLC pack (a Wai Wai Party export) | warning | the stage needs that pack |
 
 The view is only held at the note's own time: over the 0.75 s before it, 15 %
 of Wai Wai Party's shipped notes (26 % of GC1EX's) are outside the 1:1 view
 (the camera turns onto them), so that is the games' own style, not a mistake.
+
+## Exporting to the real games
+
+```bash
+build/ugcc_build.exe "examples/First Stage.ugcproj" --export "<the game folder>" --song <id> -o exports/wwp
+```
+
+puts the stage **in place of** one of a game's songs (`--song` lists the ones
+that can be replaced when its id is not one). The editor's EXPORT tab does the
+same, and adds the jacket and the arcade's hit track.
+
+| | Wai Wai Party (Switch) | the arcade (GC1EX, GC4MAX ...) |
+|---|---|---|
+| goes under | `<out>/atmosphere/contents/0100EB500D92E000/romfs/` (Atmosphere's LayeredFS: copy `atmosphere` to the SD card) | `<out>/data/` (copy over the game's data folder) |
+| charts | every chart slot the song has, `_1` (Standard) and `_2` (Active), gzipped, version 10705 | every slot, the game's newest chart version (GC1EX 10501, GC4MAX 10705) |
+| sidecars | `_ext` (the DUAL SLIDE partners), `_clip` (below) | the same, not gzipped |
+| music | Nintendo Opus: 48 kHz stereo, CELT 20 ms frames, 320 bytes CBR, pre-skip 120 -- every shipped BGM's format | `<bgm>_BGM.wav`: PCM16 44.1 kHz stereo |
+| hit track | (none: the game's sound sets) | `<bgm>[suffix]_SHOT.wav` per file the song names, the hit sounds of its chart (the editor renders it) |
+| jacket (optional) | `<asset>_menu.bntx`: 512 x 512 BC7, the English one and the other | `<short>_menu.dds`: the 512 x 256 atlas with the jacket at 160, 48 and 28 pixels; the title and artist pictures it also holds are left blank |
+
+The song's list entry is not changed: the song select keeps its title, artist,
+levels, preview and (Wai Wai Party) camera distance multiplier -- the export
+warns when that multiplier is not the project's `camera_scale`. A difficulty
+the song has and the project lacks gets the project's nearest (a warning).
+A song from a Wai Wai Party DLC pack cannot be replaced: the pack is an archive
+of its own, out of the LayeredFS folder's reach.
+
+**The `_clip` written is empty** (no objects): the game refuses a bitmap whose
+object count is not the chart's and then tests every object's bounds itself --
+what it does for every song with a camera distance over 1, 102 of the 144 base
+songs (the 3DS research: `stage.md` 3.4, `render-stage.md`). A bitmap of our
+own would only save that test, and a frame wrong would hide an object; leaving
+the file out would let the replaced song's own bitmap cull the new scene.
+(Measured on 71 shipped bitmaps: a scene object's row is its visibility window
+cut to a frustum test looser than the 9:16 frame, and objects without a model
+are always 1.)
+
+Not yet: adding a song of its own (a new song list record, new ids: unknown
+how the games treat them), the title pictures, and the confirmation on a
+Switch and a cabinet.
 
 ## The proofs
 
@@ -270,6 +380,20 @@ of Wai Wai Party's shipped notes (26 % of GC1EX's) are outside the 1:1 view
   solver puts them.
 - `build/core_test.exe <Songs>/<song>/<diff>.dat`: autoplays a built chart at
   several frame rates; the example's EASY and HARD are PERFECT.
+- `build/media_write.exe <folder>...`: the export's media writers against the
+  games' own files. Every one of Wai Wai Party's 674 jacket and title-card BNTX
+  files is rewritten byte-identical by the BNTX writer (the Tegra layout undone
+  and redone the same), every one of GC1EX's 560 uncompressed DDS by the DDS
+  writer; BC7 (mode 6) re-encodes them at 43 dB PSNR on average (34 at worst);
+  the Nintendo Opus written from a song's music has the shipped header, 320-byte
+  packets throughout and decodes in time with the source (lag 0); the resampler
+  goes 44.1 -> 48 -> 44.1 kHz at 41 to 64 dB SNR.
+- `build/level_fit.exe <game folder>...`: the level model (core/src/difficulty.c,
+  the editor's suggested level) fitted on each game's Standard charts and their
+  listed levels, and checked by fitting on the songs of even ids and rating the
+  odd ones (and back): within one level of the list for 90 % of Wai Wai Party's
+  2,408 charts, 92 % of GC1EX's 740 and 86 % of GC4MAX's 2,263; off by 0.7, 0.7
+  and 0.8 on average.
 
 ## The example
 

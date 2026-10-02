@@ -849,6 +849,20 @@ const char* stage_load(const char* chart_path, StageFind find, void* ctx, StageS
 	return NULL;
 }
 
+/* One model on its own (the stage editor's library). */
+bool stage_model_read(const char* path, StModel* m)
+{
+	memset(m, 0, sizeof *m);
+	return tumo_read(path, m) && m->ok;
+}
+
+void stage_model_free(StModel* m)
+{
+	if (!m) return;
+	free(m->v); free(m->tri); free(m->line); free(m->edge);
+	memset(m, 0, sizeof *m);
+}
+
 void stage_free(StageScene* sc)
 {
 	u32 i;

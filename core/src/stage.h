@@ -116,6 +116,10 @@ typedef bool (*StageFind)(const char* rel, char* out, size_t n, void* ctx);
 const char* stage_load(const char* chart_path, StageFind find, void* ctx, StageScene* sc);
 void        stage_free(StageScene* sc);
 
+/* One model file read on its own (the stage editor's library); free with stage_model_free. */
+bool stage_model_read(const char* path, StModel* m);
+void stage_model_free(StModel* m);
+
 /* The objects to draw at t, in section-9 order; pulse = the beat pulse. */
 u32  stage_eval(StageScene* sc, s32 t_ms, float pulse, StageItem* out, u32 max);
 

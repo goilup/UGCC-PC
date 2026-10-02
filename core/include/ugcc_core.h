@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define UGCC_API_VERSION 10
+#define UGCC_API_VERSION 12
 
 /* -------------------------------------------------------------------------
  * general
@@ -46,7 +46,7 @@ enum {
 	UGCC_STRUCT_PLAY_STATE, UGCC_STRUCT_RESULT, UGCC_STRUCT_GAME_INFO, UGCC_STRUCT_SONG,
 	UGCC_STRUCT_AUDIO_INFO, UGCC_STRUCT_IMAGE_INFO, UGCC_STRUCT_STAGE_INFO, UGCC_STRUCT_MODEL_INFO,
 	UGCC_STRUCT_STAGE_ITEM, UGCC_STRUCT_STAGE_ENV, UGCC_STRUCT_SPAWNER, UGCC_STRUCT_BUILD_OPTIONS,
-	UGCC_STRUCT_BUILD_RESULT, UGCC_STRUCT_ISSUE, UGCC_STRUCT_COUNT
+	UGCC_STRUCT_BUILD_RESULT, UGCC_STRUCT_ISSUE, UGCC_STRUCT_EXPORT_RESULT, UGCC_STRUCT_EXPORT_FILE, UGCC_STRUCT_COUNT
 };
 UGCC_API int32_t     ugcc_struct_size(int32_t which);
 
@@ -457,6 +457,10 @@ UGCC_API int32_t    ugcc_stage_model_data(const UgccStage* s, int32_t model, flo
 /* The objects to draw at t, in the game's order; returns the count (<= max). */
 UGCC_API int32_t    ugcc_stage_eval(UgccStage* s, int32_t t_ms, UgccStageItem* out, int32_t max);
 UGCC_API void       ugcc_stage_env(const UgccStage* s, int32_t t_ms, UgccStageEnv* out);
+/* A model of the game by its name (model/<name>.tumo, the stage editor's library):
+ * its counts and bounds; then its vertices and index lists (any may be NULL). 1 if it read. */
+UGCC_API int32_t    ugcc_game_model_info(const UgccGame* g, const char* name, UgccModelInfo* out);
+UGCC_API int32_t    ugcc_game_model_data(const UgccGame* g, const char* name, float* verts, int32_t* tris, int32_t* lines, int32_t* edges);
 /* The spawner records (out may be NULL); returns how many there are. */
 UGCC_API int32_t    ugcc_stage_spawners(const UgccStage* s, UgccSpawner* out, int32_t max);
 
@@ -494,6 +498,43 @@ typedef struct {
  * readable until the next build. */
 UGCC_API int32_t ugcc_project_build(const char* project, const char* songs_dir, const UgccBuildOptions* opt, UgccBuildResult* out);
 UGCC_API int32_t ugcc_project_issue(int32_t index, UgccIssue* out);
+
+/* ---- the export to a real game (export.h: in place of one of its songs) ---- */
+
+typedef struct {
+	int32_t ok;              /* exported (warnings allowed) */
+	int32_t errors, warnings;
+	int32_t issues;          /* ugcc_project_issue's count */
+	int32_t files;           /* ugcc_project_export_file's count */
+	int32_t reserved;
+	char    root[1100];      /* the folder the files are under (UTF-8) */
+} UgccExportResult;
+
+enum { UGCC_EXPORT_CHART = 0, UGCC_EXPORT_SIDECAR, UGCC_EXPORT_CLIP, UGCC_EXPORT_MUSIC, UGCC_EXPORT_JACKET, UGCC_EXPORT_HIT_TRACK };
+
+typedef struct {
+	char    rel[400];        /* under the result's root, "/" separators (UTF-8) */
+	int32_t kind;            /* UGCC_EXPORT_* */
+	int32_t diff;            /* the project's difficulty it is made from (-1 none) */
+	int32_t slot;            /* the game's chart slot (-1 none) */
+	int32_t written;         /* 0: the caller makes it (the arcade's hit track: a PCM16 44.1 kHz WAV) */
+} UgccExportFile;
+
+/* Export the project in place of the song song_id of the game g (Wai Wai Party's
+ * LayeredFS folder or the arcade's data folder, under out_dir); the jacket (RGBA8, top
+ * row first) may be NULL: the game's stays.  Returns out->ok; the issues and files stay
+ * readable until the next build or export. */
+UGCC_API int32_t ugcc_project_export(const char* project, const UgccGame* g, int32_t song_id, const char* out_dir, int32_t check_only,
+                                     const uint8_t* jacket_rgba, int32_t jacket_w, int32_t jacket_h, UgccExportResult* out);
+UGCC_API int32_t ugcc_project_export_file(int32_t index, UgccExportFile* out);
+/* Whether the song (by index) can be replaced; why not into why (UTF-8, why_n bytes). */
+UGCC_API int32_t ugcc_game_song_replaceable(const UgccGame* g, int32_t index, char* why, int32_t why_n);
+/* How hard a chart file plays (difficulty.h): out[0..2] the level Wai Wai Party, GC1EX and GC4MAX would
+ * list for it as a chart of slot diff (0 EASY .. 3 EXTRA), out[3] its notes a second, out[4] over the
+ * densest 5 s.  1 if it read. */
+UGCC_API int32_t ugcc_chart_rate(const char* path, int32_t diff, float* out);
+/* Interleaved float samples as a PCM16 WAV file; 1 if written. */
+UGCC_API int32_t ugcc_wav_write(const char* path, const float* pcm, int32_t frames, int32_t channels, int32_t rate);
 
 #ifdef __cplusplus
 }

@@ -31,6 +31,9 @@
 #include "rules.h"
 #include "project.h"
 #include "stagebuild.h"
+#include "export.h"
+#include "difficulty.h"
+#include "mediaw.h"
 
 extern const char* chart_last_reason;   /* chart.c */
 
@@ -102,6 +105,8 @@ int32_t ugcc_struct_size(int32_t which)
 	case UGCC_STRUCT_BUILD_OPTIONS: return (int32_t)sizeof(UgccBuildOptions);
 	case UGCC_STRUCT_BUILD_RESULT:  return (int32_t)sizeof(UgccBuildResult);
 	case UGCC_STRUCT_ISSUE:         return (int32_t)sizeof(UgccIssue);
+	case UGCC_STRUCT_EXPORT_RESULT: return (int32_t)sizeof(UgccExportResult);
+	case UGCC_STRUCT_EXPORT_FILE:   return (int32_t)sizeof(UgccExportFile);
 	default:                        return -1;
 	}
 }
@@ -718,6 +723,81 @@ int32_t ugcc_project_build(const char* project, const char* songs_dir, const Ugc
 	return ok ? 1 : 0;
 }
 
+static ExResult g_export;
+
+int32_t ugcc_project_export(const char* project, const UgccGame* g, int32_t song_id, const char* out_dir, int32_t check_only,
+                            const uint8_t* jacket_rgba, int32_t jacket_w, int32_t jacket_h, UgccExportResult* out)
+{
+	Project p;
+	ExOptions o;
+	bool ok;
+	pj_issues_free(&g_issues);
+	ex_result_free(&g_export);
+	memset(&p, 0, sizeof p);
+	memset(&o, 0, sizeof o);
+	o.song_id = (u32)song_id;
+	o.out_dir = out_dir;
+	o.check_only = check_only != 0;
+	if (jacket_rgba && jacket_w > 0 && jacket_h > 0) {
+		o.jacket_rgba = jacket_rgba;
+		o.jacket_w = (u32)jacket_w;
+		o.jacket_h = (u32)jacket_h;
+	}
+	ok = project && g && out_dir && pj_load(project, &p, &g_issues);
+	if (ok) ok = ex_export(&p, &g->d, &o, &g_export, &g_issues);
+	else if (!project || !g || !out_dir) pj_issue(&g_issues, PJ_ERROR, "", NAN, "no project / game / folder");
+	pj_free(&p);
+	if (out) {
+		memset(out, 0, sizeof *out);
+		out->ok = ok ? 1 : 0;
+		out->errors = (int32_t)g_issues.errors;
+		out->warnings = (int32_t)g_issues.warnings;
+		out->issues = (int32_t)g_issues.n;
+		out->files = (int32_t)g_export.n;
+		snprintf(out->root, sizeof out->root, "%s", g_export.root);
+	}
+	return ok ? 1 : 0;
+}
+
+int32_t ugcc_project_export_file(int32_t index, UgccExportFile* out)
+{
+	const ExFile* f;
+	if (!out || index < 0 || index >= (int32_t)g_export.n) return 0;
+	f = &g_export.v[index];
+	memset(out, 0, sizeof *out);
+	snprintf(out->rel, sizeof out->rel, "%s", f->rel);
+	out->kind = f->kind;
+	out->diff = f->diff;
+	out->slot = f->slot;
+	out->written = f->written ? 1 : 0;
+	return 1;
+}
+
+int32_t ugcc_game_song_replaceable(const UgccGame* g, int32_t index, char* why, int32_t why_n)
+{
+	if (why && why_n > 0) why[0] = '\0';
+	if (!g || index < 0 || index >= (int32_t)g->d.count) return 0;
+	return ex_song_replaceable(&g->d, &g->d.songs[index], why, why && why_n > 0 ? (size_t)why_n : 0) ? 1 : 0;
+}
+
+int32_t ugcc_chart_rate(const char* path, int32_t diff, float* out)
+{
+	DfFeatures f;
+	float lv[DF_SCALES];
+	int k;
+	if (!path || !out || !df_rate_file(path, diff, &f, lv)) return 0;
+	for (k = 0; k < DF_SCALES; k++) out[k] = lv[k];
+	out[3] = f.nps;
+	out[4] = f.peak;
+	return 1;
+}
+
+int32_t ugcc_wav_write(const char* path, const float* pcm, int32_t frames, int32_t channels, int32_t rate)
+{
+	if (!path || !pcm || frames < 0 || channels < 1 || rate < 1) return 0;
+	return mw_wav_write(path, pcm, (u64)frames, (u32)channels, (u32)rate) ? 1 : 0;
+}
+
 int32_t ugcc_project_issue(int32_t index, UgccIssue* out)
 {
 	const PjIssue* x;
@@ -901,6 +981,50 @@ int32_t ugcc_stage_model_data(const UgccStage* s, int32_t model, float* verts, i
 	if (!s || model < 0 || model >= (int32_t)s->sc.nnames) return 0;
 	m = &s->sc.models[model];
 	if (!m->ok) return 0;
+	if (verts) memcpy(verts, m->v, (size_t)m->vcount * 3 * sizeof(float));
+	if (tris && m->ntri_idx) memcpy(tris, m->tri, (size_t)m->ntri_idx * sizeof(u32));
+	if (lines && m->nline_idx) memcpy(lines, m->line, (size_t)m->nline_idx * sizeof(u32));
+	if (edges && m->nedge_idx) memcpy(edges, m->edge, (size_t)m->nedge_idx * sizeof(u32));
+	return 1;
+}
+
+/* ---- the game's models by name (the stage editor's library) ---------------------------------------- */
+
+static struct { const UgccGame* g; char name[64]; StModel m; bool ok; } g_lib;
+
+static const StModel* lib_model(const UgccGame* g, const char* name)
+{
+	char rel[128], path[1400];
+	if (!g || !name || strlen(name) >= sizeof g_lib.name) return NULL;
+	if (g_lib.g == g && !strcmp(g_lib.name, name)) return g_lib.ok ? &g_lib.m : NULL;
+	stage_model_free(&g_lib.m);
+	g_lib.g = g;
+	snprintf(g_lib.name, sizeof g_lib.name, "%s", name);
+	snprintf(rel, sizeof rel, "model/%s.tumo", name);
+	g_lib.ok = gamedir_find(&g->d, rel, path, sizeof path) && stage_model_read(path, &g_lib.m);
+	return g_lib.ok ? &g_lib.m : NULL;
+}
+
+int32_t ugcc_game_model_info(const UgccGame* g, const char* name, UgccModelInfo* out)
+{
+	const StModel* m = lib_model(g, name);
+	if (!out) return 0;
+	memset(out, 0, sizeof *out);
+	if (!m) return 0;
+	out->ok = 1;
+	out->vertex_count = (int32_t)m->vcount;
+	out->tri_index_count = (int32_t)m->ntri_idx;
+	out->line_index_count = (int32_t)m->nline_idx;
+	out->edge_index_count = (int32_t)m->nedge_idx;
+	memcpy(out->bbox_min, m->bmin, sizeof out->bbox_min);
+	memcpy(out->bbox_max, m->bmax, sizeof out->bbox_max);
+	return 1;
+}
+
+int32_t ugcc_game_model_data(const UgccGame* g, const char* name, float* verts, int32_t* tris, int32_t* lines, int32_t* edges)
+{
+	const StModel* m = lib_model(g, name);
+	if (!m) return 0;
 	if (verts) memcpy(verts, m->v, (size_t)m->vcount * 3 * sizeof(float));
 	if (tris && m->ntri_idx) memcpy(tris, m->tri, (size_t)m->ntri_idx * sizeof(u32));
 	if (lines && m->nline_idx) memcpy(lines, m->line, (size_t)m->nline_idx * sizeof(u32));

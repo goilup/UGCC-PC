@@ -106,11 +106,59 @@ typedef struct {
 	float  target[3], eye[3]; /* the free modes */
 } PjCamKey;
 
+/* a camera shot (camera.json "shots"): from its beat to the next shot's; the build
+ * makes the keys, following the course's heading unless `course` is false */
+typedef struct {
+	double beat;
+	char   kind[16];          /* follow near far high low top behind side_right side_left front spin tripod fixed free */
+	u8     place;             /* the kind's placement (0 follow, 1 fixed, 3 tripod, 4 free) */
+	double blend;             /* beats of turning into this shot from the one before (0: a cut) */
+	bool   course;            /* yaw and offset turn with the course's heading */
+	float  dist, yaw, elev, roll;
+	float  off[3];
+	bool   ortho;
+	float  spin;              /* degrees of roll over the shot (the spin kind: 360) */
+	float  target[3], eye[3]; /* free */
+} PjShot;
+
 typedef struct {
 	double beat;
 	u32    c[4];              /* 0xRRGGBBAA: the gradient's corners */
 	bool   lerp, pulse;
 } PjBack;
+
+/* a scene object (stage.json "objects"): a model of the game, placed at a beat on the
+ * course (repeated every so many beats) or in the world, with its behaviours */
+typedef struct {
+	char   model[32];
+	bool   on_course;         /* at a beat on the course (else at pos) */
+	double at, every, until;  /* beats; every 0: once */
+	float  off[3];            /* right, up, ahead of the rider there */
+	float  pos[3];            /* in the world (not on the course) */
+	bool   mirror;            /* also on the other side */
+	bool   face;              /* turned to the course's heading */
+	float  scale[3];
+	float  rot[3];            /* pitch, yaw, roll (degrees) */
+	u32    color;             /* 0xRRGGBBAA */
+	bool   wire, hue, nofade;
+	bool   has_show, has_near, has_fade;
+	double show[2];           /* visible from, to (beats) */
+	double near_[2];          /* visible this many beats before and after its own beat */
+	double fade[2];           /* fading out from, to (beats) */
+	float  pulse;             /* bigger by this much on every beat */
+	float  spin;              /* degrees a beat about its up axis */
+	float  bob;               /* up and down this far, a cycle every two beats */
+	u32    scatter;           /* (in the world) this many, scattered round pos */
+	float  spread[3];         /* over this much (x, up, z) */
+	u32    seed;
+} PjObject;
+
+typedef struct { double beat; u32 kind, rgba; } PjEffect;              /* section 6: kind 0 off, 1..7 */
+typedef struct {                                                     /* section 5 */
+	double beat;
+	u32    mode, sprite, rgba, size;   /* mode 0 off, 1 scattered, 2 grid, 3 circle; sprite 1..5 */
+	float  drift[3], every, life;
+} PjParticles;
 
 typedef struct {
 	char      folder[1024];
@@ -129,8 +177,16 @@ typedef struct {
 	PjCourse  course;
 	PjCamKey* cam;
 	u32       ncam;
+	PjShot*   shots;          /* when given, the camera is these (the keys are made from them) */
+	u32       nshots;
 	PjBack*   back;
 	u32       nback;
+	PjObject* objs;
+	u32       nobjs;
+	PjEffect* fx;
+	u32       nfx;
+	PjParticles* parts;
+	u32       nparts;
 	float     way_beats;      /* how far the way is drawn ahead (beats) */
 	u32       way_ahead, way_passed;   /* its colours */
 	bool      fog;

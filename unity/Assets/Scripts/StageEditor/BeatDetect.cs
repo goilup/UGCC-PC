@@ -27,15 +27,8 @@ namespace Ugcc
 		{
 			Result r = new Result { Bpm = 120, OffsetMs = 0, Confidence = 0 };
 			if (mono == null || rate <= 0 || mono.Length < rate * 4) return r;
-			// decimate to ~11 kHz by averaging
-			int dec = Math.Max(1, rate / 11025);
-			int n = mono.Length / dec, sr = rate / dec;
-			float[] x = new float[n];
-			for (int i = 0; i < n; i++) {
-				float s = 0f;
-				for (int k = 0; k < dec; k++) s += mono[i * dec + k];
-				x[i] = s / dec;
-			}
+			int sr;
+			float[] x = Decimate(mono, rate, out sr);
 			float[] low;
 			float[] onset = Onsets(x, sr, out low);
 			if (onset.Length < FrameRate * 3) return r;
@@ -70,6 +63,31 @@ namespace Ugcc
 			r.OffsetMs = first;
 			r.Confidence = second > 0 ? (float)(best / second) : 1f;
 			return r;
+		}
+
+		/// <summary>The music mixed down to ~11 kHz by averaging.</summary>
+		static float[] Decimate(float[] mono, int rate, out int sr)
+		{
+			int dec = Math.Max(1, rate / 11025);
+			int n = mono.Length / dec;
+			sr = rate / dec;
+			float[] x = new float[n];
+			for (int i = 0; i < n; i++) {
+				float s = 0f;
+				for (int k = 0; k < dec; k++) s += mono[i * dec + k];
+				x[i] = s / dec;
+			}
+			return x;
+		}
+
+		/// <summary>The music's onset curve, 100 frames a second (frame f is the time f / 100 s), and the same of its
+		/// low end (under 200 Hz): the attacks the auto-chart puts notes on (ChartHelp).</summary>
+		public static float[] OnsetCurve(float[] mono, int rate, out float[] low)
+		{
+			low = new float[0];
+			if (mono == null || rate <= 0 || mono.Length < rate) return new float[0];
+			int sr;
+			return Onsets(Decimate(mono, rate, out sr), sr, out low);
 		}
 
 		/// <summary>Tempos near the games' own (100 to 200) a little ahead of their halves and doubles.</summary>

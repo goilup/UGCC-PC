@@ -3,12 +3,16 @@
  * (docs/stage-project.md; docs/chart-editor.md step E1).
  *
  *   ugcc_build <project folder> [-o <Songs folder>] [--check]
+ *   ugcc_build <project folder> --export <game folder> --song <id> -o <folder> [--check]
  *
  * Reads <project>/project.json and the rest, builds every chart, checks it,
  * and writes <Songs>/<name>/ (song.ini, the charts, the music, the jacket).
  * The default Songs folder is UGCC-PC's own (on Windows
  * %USERPROFILE%\AppData\LocalLow\UGCC\UGCC-PC\Songs), which the game lists
  * beside the game folder's songs.  --check builds and checks without writing.
+ * --export puts the stage in place of a song of a real game (export.h): Wai Wai
+ * Party's LayeredFS folder or the arcade's data folder, under -o; --song lists
+ * the songs that can be replaced when its id is not one.
  * Exit 0 when it was built (warnings allowed), 1 on any error, 2 on usage.
  */
 #include <math.h>
@@ -16,6 +20,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../src/export.h"
+#include "../src/gamedir.h"
 #include "../src/project.h"
 #include "../src/stagebuild.h"
 #include "../src/ufile.h"
@@ -49,8 +55,9 @@ static bool default_songs(char* out, size_t n)
 
 int main(int argc, char** argv)
 {
-	const char* folder = NULL;
+	const char* folder = NULL, *game = NULL;
 	char songs[1100] = "", made[1100];
+	long song = -1;
 	bool check = false, ok;
 	Project p;
 	PjIssues is;
@@ -58,13 +65,17 @@ int main(int argc, char** argv)
 	for (i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-o") && i + 1 < argc) snprintf(songs, sizeof songs, "%s", argv[++i]);
 		else if (!strcmp(argv[i], "--check")) check = true;
+		else if (!strcmp(argv[i], "--export") && i + 1 < argc) game = argv[++i];
+		else if (!strcmp(argv[i], "--song") && i + 1 < argc) song = strtol(argv[++i], NULL, 10);
 		else if (argv[i][0] == '-') { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
 		else folder = argv[i];
 	}
 	if (!folder) {
-		fprintf(stderr, "usage: ugcc_build <project folder> [-o <Songs folder>] [--check]\n");
+		fprintf(stderr, "usage: ugcc_build <project folder> [-o <Songs folder>] [--check]\n"
+		                "       ugcc_build <project folder> --export <game folder> --song <id> -o <folder> [--check]\n");
 		return 2;
 	}
+	if (game && !songs[0]) { fprintf(stderr, "--export needs -o <folder>\n"); return 2; }
 	if (!songs[0] && !default_songs(songs, sizeof songs)) { fprintf(stderr, "no Songs folder: give -o\n"); return 2; }
 	memset(&is, 0, sizeof is);
 	ok = pj_load(folder, &p, &is);
@@ -73,6 +84,39 @@ int main(int argc, char** argv)
 		for (d = 0; d < PJ_DIFFS; d++)
 			if (p.charts[d].present) printf(", %s %u (%u notes)", pj_diff_names[d], (unsigned)p.charts[d].level, (unsigned)p.charts[d].n);
 		printf("\n");
+	}
+	if (ok && game) {
+		GameDir g;
+		const char* e = gamedir_open(game, &g);
+		ExOptions eo;
+		ExResult r;
+		u32 k, found = 0;
+		if (e) { fprintf(stderr, "%s: %s\n", game, e); pj_free(&p); pj_issues_free(&is); return 1; }
+		for (k = 0; k < g.count; k++) if ((long)g.songs[k].id == song) found = 1;
+		if (!found) {
+			char why[300];
+			printf("the songs of %s that can be replaced (--song <id>):\n", game);
+			for (k = 0; k < g.count; k++)
+				if (ex_song_replaceable(&g, &g.songs[k], why, sizeof why)) printf("  %5u  %s\n", (unsigned)g.songs[k].id, g.songs[k].text[GD_TEXT_TITLE]);
+			gamedir_close(&g);
+			pj_free(&p);
+			pj_issues_free(&is);
+			return 2;
+		}
+		memset(&eo, 0, sizeof eo);
+		eo.song_id = (u32)song;
+		eo.out_dir = songs;
+		eo.check_only = check;
+		ok = ex_export(&p, &g, &eo, &r, &is);
+		print_issues(&is);
+		for (k = 0; k < r.n; k++)
+			printf("  %s %s/%s\n", r.v[k].written ? "wrote" : r.v[k].kind == EX_HIT_TRACK ? "(the hit track, not rendered here)" : "would write", r.root, r.v[k].rel);
+		printf(ok ? "exported: %u warnings\n" : "not exported: %u errors\n", (unsigned)(ok ? is.warnings : is.errors));
+		ex_result_free(&r);
+		gamedir_close(&g);
+		pj_free(&p);
+		pj_issues_free(&is);
+		return ok ? 0 : 1;
 	}
 	if (ok) {
 		SbOptions opt;

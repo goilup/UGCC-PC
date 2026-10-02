@@ -45,6 +45,11 @@ namespace Ugcc
 		public int editorSnap = 4;             // the editor's grid: divisions of a beat
 		public bool editorMetronome = true;    // the editor's metronome and note ticks while it plays
 		public bool editorTicks = true;
+		public string exportWwpGame = "";      // the stage editor's export: Wai Wai Party's game folder (when the open game is not it)
+		public string exportArcadeGame = "";   // ... an arcade version's
+		public int exportWwpSong = -1;         // the song each export replaces (its id)
+		public int exportArcadeSong = -1;
+		public string exportDir = "";          // where exports go ("": the editor's data folder, Exports)
 
 		static string FilePath { get { return Path.Combine(Application.persistentDataPath, "settings.json"); } }
 

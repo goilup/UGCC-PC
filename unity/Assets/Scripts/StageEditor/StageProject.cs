@@ -75,6 +75,11 @@ namespace Ugcc
 		public readonly int[] Level = new int[4];
 		public readonly List<EdNote>[] Charts = new List<EdNote>[4];   // null: no chart for that difficulty
 		public string CourseText, CameraText, StageText;                // as they are on disk (null: none)
+		public CourseModel Course;                                      // course.json read (null: none, or not readable: CourseText kept)
+		public CameraModel Camera;                                      // camera.json read (likewise)
+		public StageData Stage;                                         // stage.json read (likewise)
+		public bool CourseEdited, CameraEdited, StageEdited;            // changed in the editor: written from the models
+		public List<Section> Sections = new List<Section>();            // project.json "sections"
 		public readonly List<string> LoadNotes = new List<string>();     // what reading skipped, for the editor to show
 
 		public string Name
@@ -183,6 +188,16 @@ namespace Ugcc
 			p.CourseText = ReadIf(Path.Combine(folder, "course.json"));
 			p.CameraText = ReadIf(Path.Combine(folder, "camera.json"));
 			p.StageText = ReadIf(Path.Combine(folder, "stage.json"));
+			try { if (p.CourseText != null) p.Course = CourseModel.Parse(p.CourseText); } catch (FormatException e) { p.LoadNotes.Add("course.json: " + e.Message + " (kept as it is)"); }
+			try { if (p.CameraText != null) p.Camera = CameraModel.Parse(p.CameraText); } catch (FormatException e) { p.LoadNotes.Add("camera.json: " + e.Message + " (kept as it is)"); }
+			try { if (p.StageText != null) p.Stage = StageData.Parse(p.StageText); } catch (FormatException e) { p.LoadNotes.Add("stage.json: " + e.Message + " (kept as it is)"); }
+			List<object> secs = info.Arr("sections");
+			if (secs != null)
+				foreach (object o in secs) {
+					JObj sj = o as JObj;
+					if (sj != null && sj.Has("beat")) p.Sections.Add(new Section { Beat = sj.Num("beat", 0), Name = sj.Str("name", "") });
+				}
+			p.Sections.Sort((a, b) => a.Beat.CompareTo(b.Beat));
 			return p;
 		}
 
@@ -338,6 +353,11 @@ namespace Ugcc
 			JObj lv = new JObj();
 			for (int d = 0; d < 4; d++) if (Charts[d] != null) lv[DiffFiles[d]] = (double)Math.Max(1, Level[d]);
 			o["levels"] = lv;
+			if (Sections.Count > 0) {
+				List<object> secs = new List<object>();
+				foreach (Section x in Sections) { JObj e = new JObj(); e["beat"] = Math.Round(x.Beat, 6); e["name"] = x.Name; secs.Add(e); }
+				o["sections"] = secs;
+			} else o.Remove("sections");
 			return o;
 		}
 
@@ -356,6 +376,9 @@ namespace Ugcc
 		{
 			Directory.CreateDirectory(Folder);
 			WriteText(Path.Combine(Folder, "project.json"), "// A UGCC-PC stage project (docs/stage-project.md), saved by the stage editor.\n" + Json.Pretty(InfoForWrite(false)));
+			if (CourseEdited && Course != null) { CourseText = Course.ToJson(); WriteText(Path.Combine(Folder, "course.json"), CourseText); CourseEdited = false; }
+			if (CameraEdited && Camera != null) { CameraText = Camera.ToJson(); WriteText(Path.Combine(Folder, "camera.json"), CameraText); CameraEdited = false; }
+			if (StageEdited && Stage != null) { StageText = Stage.ToJson(); WriteText(Path.Combine(Folder, "stage.json"), StageText); StageEdited = false; }
 			for (int d = 0; d < 4; d++) {
 				string cf = Path.Combine(Folder, "charts", DiffFiles[d] + ".json");
 				if (Charts[d] != null) WriteText(cf, WriteChart(Charts[d]));
@@ -382,7 +405,9 @@ namespace Ugcc
 				WriteText(Path.Combine(dir, "charts", DiffFiles[d] + ".json"), WriteChart(notes));
 			}
 			foreach (string f in new[] { "course.json", "camera.json", "stage.json" }) {
-				string text = f == "course.json" ? CourseText : f == "camera.json" ? CameraText : StageText;
+				string text = f == "course.json" ? (CourseEdited && Course != null ? Course.ToJson() : CourseText)
+				            : f == "camera.json" ? (CameraEdited && Camera != null ? Camera.ToJson() : CameraText)
+				            : (StageEdited && Stage != null ? Stage.ToJson() : StageText);
 				string path = Path.Combine(dir, f);
 				if (text != null) WriteText(path, text);
 				else if (File.Exists(path)) File.Delete(path);

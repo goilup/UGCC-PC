@@ -11,13 +11,16 @@
 //                    with the mouse or keys or recorded by playing them with
 //                    the game's controls; a preview of the stage at the cursor
 //                    through the chart's own camera; the checks
-//   COURSE & CAMERA, STAGE, EXPORT   the steps after this one (E3 - E5)
+//   COURSE & CAMERA  the course from segments, the camera from shots (StageEditorCourse.cs)
+//   STAGE            the scenery from the game's models, the environment cues (StageEditorStage.cs)
+//   EXPORT           a custom song of UGCC-PC, or in place of a song of Wai Wai
+//                    Party or the arcade (StageEditorExport.cs)
 //
 // Every change is built in the background (the core's build, into a working
 // copy: the same files ugcc_build makes), so the preview and the checks are
 // always the game's own; Playtest plays that build in the game from the
 // cursor.  This file: the shell (pages, project, undo, build, playtest,
-// widgets); StageEditorSong.cs and StageEditorChart.cs: the two tabs.
+// widgets); StageEditorSong.cs, StageEditorChart.cs and the others: the tabs.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -63,6 +66,7 @@ namespace Ugcc
 			input = inp;
 			game = g;
 			audio = new EditorAudio(host);
+			Setup3D(host);
 		}
 
 		/// <summary>False in an autotest: the player's settings are left alone.</summary>
@@ -139,6 +143,7 @@ namespace Ugcc
 		{
 			audio.Stop();
 			StopRecording();
+			Free3D();
 			if (pvChart != null) { pvChart.Dispose(); pvChart = null; }
 			pvRail = new RailPoint[0];
 			p = null;
@@ -186,6 +191,11 @@ namespace Ugcc
 			public double Offset, PreviewFrom, PreviewTo, End;
 			public int[] Level;
 			public string Title, Artist, Sort, Music, Jacket;
+			public CourseModel Course;
+			public CameraModel Camera;
+			public StageData Stage;
+			public bool CourseEdited, CameraEdited, StageEdited;
+			public List<Section> Sections;
 		}
 
 		readonly List<UndoState> undo = new List<UndoState>(), redo = new List<UndoState>();
@@ -203,6 +213,13 @@ namespace Ugcc
 			s.Offset = p.Offset; s.PreviewFrom = p.PreviewFrom; s.PreviewTo = p.PreviewTo; s.End = p.End;
 			s.Level = (int[])p.Level.Clone();
 			s.Title = p.Title; s.Artist = p.Artist; s.Sort = p.Sort; s.Music = p.Music; s.Jacket = p.Jacket;
+			s.Course = p.Course != null ? p.Course.Clone() : null;
+			s.Camera = p.Camera != null ? p.Camera.Clone() : null;
+			s.CourseEdited = p.CourseEdited;
+			s.CameraEdited = p.CameraEdited;
+			s.Stage = p.Stage != null ? p.Stage.Clone() : null;
+			s.StageEdited = p.StageEdited;
+			s.Sections = p.Sections.ConvertAll(x => x.Clone());
 			return s;
 		}
 
@@ -215,6 +232,16 @@ namespace Ugcc
 			Array.Copy(s.Level, p.Level, 4);
 			bool music = p.Music != s.Music;
 			p.Title = s.Title; p.Artist = s.Artist; p.Sort = s.Sort; p.Music = s.Music; p.Jacket = s.Jacket;
+			p.Course = s.Course;
+			p.Camera = s.Camera;
+			p.CourseEdited = s.CourseEdited;
+			p.CameraEdited = s.CameraEdited;
+			p.Stage = s.Stage;
+			p.StageEdited = s.StageEdited;
+			p.Sections = s.Sections;
+			selObj = -1;
+			selSeg = -1;
+			selShot = -1;
 			if (music) LoadMusic();
 			sel.Clear();
 		}
@@ -277,7 +304,9 @@ namespace Ugcc
 				BuildOptions o = new BuildOptions { LinkMedia = 1, OnlyDiff = -1, FromBeat = double.NaN };
 				report = BuildReport.Run(WorkDir, BuildSongs, o);
 				buildError = "";
+				RateCharts();
 				LoadPreview();
+				Load3D();
 			} catch (Exception e) {
 				buildError = e.Message;
 			}
@@ -285,7 +314,9 @@ namespace Ugcc
 
 		void LoadPreview()
 		{
-			if (pvChart != null) { pvChart.Dispose(); pvChart = null; }
+			// the 3D stage keeps the chart it was loaded with; that one goes with the stage (Free3D)
+			if (pvChart != null && pvChart != pvStageChart) pvChart.Dispose();
+			pvChart = null;
 			pvRail = new RailPoint[0];
 			pvDiff = -1;
 			if (report == null || string.IsNullOrEmpty(report.Folder) || p.Charts[diff] == null) return;
@@ -358,7 +389,7 @@ namespace Ugcc
 			if (p == null) return;
 			double now = Time.realtimeSinceStartupAsDouble;
 			if (needBuild && now - changedAt > 0.35) Build();
-			if (pvDiff != diff && report != null) LoadPreview();
+			if (pvDiff != diff && report != null) { LoadPreview(); Load3D(); }
 			if (audio.Playing) {
 				double t = audio.Now();
 				playBeat = p.BeatAt(t * 1000.0);
@@ -432,7 +463,9 @@ namespace Ugcc
 			case Page.Start: StartPage(area); break;
 			case Page.Song: SongTab(area); break;
 			case Page.Chart: ChartTab(area); break;
-			default: LaterTab(area); break;
+			case Page.Course: CourseTab(area); break;
+			case Page.Stage: StageTab(area); break;
+			default: ExportTab(area); break;
 			}
 			StatusBar();
 			if (page != Page.Start) Keys(Ev.current);
@@ -478,7 +511,10 @@ namespace Ugcc
 			Ui.VGrad(r, Theme.HelpTop, Theme.HelpBottom);
 			Ui.Fill(new Rect(0, r.y, W, 1.5f * u), Theme.HelpFrame);
 			double age = Time.realtimeSinceStartupAsDouble - statusAt;
-			string legend = page == Page.Chart ? ChartLegend() : page == Page.Song ? "Space play / stop    T tap the beat    Ctrl+S save    Ctrl+Z undo" : "";
+			string legend = page == Page.Chart ? ChartLegend() : page == Page.Song ? "Space play / stop    T tap the beat    Ctrl+S save    Ctrl+Z undo"
+			              : page == Page.Course ? "Click a segment or a shot to change it; drag a segment's end or a shot's start    right click: delete a shot    Space play    F5 playtest"
+			              : page == Page.Stage ? "+ Object or a kit asks for one of the game's models    click a lane's mark to change it, right click to delete    Space play    F5 playtest"
+			              : page == Page.Export ? "Pick the game and the song to replace, then Export    the files are checked first: nothing is written on an error" : "";
 			if (age < 12 && status.Length > 0) Ui.Fit(new Rect(16 * u, r.y, W * 0.62f, h), status, 19 * u, statusBad ? Theme.Error : Theme.HelpText, TextAnchor.MiddleLeft, true);
 			else Ui.Fit(new Rect(16 * u, r.y, W * 0.62f, h), legend, 17 * u, Theme.HelpTextDim, TextAnchor.MiddleLeft);
 			if (p != null && report != null) {
@@ -486,15 +522,6 @@ namespace Ugcc
 				Ui.Fit(new Rect(W * 0.64f, r.y, W * 0.36f - 16 * u, h), "Checks: " + s + (buildError.Length > 0 ? "   (" + buildError + ")" : ""), 17 * u,
 				       report.Errors > 0 ? Theme.Error : Theme.HelpTextDim, TextAnchor.MiddleRight);
 			}
-		}
-
-		void LaterTab(Rect area)
-		{
-			Panel(area);
-			string what = page == Page.Course ? "The course and the camera: shaped from the music, shots instead of keys, an automatic follow camera (step E3).\n\nFor now they are course.json and camera.json in the project folder (docs/stage-project.md); the editor keeps them as they are and builds with them."
-			            : page == Page.Stage ? "The scenery: kits, the games' models, behaviours and the budget meters (step E4).\n\nFor now the background, fog and the way's colours are stage.json in the project folder."
-			            : "Export to Wai Wai Party and the arcade (step E5).\n\nFor now: build/ugcc_build.exe makes a custom song UGCC-PC lists under CUSTOM.";
-			Ui.Text(new Rect(area.x + 40 * u, area.y + 40 * u, area.width - 80 * u, area.height - 80 * u), what, 24 * u, Theme.PanelText, TextAnchor.UpperLeft);
 		}
 
 		// ---- the start page ------------------------------------------------------------------------
@@ -682,6 +709,8 @@ namespace Ugcc
 			}
 			if (page == Page.Song) SongKeys(e);
 			else if (page == Page.Chart) ChartKeys(e, ctrl);
+			else if (page == Page.Course) CourseKeys(e);
+			else if (page == Page.Stage) StageKeys(e);
 		}
 
 		public void Dispose()
@@ -689,6 +718,8 @@ namespace Ugcc
 			if (dirty && p != null && Persist) Save();               // the game closed with the editor open: nothing is lost
 			StopRecording();
 			audio.Dispose();
+			Dispose3D();
+			DisposeExport();
 			if (pvChart != null) pvChart.Dispose();
 		}
 	}

@@ -27,4 +27,9 @@ bool tex_decode(int fmt, const u8* src, size_t src_size, u32 w, u32 h, u8* rgba)
  * bytes of blocks for a BCn format).  Reads never pass src_size. */
 void tex_deswizzle_tegra(u8* dst, const u8* src, size_t src_size, u32 rows, u32 row_bytes, u32 block_height);
 
+/* The other way (mediaw.h writes the Switch's textures): a linear surface into a
+ * block-linear one of tex_tegra_size bytes (the gaps zero). */
+size_t tex_tegra_size(u32 rows, u32 row_bytes, u32 block_height);
+void   tex_swizzle_tegra(u8* dst, size_t dst_size, const u8* src, u32 rows, u32 row_bytes, u32 block_height);
+
 #endif /* UGCC_TEXDEC_H */

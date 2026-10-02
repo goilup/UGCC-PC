@@ -116,7 +116,7 @@ namespace Ugcc
 		bool atSynth;                                          // -synth: UGCC's hit sounds
 		bool atRandom;                                         // -random: SELECT MUSIC's RANDOM instead of -song's pick
 		InputSelfTest inputTest;                               // -inputtest: the controls checked on a virtual pad first
-		string editorTest, editorTestMusic;                    // -editortest <folder> -editormusic <wav>: the stage editor's autotest
+		string editorTest, editorTestMusic, editorTestArcade;  // -editortest <folder> -editormusic <wav> [-editorarcade <arcade folder>]: the stage editor's autotest
 		bool atMash;                                           // -mash: no autoplay, a virtual pad tapping both sides through the play
 		string atExportSounds;                                 // -exportsounds NAME: write the built-in sounds out as a pack, then quit
 		Gamepad mashPad;
@@ -144,6 +144,7 @@ namespace Ugcc
 				else if (a == "-autotest") { autotest = true; persist = false; }
 				else if (a == "-editortest") { editorTest = next; persist = false; }
 				else if (a == "-editormusic") editorTestMusic = next;
+				else if (a == "-editorarcade") editorTestArcade = next;
 				else if (a == "-song") atSong = next;
 				else if (a == "-diff") int.TryParse(next, out atDiff);
 				else if (a == "-seconds") double.TryParse(next, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out atSeconds);
@@ -227,7 +228,7 @@ namespace Ugcc
 			BuildScreens();
 			preview = new Preview(gameObject);
 			editor = new StageEditor(gameObject, st, input, () => game);
-			editor.Close = () => SetState(State.Title);
+			editor.Close = () => { if (editor.SongsChanged) { editor.SongsChanged = false; ReloadSongs(); } SetState(State.Title); };
 			editor.Playtest = (song, slot, auto, from) => { editorPlay = true; StartPlay(song, slot, auto, from); if (play == null) { editorPlay = false; SetState(State.Editor); } };
 			if (Keyboard.current != null) Keyboard.current.onTextInput += OnNameText;
 
@@ -251,6 +252,7 @@ namespace Ugcc
 				Directory.CreateDirectory(atShots);
 				AudioListener.volume = 0f;
 				Log("UGCC-PC stage editor test " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + (game != null ? ", " + game.KindName + " at " + game.Root : ", no game"));
+				editor.TestArcade = editorTestArcade;
 				editor.TestBegin(editorTest, editorTestMusic, Log, Shot, AutotestEnd);
 				SetState(State.Editor);
 			}
@@ -290,6 +292,21 @@ namespace Ugcc
 					Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Songs")),
 					Path.Combine(Application.persistentDataPath, "Songs")
 				};
+			}
+		}
+
+		/// <summary>The game's folder read again where the play is (the stage editor installed a custom song).</summary>
+		void ReloadSongs()
+		{
+			if (game == null || string.IsNullOrEmpty(st.gameFolder)) return;
+			try {
+				Game g = Game.Open(st.gameFolder, SongRoots);
+				game.Dispose();
+				game = g;
+				sel = Mathf.Clamp(sel, 0, Math.Max(0, game.Songs.Length - 1));
+				Jackets.Reset(game.Info.Kind);
+			} catch (Exception e) {
+				Debug.LogWarning("reading the songs again: " + e.Message);
 			}
 		}
 
@@ -694,6 +711,7 @@ namespace Ugcc
 
 		void LateUpdate()
 		{
+			if (state == State.Editor) editor.LateRender();
 			if (state == State.Play && play != null) {
 				CoreCamera cc = play.Chart.CameraAt(play.NowMs);
 				Matrix4x4 view = ViewFraming.View(cc);

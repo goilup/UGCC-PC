@@ -55,12 +55,16 @@ namespace Ugcc
 			if (Notes == null) {
 				Panel(new Rect(area.x, midY, area.width, midH + 12 * u + tlH));
 				Ui.Text(new Rect(area.x, midY + 60 * u, area.width, 50 * u), "No " + DiffName(diff) + " chart yet.", 30 * u, Theme.PanelText, TextAnchor.MiddleCenter, true);
-				if (Button(new Rect(area.center.x - 150 * u, midY + 130 * u, 300 * u, 56 * u), "Make it")) {
+				if (Button(new Rect(area.center.x - 470 * u, midY + 130 * u, 300 * u, 56 * u), "Make it")) {
 					Changing();
 					p.Charts[diff] = new List<EdNote>();
 					if (p.Level[diff] <= 0) p.Level[diff] = new[] { 2, 5, 8, 11 }[diff];
 					Changed();
 				}
+				if (Button(new Rect(area.center.x - 150 * u, midY + 130 * u, 300 * u, 56 * u), "From the music", false, audio.Clip != null)) AutoChart(diff, false);
+				int harder = HarderSource(diff);
+				if (Button(new Rect(area.center.x + 170 * u, midY + 130 * u, 300 * u, 56 * u), harder >= 0 ? "From " + DiffName(harder) : "From a harder one", false, harder >= 0)) DeriveChart(diff);
+				Ui.Fit(new Rect(area.x, midY + 206 * u, area.width, 30 * u), "Empty, a starting chart the editor makes from the music's attacks, or an easier one made from a harder chart: play it, then change what you like.", 18 * u, Theme.PanelLabel, TextAnchor.MiddleCenter);
 				return;
 			}
 			Preview(pv);
@@ -207,6 +211,15 @@ namespace Ugcc
 			if (!double.IsNaN(p.PreviewFrom) && !double.IsNaN(p.PreviewTo)) {
 				float a = Mathf.Max(r.x, BeatX(p.PreviewFrom)), b = Mathf.Min(r.xMax, BeatX(p.PreviewTo));
 				if (b > a) Ui.Fill(new Rect(a, r.y, b - a, rulerH), Theme.A(Theme.Accent, 0.25f));
+			}
+
+			// the song's sections, named in the ruler
+			foreach (Section sec in p.Sections) {
+				float sx = BeatX(sec.Beat);
+				if (sx < r.x || sx > r.xMax) continue;
+				Ui.Fill(new Rect(sx - 1, r.y, 2, rulerH), Theme.A(Color.white, 0.85f));
+				Ui.Fill(new Rect(sx - 1, r.y + rulerH, 2, 18 * u), Theme.A(Color.white, 0.85f));
+				Ui.Text(new Rect(sx + 4 * u, r.y + rulerH + 1 * u, 160 * u, 16 * u), sec.Name.ToUpperInvariant(), 12 * u, Theme.A(Color.white, 0.85f), TextAnchor.UpperLeft, true);
 			}
 
 			// the waveform
@@ -674,6 +687,7 @@ namespace Ugcc
 				foreach (EdNote n in Notes) { if (EdType.IsSlide(n.Type)) slides++; if (n.Sustained) sus++; if (n.Adlib) adlibs++; }
 				Ui.Fit(new Rect(x, y, w, 30 * u), string.Format("{0} notes   {1} slides   {2} sustained   {3} AD-LIB", Notes.Count, slides, sus, adlibs), 19 * u, Theme.PanelText, TextAnchor.MiddleLeft);
 				y += 36 * u;
+				y += HelpBlock(x, y, w);
 				Ui.Fit(new Rect(x, y, w, 60 * u), "Pick a note kind above and click the timeline, or press Enter to put one at the cursor. RECORD plays the song while you play the notes.", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
 				y += 64 * u;
 			}
@@ -780,7 +794,7 @@ namespace Ugcc
 
 		void Preview(Rect r)
 		{
-			Ui.VGrad(r, new Color(0.02f, 0.03f, 0.08f), new Color(0.06f, 0.08f, 0.18f));
+			if (!Draw3D(r)) Ui.VGrad(r, new Color(0.02f, 0.03f, 0.08f), new Color(0.06f, 0.08f, 0.18f));
 			Ui.Frame(r, Theme.PanelFrame, 1.5f * u);
 			double beat = audio.Playing ? playBeat : cursorBeat, ms = p.MsAt(beat);
 			if (pvChart == null || pvRail.Length < 2) {

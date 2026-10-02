@@ -1,9 +1,8 @@
 # The stage editor: research and design
 
-Status: branch `chart-editor`, 2026-10-01. Steps E0 (the writer), E1 (the
-project format and the build) and E2 (the editor's SONG and CHART tabs and
-the playtest, [stage-editor.md](stage-editor.md)) are built (section 13);
-the rest is the plan.
+Status: branch `chart-editor`, 2026-10-01. Steps E0 to E6 are built
+(section 13; the editor: [stage-editor.md](stage-editor.md)). E5's last
+condition is the player's: the exports played on a Switch and on a cabinet.
 
 A "stage" in Groove Coaster is the whole thing a song plays as: the notes,
 the course the avatar rides, the camera, the 3D scenery, the colours and
@@ -259,9 +258,11 @@ stage meant to run everywhere:**
 - **Known to crash or be refused**: an illegal note type; a partner lane
   slot over 1; Opus that is not fixed-size CBR; duplicate note times;
   unpaired partner notes; more than 4,096 way points in view.
-- **Unknown, to test on real hardware**: a missing `_clip` or `_ext`; new
+- **Unknown, to test on real hardware**: a missing `_ext`; new
   song ids (saves, unlocks); GC4MAX's stage format (assumed the same);
-  Switch performance numbers.
+  Switch performance numbers. (A `_clip` whose object count is not the
+  chart's is refused, and the game then tests each object's bounds itself:
+  CODE, the 3DS research; the export writes such an empty one.)
 - Nothing from the games is ever copied into a stage: models are referenced
   by name and stay in the player's own game files. A shared stage plays
   for anyone who owns the game (and the DLC, if it names DLC models).
@@ -546,16 +547,62 @@ back with one undo, and the mouse and keys sent as events (place, drag out a
 HOLD, move, delete; the tools, an arrow, Enter, mirror, copy, paste, delete).
 The engine now takes a play that starts part way into a song.
 
+**E3 is done**: COURSE & CAMERA. The course is segments, the camera shots that
+turn with it; *Shape from the music* finds the sections (loudness on the 4-bar
+grid) and lays a course on them in three styles, *Auto camera* a shot per
+section. Map, profile, lanes with drag handles, the camera checks (the picture
+turning over). Proved by the autotest: sections found on the example's music
+(intro, chorus, outro), the shaped course and camera built with no warning,
+lane drags undone, a playtest on it PERFECT.
+
+**E4 is done**: STAGE. The library of the game's models (a turning preview,
+counts, the sizes), six kits, objects on the course or in the world with
+behaviours that build the key channels, background / effect / particle cues,
+the fog and the way, the budget over the whole song in the 9:16 frame, and the
+3D scene itself in the preview. Proved by the autotest: three entries, 88
+objects, built with no warning, 13 drawn at once at worst, a playtest PERFECT.
+
+**E5 is done, up to the hardware** (`core/src/export.c`, `mediaw.c`; the
+EXPORT tab; `ugcc_build --export`): in place of a song of Wai Wai Party (a
+LayeredFS folder: gzipped charts for every slot, `_1` and `_2`, the sidecars,
+Nintendo Opus music, BC7 BNTX jackets) or of an arcade version (charts in the
+game's newest version -- GC1EX 10501, GC4MAX 10705 --, WAV music, the hit track
+rendered from the chart, the DDS jacket atlas), or as a custom song of
+UGCC-PC. The song list is not edited: replacing needs none. Proofs: the BNTX
+writer rewrites all 674 of Wai Wai Party's jacket and title-card files
+byte-identical and the DDS writer all 560 of GC1EX's (`build/media_write.exe`);
+the Opus has the shipped header and 320-byte packets throughout and decodes in
+time with the source; the autotest exports over a Wai Wai Party song and a
+GC1EX one, reads every file back with UGCC's own readers (notes, versions, the
+music's rate and length, the jacket's four test colours where they belong) and
+plays both exports in UGCC on autoplay, PERFECT. Corrections to the plan: the
+`_clip` written is empty, so the game culls by bounds itself as it does for 102
+of the 144 base songs (stage-project.md says why); a DLC song cannot be
+replaced through LayeredFS; the arcade jacket file holds the title and artist
+as pictures, so replacing it blanks them (off by default). Not done: adding a
+new song (a list record), the title pictures.
+
+**E6 is done**: the CHART tab's help. The suggested level is a linear model of
+seven measures and the slot, fitted per game on its own charts and listed
+levels (`core/src/difficulty.c`, `build/level_fit.exe`): rating the songs held
+out of the fit, it is within one level of the list for 90 % of Wai Wai Party's
+charts, 92 % of GC1EX's and 86 % of GC4MAX's. *From the music* makes a chart of
+the difficulty from the music's attacks on the beat grid; *From HARD* thins a
+harder chart to an easier one (ChartHelp.cs). Both are ordinary edits.
+
 ## 14. Open questions
 
 - New song ids on real hardware (saves, unlocks), and whether a missing
-  `_clip` or `_ext` is tolerated: to test with the player on a Switch.
+  `_ext` is tolerated: to test with the player on a Switch. (The `_clip`
+  question is settled: the export writes an empty one, which the game refuses,
+  falling back to its own bounds test.)
+- Whether the exports play on a Switch (LayeredFS) and on GC4MAX: the
+  player's test.
 - GC4MAX's stage format (assumed the arcade's) and any integrity checks.
 - Switch performance: the shipped stages are the proven ceiling; nothing
   measured beyond them.
 - Type 6 (MULTI) and fly-in HITs are rare; offer them, but test them.
 - Whether the editor should ever bring in models of the author's own
-  (a `.tumo` writer exists only as a community tool, untextured). Proposed:
-  not before E6.
+  (a `.tumo` writer exists only as a community tool, untextured).
 
 The mockup: https://claude.ai/artifact/5im1GDQWY6Wd3sGvbbRtoK

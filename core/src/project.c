@@ -229,7 +229,7 @@ double pj_beat_at(const Project* p, double ms)
 
 static const char* const k_project_keys[] = {
 	"format", "title", "artist", "sort", "genre", "music", "jacket", "offset", "bpm", "tempo",
-	"preview", "end", "levels", "camera_scale", "se_set", "fx_skin", NULL
+	"preview", "end", "levels", "camera_scale", "se_set", "fx_skin", "sections", NULL
 };
 
 static void read_project(Project* p, const Js* j, PjIssues* is)
@@ -541,16 +541,75 @@ static bool name_index(const Js* v, const char* const* names, u32 count, u8* out
 	return false;
 }
 
+/* the shot kinds: a preset's numbers and a placement (spin: a follow shot that rolls) */
+static const char* const k_shot_kinds[] = { "follow", "near", "far", "high", "low", "top", "behind", "sideright", "sideleft", "front",
+                                            "spin", "tripod", "fixed", "free" };
+
+static void read_shots(Project* p, const Js* v, PjIssues* is)
+{
+	static const char* const shot_keys[] = { "beat", "shot", "blend", "course", "dist", "yaw", "elev", "offset", "roll", "ortho",
+	                                         "spin", "target", "eye", NULL };
+	const char* F = "camera.json";
+	u32 i, k;
+	if (v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "\"shots\" must be a list of {\"beat\": 0, \"shot\": \"follow\"}"); return; }
+	p->shots = (PjShot*)calloc(v->n ? v->n : 1, sizeof *p->shots);
+	if (!p->shots) return;
+	for (i = 0; i < v->n; i++) {
+		const Js* e = &v->items[i];
+		PjShot* s = &p->shots[p->nshots];
+		const CamPreset* pr = &k_presets[0];
+		char kind[32];
+		s->beat = num_of(e, "beat", NAN, F, NAN, is);
+		if (e->kind != JS_OBJ || isnan(s->beat)) { pj_issue(is, PJ_ERROR, F, NAN, "shot %u needs a \"beat\"", (unsigned)i + 1); continue; }
+		check_keys(e, shot_keys, F, s->beat, is);
+		squash(js_str(js_get(e, "shot"), "follow"), kind, sizeof kind);
+		for (k = 0; k < sizeof k_shot_kinds / sizeof k_shot_kinds[0] && strcmp(kind, k_shot_kinds[k]); k++) {}
+		if (k == sizeof k_shot_kinds / sizeof k_shot_kinds[0]) {
+			pj_issue(is, PJ_ERROR, F, s->beat, "\"%s\" is not a shot (follow near far high low top behind side_right side_left front spin tripod fixed free)",
+			         js_str(js_get(e, "shot"), "?"));
+			k = 0;
+		}
+		snprintf(s->kind, sizeof s->kind, "%s", k_shot_kinds[k]);
+		if (k < sizeof k_presets / sizeof k_presets[0]) pr = &k_presets[k];
+		s->place = !strcmp(s->kind, "tripod") ? 3 : !strcmp(s->kind, "fixed") ? 1 : !strcmp(s->kind, "free") ? 4 : 0;
+		s->dist = (float)num_of(e, "dist", pr->dist, F, s->beat, is);
+		s->yaw = (float)num_of(e, "yaw", pr->yaw, F, s->beat, is);
+		s->elev = (float)num_of(e, "elev", pr->elev, F, s->beat, is);
+		s->off[2] = pr->off_z;
+		vec3_of(e, "offset", s->off, F, s->beat, is);
+		s->roll = (float)num_of(e, "roll", 0.0, F, s->beat, is);
+		s->spin = (float)num_of(e, "spin", !strcmp(s->kind, "spin") ? 360.0 : 0.0, F, s->beat, is);
+		s->ortho = bool_of(e, "ortho", false, F, s->beat, is);
+		s->course = bool_of(e, "course", s->place != 4, F, s->beat, is);
+		s->blend = num_of(e, "blend", 0.0, F, s->beat, is);
+		if (s->blend < 0.0) { pj_issue(is, PJ_ERROR, F, s->beat, "\"blend\" is beats of turning into the shot (0: a cut)"); s->blend = 0.0; }
+		if (s->place == 4 && ((int)vec3_of(e, "target", s->target, F, s->beat, is) + (int)vec3_of(e, "eye", s->eye, F, s->beat, is)) < 2)   /* both read, both reported */
+			pj_issue(is, PJ_ERROR, F, s->beat, "a free shot needs \"target\" and \"eye\" ([x, y, z] each)");
+		if (!(s->dist > 0.0f) && s->place != 4) pj_issue(is, PJ_ERROR, F, s->beat, "\"dist\" must be above 0");
+		if (p->nshots && s->beat <= p->shots[p->nshots - 1].beat) { pj_issue(is, PJ_ERROR, F, s->beat, "shots must be in beat order, one per beat"); continue; }
+		if (p->nshots && s->blend > s->beat - p->shots[p->nshots - 1].beat) {
+			pj_issue(is, PJ_WARN, F, s->beat, "the blend is longer than the shot before it: shortened to it");
+			s->blend = s->beat - p->shots[p->nshots - 1].beat;
+		}
+		p->nshots++;
+	}
+}
+
 static void read_camera(Project* p, const Js* j, PjIssues* is)
 {
-	static const char* const keys[] = { "keys", NULL };
+	static const char* const keys[] = { "keys", "shots", NULL };
 	static const char* const key_keys[] = { "beat", "preset", "place", "blend", "dist", "yaw", "elev", "offset", "roll",
 	                                        "ortho", "target", "eye", NULL };
 	const char* F = "camera.json";
 	const Js* v = js_get(j, "keys");
 	u32 i, k;
 	check_keys(j, keys, F, NAN, is);
-	if (!v || v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "needs \"keys\": [ ... ]"); return; }
+	if (js_get(j, "shots")) {
+		if (v) pj_issue(is, PJ_WARN, F, NAN, "both \"shots\" and \"keys\": the shots are used");
+		read_shots(p, js_get(j, "shots"), is);
+		return;
+	}
+	if (!v || v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "needs \"shots\": [ ... ] or \"keys\": [ ... ]"); return; }
 	p->cam = (PjCamKey*)calloc(v->n ? v->n : 1, sizeof *p->cam);
 	if (!p->cam) return;
 	for (i = 0; i < v->n; i++) {
@@ -600,9 +659,147 @@ static void read_camera(Project* p, const Js* j, PjIssues* is)
 
 /* ---- stage.json ------------------------------------------------------------------------------- */
 
+/* [a, b] beats */
+static bool span_of(const Js* obj, const char* key, double out[2], const char* file, double beat, PjIssues* is)
+{
+	const Js* v = js_get(obj, key);
+	if (!v) return false;
+	if (v->kind != JS_ARR || v->n != 2 || v->items[0].kind != JS_NUM || v->items[1].kind != JS_NUM) {
+		pj_issue(is, PJ_ERROR, file, beat, "\"%s\" must be [from, to] in beats", key);
+		return false;
+	}
+	out[0] = v->items[0].num;
+	out[1] = v->items[1].num;
+	return true;
+}
+
+static void read_objects(Project* p, const Js* v, PjIssues* is)
+{
+	static const char* const keys[] = { "name", "model", "at", "every", "until", "offset", "pos", "mirror", "face", "scale", "rotate", "color",
+	                                    "wire", "hue", "nofade", "show", "near", "fade", "pulse", "spin", "bob", "scatter", "spread", "seed", NULL };
+	const char* F = "stage.json";
+	u32 i;
+	if (v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "\"objects\" must be a list"); return; }
+	p->objs = (PjObject*)calloc(v->n ? v->n : 1, sizeof *p->objs);
+	if (!p->objs) return;
+	for (i = 0; i < v->n; i++) {
+		const Js* e = &v->items[i];
+		PjObject* o = &p->objs[p->nobjs];
+		const char* m = str_of(e, "model", F, is);
+		const Js* sc;
+		double beat = num_of(e, "at", NAN, F, NAN, is);
+		if (e->kind != JS_OBJ) { pj_issue(is, PJ_ERROR, F, NAN, "object %u must be { ... }", (unsigned)i + 1); continue; }
+		check_keys(e, keys, F, beat, is);
+		if (!m || !m[0] || strlen(m) > 31) { pj_issue(is, PJ_ERROR, F, beat, "object %u needs \"model\": a model of the game (its name, at most 31 letters)", (unsigned)i + 1); continue; }
+		snprintf(o->model, sizeof o->model, "%s", m);
+		o->on_course = !isnan(beat);
+		o->at = o->on_course ? beat : 0.0;
+		if (!o->on_course && !vec3_of(e, "pos", o->pos, F, NAN, is)) { pj_issue(is, PJ_ERROR, F, NAN, "object %u (%s) needs \"at\" (a beat on the course) or \"pos\" ([x, y, z])", (unsigned)i + 1, m); continue; }
+		o->every = num_of(e, "every", 0.0, F, beat, is);
+		o->until = num_of(e, "until", o->at, F, beat, is);
+		if (o->every < 0.0 || (o->every > 0.0 && o->every < 0.25)) { pj_issue(is, PJ_ERROR, F, beat, "\"every\" is beats between copies (a quarter at least)"); o->every = 0.0; }
+		vec3_of(e, "offset", o->off, F, beat, is);
+		o->mirror = bool_of(e, "mirror", false, F, beat, is);
+		o->face = bool_of(e, "face", o->on_course, F, beat, is);
+		o->scale[0] = o->scale[1] = o->scale[2] = 1.0f;
+		sc = js_get(e, "scale");
+		if (sc && sc->kind == JS_NUM) o->scale[0] = o->scale[1] = o->scale[2] = (float)sc->num;
+		else if (sc) vec3_of(e, "scale", o->scale, F, beat, is);
+		vec3_of(e, "rotate", o->rot, F, beat, is);
+		o->color = 0xffffffffu;
+		color_of(e, "color", &o->color, F, beat, is);
+		o->wire = bool_of(e, "wire", false, F, beat, is);
+		o->hue = bool_of(e, "hue", false, F, beat, is);
+		o->nofade = bool_of(e, "nofade", false, F, beat, is);
+		o->has_show = span_of(e, "show", o->show, F, beat, is);
+		o->has_near = span_of(e, "near", o->near_, F, beat, is);
+		o->has_fade = span_of(e, "fade", o->fade, F, beat, is);
+		o->pulse = (float)num_of(e, "pulse", 0.0, F, beat, is);
+		o->spin = (float)num_of(e, "spin", 0.0, F, beat, is);
+		o->bob = (float)num_of(e, "bob", 0.0, F, beat, is);
+		o->scatter = (u32)num_of(e, "scatter", 0, F, beat, is);
+		o->spread[0] = 60.0f; o->spread[1] = 40.0f; o->spread[2] = 60.0f;
+		vec3_of(e, "spread", o->spread, F, beat, is);
+		o->seed = (u32)num_of(e, "seed", 1, F, beat, is);
+		if (o->scatter && o->on_course) pj_issue(is, PJ_WARN, F, beat, "\"scatter\" is for objects in the world (\"pos\"): ignored");
+		if (o->scatter > 2000) { pj_issue(is, PJ_ERROR, F, beat, "\"scatter\": %u is far past the games' budget", (unsigned)o->scatter); o->scatter = 0; }
+		p->nobjs++;
+	}
+}
+
+static void read_effects(Project* p, const Js* v, PjIssues* is)
+{
+	static const char* const keys[] = { "beat", "effect", "color", NULL };
+	static const char* const names[] = { "off", "spokes", "bands", "spectrum", "rings", "rays", "wheel", "arcs" };
+	const char* F = "stage.json";
+	u32 i, k;
+	if (v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "\"effects\" must be a list of {\"beat\": 0, \"effect\": \"rays\"}"); return; }
+	p->fx = (PjEffect*)calloc(v->n ? v->n : 1, sizeof *p->fx);
+	if (!p->fx) return;
+	for (i = 0; i < v->n; i++) {
+		const Js* e = &v->items[i];
+		const Js* x = js_get(e, "effect");
+		PjEffect* f = &p->fx[p->nfx];
+		f->beat = num_of(e, "beat", NAN, F, NAN, is);
+		if (e->kind != JS_OBJ || isnan(f->beat)) { pj_issue(is, PJ_ERROR, F, NAN, "effect %u needs a \"beat\"", (unsigned)i + 1); continue; }
+		check_keys(e, keys, F, f->beat, is);
+		if (x && x->kind == JS_NUM && x->num >= 0 && x->num <= 7) f->kind = (u32)x->num;
+		else {
+			char s[32];
+			squash(js_str(x, "off"), s, sizeof s);
+			for (k = 0; k < 8 && strcmp(s, names[k]); k++) {}
+			if (k == 8) { pj_issue(is, PJ_ERROR, F, f->beat, "\"effect\" must be off, spokes, bands, spectrum, rings, rays, wheel or arcs"); continue; }
+			f->kind = k;
+		}
+		f->rgba = 0xffffff4cu;                          /* the corpus' most common: white at 0.3 */
+		color_of(e, "color", &f->rgba, F, f->beat, is);
+		if (p->nfx && f->beat < p->fx[p->nfx - 1].beat) { pj_issue(is, PJ_ERROR, F, f->beat, "effects must be in beat order"); continue; }
+		p->nfx++;
+	}
+}
+
+static void read_particles(Project* p, const Js* v, PjIssues* is)
+{
+	static const char* const keys[] = { "beat", "sprite", "mode", "every", "life", "drift", "size", "color", NULL };
+	static const char* const modes[] = { "off", "scatter", "grid", "circle" };
+	const char* F = "stage.json";
+	u32 i, k;
+	if (v->kind == JS_NUM) { p->particle_spread = (float)v->num; return; }   /* an older project's spread */
+	if (v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "\"particles\" must be a list of {\"beat\": 0, \"sprite\": 3}"); return; }
+	p->parts = (PjParticles*)calloc(v->n ? v->n : 1, sizeof *p->parts);
+	if (!p->parts) return;
+	for (i = 0; i < v->n; i++) {
+		const Js* e = &v->items[i];
+		const Js* m = js_get(e, "mode");
+		PjParticles* q = &p->parts[p->nparts];
+		q->beat = num_of(e, "beat", NAN, F, NAN, is);
+		if (e->kind != JS_OBJ || isnan(q->beat)) { pj_issue(is, PJ_ERROR, F, NAN, "particles %u need a \"beat\"", (unsigned)i + 1); continue; }
+		check_keys(e, keys, F, q->beat, is);
+		q->mode = 1;
+		if (m) {
+			char s[32];
+			squash(js_str(m, ""), s, sizeof s);
+			for (k = 0; k < 4 && strcmp(s, modes[k]); k++) {}
+			if (k == 4) { pj_issue(is, PJ_ERROR, F, q->beat, "\"mode\" must be off, scatter, grid or circle"); continue; }
+			q->mode = k;
+		}
+		q->sprite = (u32)num_of(e, "sprite", 3, F, q->beat, is);
+		if (q->sprite < 1 || q->sprite > 5) { pj_issue(is, PJ_ERROR, F, q->beat, "\"sprite\" is 1 to 5 (the game's particle pictures)"); q->sprite = 3; }
+		q->every = (float)num_of(e, "every", 0.5, F, q->beat, is);
+		q->life = (float)num_of(e, "life", 8.0, F, q->beat, is);
+		vec3_of(e, "drift", q->drift, F, q->beat, is);
+		q->size = (u32)num_of(e, "size", 120, F, q->beat, is);
+		q->rgba = 0xffffff7fu;                          /* the corpus' most common: white at 0.5 */
+		color_of(e, "color", &q->rgba, F, q->beat, is);
+		if (!(q->every > 0.0f) || !(q->life > 0.0f)) { pj_issue(is, PJ_ERROR, F, q->beat, "\"every\" and \"life\" are beats (above 0)"); continue; }
+		if (p->nparts && q->beat < p->parts[p->nparts - 1].beat) { pj_issue(is, PJ_ERROR, F, q->beat, "particles must be in beat order"); continue; }
+		p->nparts++;
+	}
+}
+
 static void read_stage(Project* p, const Js* j, PjIssues* is)
 {
-	static const char* const keys[] = { "background", "fog", "way", "particles", NULL };
+	static const char* const keys[] = { "background", "fog", "way", "particles", "particle_spread", "objects", "effects", NULL };
 	static const char* const back_keys[] = { "beat", "colors", "lerp", "pulse", NULL };
 	static const char* const fog_keys[] = { "on", "density", "color", NULL };
 	static const char* const way_keys[] = { "beats", "ahead", "passed", NULL };
@@ -651,7 +848,13 @@ static void read_stage(Project* p, const Js* j, PjIssues* is)
 		color_of(v, "ahead", &p->way_ahead, F, NAN, is);
 		color_of(v, "passed", &p->way_passed, F, NAN, is);
 	}
-	p->particle_spread = (float)num_of(j, "particles", p->particle_spread, F, NAN, is);
+	p->particle_spread = (float)num_of(j, "particle_spread", p->particle_spread, F, NAN, is);
+	v = js_get(j, "objects");
+	if (v) read_objects(p, v, is);
+	v = js_get(j, "effects");
+	if (v) read_effects(p, v, is);
+	v = js_get(j, "particles");
+	if (v) read_particles(p, v, is);
 }
 
 /* ---- the whole project ------------------------------------------------------------------------- */
@@ -710,6 +913,10 @@ void pj_free(Project* p)
 	for (d = 0; d < PJ_DIFFS; d++) free(p->charts[d].notes);
 	free(p->course.seg); free(p->course.pts);
 	free(p->cam);
+	free(p->shots);
 	free(p->back);
+	free(p->objs);
+	free(p->fx);
+	free(p->parts);
 	memset(p, 0, sizeof *p);
 }

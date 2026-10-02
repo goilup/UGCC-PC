@@ -355,3 +355,25 @@ void tex_deswizzle_tegra(u8* dst, const u8* src, size_t src_size, u32 rows, u32 
 		}
 	}
 }
+
+size_t tex_tegra_size(u32 rows, u32 row_bytes, u32 block_height)
+{
+	u32 width_in_gobs = (row_bytes + 63) / 64, gob_rows = (rows + 7) / 8;
+	if (!block_height) block_height = 1;
+	return (size_t)width_in_gobs * 512u * block_height * ((gob_rows + block_height - 1) / block_height);
+}
+
+void tex_swizzle_tegra(u8* dst, size_t dst_size, const u8* src, u32 rows, u32 row_bytes, u32 block_height)
+{
+	u32 width_in_gobs = (row_bytes + 63) / 64, x, y;
+	if (!block_height) block_height = 1;
+	memset(dst, 0, dst_size);
+	for (y = 0; y < rows; y++) {
+		const u8* s = src + (size_t)y * row_bytes;
+		for (x = 0; x < row_bytes; x += 16) {
+			u64 off = tegra_offset(x, y, width_in_gobs, block_height);
+			u32 n = row_bytes - x < 16 ? row_bytes - x : 16;
+			if (off + n <= dst_size) memcpy(dst + off, s + x, n);
+		}
+	}
+}

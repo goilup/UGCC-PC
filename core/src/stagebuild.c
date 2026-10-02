@@ -194,20 +194,161 @@ static void cam_key(const Project* p, const PjCamKey* k, DatCamKey* o)
 	o->e[6] = k->roll;
 }
 
-/* section 4: the project's keys, or the follow camera; always one at t = 0 (every shipped chart has it) */
-static DatCamKey* build_camera(const Project* p, u32* n)
+static void to_render_keys(const DatCamKey* s4, u32 n, RenderCamKey* out);
+static void to_wch_rail(const DatRailPt* r, u32 n, WchRail* out);
+
+/* The course's heading (degrees about +Y; 0 along +z) at time t: the rail's direction there,
+ * turned by whole turns to lie within half a turn of `near` (a spiral's heading keeps on turning). */
+static double rail_heading(const DatRailPt* v, u32 n, double t, double near)
 {
-	DatCamKey* v = (DatCamKey*)calloc(p->ncam + 1, sizeof *v);
-	u32 i, k = 0;
-	if (!v) return NULL;
-	if (!p->ncam) {
-		const RenderCamKey* d = render_cam_default_key();
-		v[0].dist = d->dist; v[0].yaw = d->yaw_deg; v[0].elev = d->elev_deg;
-		memcpy(v[0].off, d->off, sizeof v[0].off);
-		v[0].persp = 1;
-		*n = 1;
-		return v;
+	u32 lo = 0, hi = n, i, k;
+	double yaw = near;
+	while (lo < hi) { u32 mid = (lo + hi) / 2; if ((double)v[mid].time <= t) lo = mid + 1; else hi = mid; }
+	i = lo > 0 ? lo - 1 : 0;
+	if (i + 1 >= n) i = n >= 2 ? n - 2 : 0;
+	for (k = 0; k < n; k++) {
+		/* the segment there, else the nearest one that goes somewhere across the ground */
+		u32 j = (k & 1) ? i + (k + 1) / 2 : i - k / 2;
+		double dx, dz;
+		if ((k & 1) ? j + 1 >= n : i < k / 2) continue;
+		dx = (double)v[j + 1].x - v[j].x;
+		dz = (double)v[j + 1].z - v[j].z;
+		if (dx * dx + dz * dz < 1e-8) continue;
+		yaw = atan2(dx, dz) * R2D;
+		break;
 	}
+	while (yaw - near > 180.0) yaw -= 360.0;
+	while (yaw - near < -180.0) yaw += 360.0;
+	return yaw;
+}
+
+typedef struct { DatCamKey* v; u32 n, cap; bool oom; } KeyList;
+
+static void key_push(KeyList* k, const DatCamKey* x)
+{
+	if (k->n == k->cap) {
+		u32 cap = k->cap ? k->cap * 2 : 64;
+		DatCamKey* nv = (DatCamKey*)realloc(k->v, cap * sizeof *nv);
+		if (!nv) { k->oom = true; return; }
+		k->v = nv;
+		k->cap = cap;
+	}
+	k->v[k->n++] = *x;
+}
+
+static u32 ms_u(const Project* p, double beat)
+{
+	s64 t = (s64)floor(pj_ms_at(p, beat) + 0.5);
+	return t < 0 ? 0 : (u32)t;
+}
+
+/* The camera as shots: from each shot's beat to the next's.  A shot that follows the course gets a
+ * key every beat whose yaw and target offset turn with the course's heading there, each blending its
+ * numbers into the next (interp 2), so the camera stays where the shot puts it as the course turns;
+ * the others are one key.  A shot's blend is the previous shot's last key that many beats before it,
+ * blending into it; with none, the previous holds to the beat (a cut).  A spin's roll is carried on by
+ * the shots after it, so nothing unwinds. */
+static DatCamKey* build_shots(const Project* p, const DatRailPt* rail, u32 nr, u32* n)
+{
+	KeyList k;
+	double head = p->course.heading, rollBase = 0.0, endBeat = pj_beat_at(p, rail[nr - 1].time);
+	u32 i;
+	memset(&k, 0, sizeof k);
+	for (i = 0; i < p->nshots && !k.oom; i++) {
+		const PjShot* s = &p->shots[i];
+		double b0 = i == 0 ? fmin(s->beat, pj_beat_at(p, 0.0)) : s->beat;
+		double b1 = i + 1 < p->nshots ? p->shots[i + 1].beat : fmax(endBeat, b0) + 1.0;
+		double nb = i + 1 < p->nshots ? p->shots[i + 1].blend : 0.0, last = b1 - nb, b;
+		bool track = s->course && s->place != 4;
+		DatCamKey key;
+		memset(&key, 0, sizeof key);
+		key.place = s->place;
+		key.dist = s->dist;
+		key.elev = s->elev;
+		key.persp = s->ortho ? 0 : 1;
+		memcpy(&key.e[0], s->target, sizeof s->target);
+		memcpy(&key.e[3], s->eye, sizeof s->eye);
+		if (last < b0) last = b0;
+		if (!track) {
+			/* one key; turning into the next shot, a free key of the pose it shows when the blend starts */
+			double h = rail_heading(rail, nr, ms_u(p, b0), head);
+			head = h;
+			key.time_ms = ms_u(p, b0);
+			key.yaw = (float)(s->course ? h + s->yaw : s->yaw);
+			memcpy(key.off, s->off, sizeof key.off);
+			key.e[6] = (float)(rollBase + s->roll);
+			key.interp = 0;
+			key_push(&k, &key);
+			if (nb > 0.0 && last > b0 && !k.oom) {
+				RenderCamKey* rk = (RenderCamKey*)calloc(k.n, sizeof *rk);
+				WchRail* wr = (WchRail*)calloc(nr, sizeof *wr);
+				if (rk && wr) {
+					RenderCamPose pose;
+					to_render_keys(k.v, k.n, rk);
+					to_wch_rail(rail, nr, wr);
+					render_cam_pose_at(rk, k.n, wr, nr, (s32)ms_u(p, last), true, &pose);
+					key.time_ms = ms_u(p, last);
+					key.place = 4;
+					memcpy(&key.e[0], pose.target, sizeof pose.target);
+					memcpy(&key.e[3], pose.eye, sizeof pose.eye);
+					key.interp = 1;
+					key_push(&k, &key);
+				} else k.oom = true;
+				free(rk);
+				free(wr);
+			}
+			rollBase += s->spin;
+			continue;
+		}
+		for (b = b0;; b += 1.0) {
+			bool fin = b >= last - 1e-9;
+			double at = fin ? last : b, h, c, sn;
+			u32 t = ms_u(p, at);
+			if (fin && i + 1 < p->nshots && nb <= 0.0 && t > 0) t--;    /* a cut: held to the millisecond before */
+			h = rail_heading(rail, nr, t, head);
+			head = h;
+			c = cos(h * D2R);
+			sn = sin(h * D2R);
+			key.time_ms = t;
+			key.yaw = (float)(h + s->yaw);
+			key.off[0] = (float)(s->off[0] * c + s->off[2] * sn);
+			key.off[1] = s->off[1];
+			key.off[2] = (float)(-s->off[0] * sn + s->off[2] * c);
+			key.e[6] = (float)(rollBase + s->roll + (last > b0 ? s->spin * (at - b0) / (last - b0) : 0.0));
+			/* into the next shot: its numbers if it follows the course too, else the two cameras' poses */
+			key.interp = fin ? (nb > 0.0 ? (p->shots[i + 1].course && p->shots[i + 1].place != 4 ? 2 : 1) : 0) : 2;
+			key_push(&k, &key);
+			if (fin) break;
+		}
+		rollBase += s->spin;
+	}
+	if (k.oom) { free(k.v); return NULL; }
+	*n = k.n;
+	return k.v;
+}
+
+/* section 4: the project's shots or keys, or one follow shot; always one at t = 0 (every shipped chart has it) */
+static DatCamKey* build_camera(const Project* p, const DatRailPt* rail, u32 nr, u32* n)
+{
+	DatCamKey* v;
+	u32 i, k = 0;
+	if (p->nshots) return build_shots(p, rail, nr, n);
+	if (!p->ncam) {
+		/* no camera.json: the follow camera, turning with the course */
+		Project q = *p;
+		PjShot follow;
+		memset(&follow, 0, sizeof follow);
+		snprintf(follow.kind, sizeof follow.kind, "follow");
+		follow.dist = 20.0f;
+		follow.elev = 120.0f;
+		follow.off[2] = 4.0f;
+		follow.course = true;
+		q.shots = &follow;
+		q.nshots = 1;
+		return build_shots(&q, rail, nr, n);
+	}
+	v = (DatCamKey*)calloc(p->ncam + 1, sizeof *v);
+	if (!v) return NULL;
 	cam_key(p, &p->cam[0], &v[0]);
 	if (v[0].time_ms > 0) { v[1] = v[0]; v[0].time_ms = 0; v[0].interp = 0; k = 1; }
 	for (i = 0; i < p->ncam; i++) cam_key(p, &p->cam[i], &v[k++]);
@@ -467,6 +608,244 @@ static void check_view(const Project* p, const DatNote* notes, const double* bea
 	}
 }
 
+/* A camera blending its elevation through straight above or below the rider (90 + 180 k
+ * degrees): the view's up turns over there, and the picture flips. */
+static void check_camera(const Project* p, const DatCamKey* k, u32 n, PjIssues* is)
+{
+	u32 i;
+	for (i = 0; i + 1 < n; i++) {
+		double a = k[i].elev, b = k[i + 1].elev, lo = a < b ? a : b, hi = a < b ? b : a, m;
+		if (k[i].interp != 2 || k[i].place == 4 || k[i + 1].place == 4) continue;
+		m = ceil((lo - 90.0) / 180.0) * 180.0 + 90.0;           /* the first 90 + 180 k at or above lo */
+		if (m > lo + 1e-3 && m < hi - 1e-3) {
+			pj_issue(is, PJ_WARN, "camera.json", pj_beat_at(p, k[i].time_ms), "the camera's elevation passes %g degrees (straight %s the rider) on the way to beat %.2f: the picture turns over there",
+			         m, fmod(fabs(m), 360.0) == 90.0 ? "over" : "under", pj_beat_at(p, k[i + 1].time_ms));
+			return;
+		}
+	}
+}
+
+/* ---- the scene (section 9), the particles (5), the screen effects (6) ------------------------------- */
+
+static void set_bytes(DatBytes* b, const char* s);
+
+static void rail_pos(const DatRailPt* v, u32 n, double t, double out[3])
+{
+	u32 lo = 0, hi = n, i;
+	double f;
+	while (lo < hi) { u32 mid = (lo + hi) / 2; if ((double)v[mid].time <= t) lo = mid + 1; else hi = mid; }
+	if (lo == 0) { out[0] = v[0].x; out[1] = v[0].y; out[2] = v[0].z; return; }
+	i = lo - 1;
+	if (i + 1 >= n) { out[0] = v[n - 1].x; out[1] = v[n - 1].y; out[2] = v[n - 1].z; return; }
+	f = v[i + 1].time > v[i].time ? (t - v[i].time) / (double)(v[i + 1].time - v[i].time) : 0.0;
+	out[0] = v[i].x + (v[i + 1].x - v[i].x) * f;
+	out[1] = v[i].y + (v[i + 1].y - v[i].y) * f;
+	out[2] = v[i].z + (v[i + 1].z - v[i].z) * f;
+}
+
+static DatKeyVec* vec_keys(u32 n)
+{
+	return (DatKeyVec*)calloc(n ? n : 1, sizeof(DatKeyVec));
+}
+
+/* One object of the scene: the model, where it is, how it looks, and its behaviours as key
+ * channels (stage.c's evaluation: a run of loop-flagged keys repeats; visibility fades over
+ * 250 ms into a changing key; ch1 translates, ch2 scales, ch3 rotates after the static ones). */
+static void make_object(const Project* p, const PjObject* o, u32 model, const double pos[3], float yaw, double beat,
+                        s32 loop_t0, double beat_ms, DatObject* d)
+{
+	u32 k;
+	memset(d, 0, sizeof *d);
+	d->idA = model;
+	d->idB = 0xffffffffu;
+	d->wire = o->wire;
+	d->pulse = o->hue;
+	d->nofade = o->nofade;
+	for (k = 0; k < 3; k++) { d->f[k] = (float)pos[k]; d->f[3 + k] = o->scale[k]; }
+	d->f[6] = yaw;                                 /* about +Y (stage.c rotation_matrix: the first angle) */
+	d->f[7] = -o->rot[0];                          /* about X, negated */
+	d->f[8] = o->rot[2];                           /* about Z */
+	d->f[9] = (float)((o->color >> 24) & 0xffu) / 255.0f;
+	d->f[10] = (float)((o->color >> 16) & 0xffu) / 255.0f;
+	d->f[11] = (float)((o->color >> 8) & 0xffu) / 255.0f;
+	d->f[12] = (float)(o->color & 0xffu) / 255.0f;
+	/* visibility: a window, faded in and out */
+	if (o->has_show || o->has_near) {
+		double a = o->has_show ? o->show[0] : beat - o->near_[0], b = o->has_show ? o->show[1] : beat + o->near_[1];
+		d->vis = (DatKeyVis*)calloc(3, sizeof *d->vis);
+		if (d->vis) {
+			d->nvis = 3;
+			d->vis[0].time = 0;
+			d->vis[0].vis = 0;
+			d->vis[1].time = ms_u(p, a);
+			d->vis[1].vis = 1;
+			d->vis[1].interp = 1;
+			d->vis[2].time = ms_u(p, b) > d->vis[1].time ? ms_u(p, b) : d->vis[1].time + 1;
+			d->vis[2].vis = 0;
+			d->vis[2].interp = 1;
+		}
+	}
+	/* bob: up and down, a cycle every two beats (a loop) */
+	if (o->bob != 0.0f && (d->vec[0] = vec_keys(3)) != NULL) {
+		d->nvec[0] = 3;
+		for (k = 0; k < 3; k++) {
+			d->vec[0][k].time = (u32)(loop_t0 + k * beat_ms);
+			d->vec[0][k].loop = 1;
+			d->vec[0][k].interp = 1;
+			d->vec[0][k].v[1] = k == 1 ? o->bob : 0.0f;
+		}
+	}
+	/* pulse: bigger on the beat, back by the half beat, held to the next (a loop) */
+	if (o->pulse != 0.0f && (d->vec[1] = vec_keys(3)) != NULL) {
+		d->nvec[1] = 3;
+		for (k = 0; k < 3; k++) {
+			float sc = k == 1 ? 1.0f : 1.0f + o->pulse;
+			d->vec[1][k].time = (u32)(loop_t0 + (k == 1 ? 0.5 : k) * beat_ms);
+			d->vec[1][k].loop = 1;
+			d->vec[1][k].interp = k == 0 ? 1 : 0;
+			d->vec[1][k].v[0] = d->vec[1][k].v[1] = d->vec[1][k].v[2] = sc;
+		}
+	}
+	/* spin: a whole turn about the object's own up in 360 / spin beats (a loop) */
+	if (o->spin != 0.0f && (d->vec[2] = vec_keys(2)) != NULL) {
+		double period = 360.0 / fabs(o->spin) * beat_ms;
+		d->nvec[2] = 2;
+		d->vec[2][0].time = (u32)loop_t0;
+		d->vec[2][1].time = (u32)(loop_t0 + period);
+		d->vec[2][0].loop = d->vec[2][1].loop = 1;
+		d->vec[2][0].interp = d->vec[2][1].interp = 1;
+		d->vec[2][1].v[0] = o->spin > 0.0f ? 360.0f : -360.0f;
+	}
+	/* fade: the colour to clear over a stretch */
+	if (o->has_fade && (d->col = (DatKeyCol*)calloc(3, sizeof *d->col)) != NULL) {
+		d->ncol = 3;
+		d->col[0].time = 0;
+		d->col[0].rgba = o->color;
+		d->col[1].time = ms_u(p, o->fade[0]);
+		d->col[1].rgba = o->color;
+		d->col[1].interp = 1;
+		d->col[2].time = ms_u(p, o->fade[1]) > d->col[1].time ? ms_u(p, o->fade[1]) : d->col[1].time + 1;
+		d->col[2].rgba = o->color & 0xffffff00u;
+	}
+}
+
+/* Section 9 from the project's objects (each repeat and mirror its own object), table A the
+ * models used, table B the one empty name every shipped chart has; the budget checks. */
+static bool build_scene(const Project* p, DatChart* c, PjIssues* is)
+{
+	DatS9* s9 = &c->s9;
+	u32 i, k, total = 0, keys = 0;
+	double b0 = ceil(pj_beat_at(p, 0.0) - 1e-9), beat_ms = 60000.0 / (double)pj_bpm_at(p, b0);
+	s32 t0 = (s32)ms_u(p, b0);
+	const char* F = "stage.json";
+	memset(s9, 0, sizeof *s9);
+	s9->nB = 1;
+	s9->B = (DatBytes*)calloc(1, sizeof *s9->B);
+	if (!s9->B) return false;
+	s9->B[0].b = (u8*)calloc(1, 1);
+	if (!p->nobjs) return true;
+	for (i = 0; i < p->nobjs; i++) {
+		const PjObject* o = &p->objs[i];
+		u32 copies = 1;
+		if (o->on_course && o->every > 0.0 && o->until > o->at) copies = (u32)floor((o->until - o->at) / o->every + 1e-9) + 1;
+		if (!o->on_course && o->scatter) copies = o->scatter;
+		total += copies * (o->mirror ? 2 : 1);
+	}
+	if (total > 20000) { pj_issue(is, PJ_ERROR, F, NAN, "%u objects: far past the games' 1,700 (check \"every\" and \"until\")", total); return false; }
+	s9->A = (DatBytes*)calloc(p->nobjs, sizeof *s9->A);
+	s9->obj = (DatObject*)calloc(total, sizeof *s9->obj);
+	if (!s9->A || !s9->obj) return false;
+	for (i = 0; i < p->nobjs; i++) {
+		const PjObject* o = &p->objs[i];
+		u32 model;
+		double b;
+		for (model = 0; model < s9->nA && !(s9->A[model].n == strlen(o->model) && !memcmp(s9->A[model].b, o->model, s9->A[model].n)); model++) {}
+		if (model == s9->nA) set_bytes(&s9->A[s9->nA++], o->model);
+		for (b = o->at;; b += o->every) {
+			int side;
+			for (side = 0; side < (o->mirror ? 2 : 1); side++) {
+				double pos[3], h = 0.0;
+				float yaw = o->rot[1];
+				if (o->on_course) {
+					double P[3], t = pj_ms_at(p, b), ox = side ? -o->off[0] : o->off[0], c0, s0;
+					rail_pos(c->s2, c->n2, t, P);
+					h = rail_heading(c->s2, c->n2, t, p->course.heading);
+					c0 = cos(h * D2R);
+					s0 = sin(h * D2R);
+					/* right (-cos h, 0, sin h), up, ahead (sin h, 0, cos h) */
+					pos[0] = P[0] - ox * c0 + o->off[2] * s0;
+					pos[1] = P[1] + o->off[1];
+					pos[2] = P[2] + ox * s0 + o->off[2] * c0;
+					if (o->face) yaw += (float)h;
+					if (side) yaw = -yaw + (o->face ? 2.0f * (float)h : 0.0f);
+				} else {
+					memcpy(pos, (double[3]){ o->pos[0] * (side ? -1.0 : 1.0), o->pos[1], o->pos[2] }, sizeof pos);
+				}
+				if (!o->on_course && o->scatter) {
+					/* scattered round pos: a hash of the seed and the copy, the same every build */
+					u32 j;
+					for (j = 0; j < o->scatter; j++) {
+						double q[3];
+						u32 h = o->seed * 2654435761u + j * 40503u + 1u, a;
+						for (a = 0; a < 3; a++) {
+							h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16;
+							q[a] = pos[a] + ((a == 1 ? 0.0 : -0.5) + (h & 0xffffu) / 65536.0) * o->spread[a];
+						}
+						make_object(p, o, model, q, yaw + (float)((h >> 16) % 360u), b, t0, beat_ms, &s9->obj[s9->nobj++]);
+					}
+					continue;
+				}
+				make_object(p, o, model, pos, yaw, b, t0, beat_ms, &s9->obj[s9->nobj++]);
+			}
+			if (!(o->on_course && o->every > 0.0) || b + o->every > o->until + 1e-9) break;
+		}
+	}
+	for (i = 0; i < s9->nobj; i++) {
+		keys += s9->obj[i].nvis + s9->obj[i].ncol;
+		for (k = 0; k < 3; k++) keys += s9->obj[i].nvec[k];
+	}
+	/* the budgets the shipped stages keep (docs/chart-editor.md 5) */
+	if (s9->nA > 48) pj_issue(is, PJ_ERROR, F, NAN, "%u models: the shipped stages use 53 at the most and 48 in all but one; keep to 32", (unsigned)s9->nA);
+	else if (s9->nA > 32) pj_issue(is, PJ_WARN, F, NAN, "%u models: over the 32 that keep a stage safe everywhere", (unsigned)s9->nA);
+	if (s9->nobj > 1700) pj_issue(is, PJ_ERROR, F, NAN, "%u objects: over the 1,700 the shipped stages stay under (99 in 100)", (unsigned)s9->nobj);
+	else if (s9->nobj > 700) pj_issue(is, PJ_WARN, F, NAN, "%u objects: over the 700 that keep a stage safe everywhere", (unsigned)s9->nobj);
+	if (keys > 47137) pj_issue(is, PJ_ERROR, F, NAN, "%u keys: over the most any shipped stage has (47,137)", keys);
+	else if (keys > 20000) pj_issue(is, PJ_WARN, F, NAN, "%u keys: over the 20,000 that keep a stage safe everywhere", keys);
+	if (p->ntempo > 1) {
+		for (i = 0; i < p->nobjs; i++)
+			if (p->objs[i].pulse != 0.0f || p->objs[i].spin != 0.0f || p->objs[i].bob != 0.0f) {
+				pj_issue(is, PJ_NOTE, F, NAN, "pulse, spin and bob keep the first tempo's beat: after a tempo change they drift off the beat");
+				break;
+			}
+	}
+	return true;
+}
+
+static void build_fx(const Project* p, DatChart* c)
+{
+	u32 i;
+	if (p->nfx && (c->s6 = (DatS6*)calloc(p->nfx, sizeof *c->s6)) != NULL) {
+		c->n6 = p->nfx;
+		for (i = 0; i < p->nfx; i++) { c->s6[i].time = ms_u(p, p->fx[i].beat); c->s6[i].kind = p->fx[i].kind; c->s6[i].rgba = p->fx[i].rgba; }
+	}
+	if (p->nparts && (c->s5 = (DatS5*)calloc(p->nparts, sizeof *c->s5)) != NULL) {
+		c->n5 = p->nparts;
+		for (i = 0; i < p->nparts; i++) {
+			const PjParticles* q = &p->parts[i];
+			DatS5* r = &c->s5[i];
+			r->time = ms_u(p, q->beat);
+			r->a = 1;                                      /* the corpus' most common */
+			r->mode = q->mode;
+			r->res = 33 + q->sprite;                       /* the effect list's 34..38 */
+			r->rgba = q->rgba;
+			r->f[0] = q->drift[0]; r->f[1] = q->drift[1]; r->f[2] = q->drift[2];
+			r->f[3] = q->every;
+			r->f[4] = q->life;
+			r->d = q->size;
+		}
+	}
+}
+
 /* ---- one chart ------------------------------------------------------------------------------------ */
 
 static void set_bytes(DatBytes* b, const char* s)
@@ -568,10 +947,13 @@ bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, 
 	c->s2 = rail.v;
 	c->n2 = rail.n;
 	check_way(p, c->s2, c->n2, is);
-	c->s4 = build_camera(p, &c->n4);
+	c->s4 = build_camera(p, c->s2, c->n2, &c->n4);
 	rk = (RenderCamKey*)calloc(c->n4 ? c->n4 : 1, sizeof *rk);
 	wr = (WchRail*)calloc(c->n2, sizeof *wr);
 	if (!c->s4 || !rk || !wr) { free(ord); free(nbeats); free(rk); free(wr); pj_issue(is, PJ_ERROR, F, NAN, "out of memory"); return false; }
+	check_camera(p, c->s4, c->n4, is);
+	if (!build_scene(p, c, is)) pj_issue(is, PJ_ERROR, "stage.json", NAN, "the scene could not be built");
+	build_fx(p, c);
 	to_render_keys(c->s4, c->n4, rk);
 	to_wch_rail(c->s2, c->n2, wr);
 
@@ -608,10 +990,13 @@ bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, 
 	}
 	blk->lane.nnotes = k;
 	blk = &s->b[1];
-	blk->tag = 3;                                              /* a byte per scene object: none */
+	blk->tag = 3;                                              /* a byte per scene object (0 in every shipped one) */
 	blk->parsed = true;
+	blk->n3 = c->s9.nobj;
+	blk->b3 = (u8*)calloc(blk->n3 ? blk->n3 : 1, 1);
+	if (!blk->b3) blk->n3 = 0;
 	blk->size_kept = true;
-	blk->size = 4 * 0 + 1;                                     /* every shipped tag 3 states 4 n + 1 */
+	blk->size = 4 * blk->n3 + 1;                               /* every shipped tag 3 states 4 n + 1 */
 	s->tail.n = 1;                                             /* and every sidecar ends with a 0 */
 	s->tail.b = (u8*)calloc(1, 1);
 	if (!s->tail.b) s->tail.n = 0;
@@ -683,6 +1068,10 @@ bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, 
 	c->ext.n1 = c->n8;
 	c->ext.x1 = (DatX1*)calloc(c->n8 ? c->n8 : 1, sizeof *c->ext.x1);
 	if (!c->ext.x1) c->ext.n1 = 0;
+	c->ext.n2 = c->s9.nobj;                                    /* no parents */
+	c->ext.x2 = (s16*)malloc((c->s9.nobj ? c->s9.nobj : 1) * sizeof *c->ext.x2);
+	if (c->ext.x2) for (i = 0; i < c->s9.nobj; i++) c->ext.x2[i] = -1;
+	else c->ext.n2 = 0;
 
 	return is ? is->errors == errors0 : true;
 }

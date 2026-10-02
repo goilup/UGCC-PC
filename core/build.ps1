@@ -44,8 +44,8 @@ if ($Opus -or -not (Test-Path $opusLib)) {
 # ---- the core -------------------------------------------------------------------
 $src = Join-Path $PSScriptRoot 'src'
 $files = 'chart.c', 'judge.c', 'score.c', 'render_project.c', 'config.c', 'input_sides.c',
-	'gz.c', 'ufile.c', 'src_chart.c', 'gamedir.c', 'texdec.c', 'media.c', 'stage.c', 'items.c', 'rules.c', 'datfile.c',
-	'json.c', 'project.c', 'stagebuild.c', 'ugcc_api.c' |
+	'gz.c', 'ufile.c', 'src_chart.c', 'gamedir.c', 'texdec.c', 'media.c', 'mediaw.c', 'stage.c', 'items.c', 'rules.c', 'datfile.c',
+	'json.c', 'project.c', 'stagebuild.c', 'export.c', 'difficulty.c', 'ugcc_api.c' |
 	ForEach-Object { Join-Path $src $_ }
 # the programs below take the modules as sources (their functions are not the DLL's exports)
 [string[]]$mods = $files | Where-Object { $_ -notlike '*ugcc_api.c' }
@@ -62,6 +62,12 @@ if ($LASTEXITCODE) { throw 'dat_roundtrip.exe failed' }
 if ($LASTEXITCODE) { throw 'ugcc_build.exe failed' }
 & $clang -std=c11 @opt @warn "-I$src" ('-I' + (Join-Path $opusSrc 'include')) (Join-Path $PSScriptRoot 'tests\slide_solve.c') @mods $opusLib -o (Join-Path $out 'slide_solve.exe')
 if ($LASTEXITCODE) { throw 'slide_solve.exe failed' }
+# the media writers' proof over a game's jackets and music (tests/media_write.c)
+& $clang -std=c11 @opt @warn "-I$src" ('-I' + (Join-Path $opusSrc 'include')) (Join-Path $PSScriptRoot 'tests\media_write.c') @mods $opusLib -o (Join-Path $out 'media_write.exe')
+if ($LASTEXITCODE) { throw 'media_write.exe failed' }
+# the level model fitted on a game's charts (tests/level_fit.c)
+& $clang -std=c11 @opt @warn "-I$src" ('-I' + (Join-Path $opusSrc 'include')) (Join-Path $PSScriptRoot 'tests\level_fit.c') @mods $opusLib -o (Join-Path $out 'level_fit.exe')
+if ($LASTEXITCODE) { throw 'level_fit.exe failed' }
 $plug = Join-Path $root 'unity\Assets\Plugins\x86_64'
 if (Test-Path (Join-Path $root 'unity\Assets')) {
 	New-Item -ItemType Directory -Force $plug | Out-Null

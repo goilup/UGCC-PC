@@ -11,6 +11,7 @@ using System.IO;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
+using Ugcc.Core;
 
 namespace Ugcc
 {
@@ -46,6 +47,7 @@ namespace Ugcc
 		void Next(double wait = 0.0)
 		{
 			tStep++;
+			tShotDone = false;
 			tAt = Time.realtimeSinceStartupAsDouble + wait;
 		}
 
@@ -327,10 +329,391 @@ namespace Ugcc
 			}
 			case 14:
 				tShot("e10_mouse_keys.png");
+				// COURSE & CAMERA: the sections, a course and a camera from the music
+				page = Page.Course;
+				FindSections();
+				tLog("sections: " + string.Join(", ", p.Sections.ConvertAll(x => x.Name + "@" + StageProject.Fmt(x.Beat)).ToArray()));
+				shapeStyle = MusicShape.Style.Lively;
+				ShapeFromMusic(false);
+				AutoCamera();
+				tLog(string.Format("shaped: {0} segments ({1}), {2} shots ({3})", p.Course.Segments.Count,
+				                   string.Join(" ", p.Course.Segments.ConvertAll(x => StageProject.Fmt(x.Beats) + ":" + SegLabel(x).Replace(" ", "")).ToArray()),
+				                   p.Camera.Shots.Count, string.Join(" ", p.Camera.Shots.ConvertAll(x => x.Kind + "@" + StageProject.Fmt(x.Beat)).ToArray())));
+				cursorBeat = 20;
+				viewStart = 0;
+				viewBeats = 64;
+				Next(1.5);
+				break;
+			case 15:
+				if (needBuild || report == null) { tAt += 0.2; break; }
+				tLog(string.Format("course built: ok {0}, {1} errors, {2} warnings, {3} camera keys", report.Ok, report.Errors, report.Warnings, pvChart != null ? pvChart.Info.CamKeyCount : 0));
+				foreach (Ugcc.Core.BuildIssue x in report.Issues) tLog("  check: " + x.Severity + " " + x.File + (x.HasBeat ? " beat " + StageProject.Fmt(x.Beat) : "") + ": " + x.Text);
+				tShot("e11_course.png");
+				Next(0.5);
+				break;
+			case 16: {
+				// the lanes by mouse: segment 2's end dragged a bar later, the second shot dragged a beat on
+				float sy = SegLaneY, hy = ShotLaneY;
+				int k = Math.Min(1, p.Course.Segments.Count - 1);
+				double endB = SegStart(k + 1), was = p.Course.Segments[k].Beats;
+				LaneMouse(new UnityEngine.Event { type = EventType.MouseDown, mousePosition = new Vector2(BeatX(endB), sy), button = 0 });
+				LaneMouse(new UnityEngine.Event { type = EventType.MouseDrag, mousePosition = new Vector2(BeatX(endB + 4), sy), button = 0 });
+				LaneMouse(new UnityEngine.Event { type = EventType.MouseUp, mousePosition = new Vector2(BeatX(endB + 4), sy), button = 0 });
+				double now = p.Course.Segments[k].Beats;
+				string shotLog = "no second shot";
+				if (p.Camera.Shots.Count > 1) {
+					double sb = p.Camera.Shots[1].Beat;
+					LaneMouse(new UnityEngine.Event { type = EventType.MouseDown, mousePosition = new Vector2(BeatX(sb), hy), button = 0 });
+					LaneMouse(new UnityEngine.Event { type = EventType.MouseDrag, mousePosition = new Vector2(BeatX(sb + 1), hy), button = 0 });
+					LaneMouse(new UnityEngine.Event { type = EventType.MouseUp, mousePosition = new Vector2(BeatX(sb + 1), hy), button = 0 });
+					shotLog = "shot 2 " + StageProject.Fmt(sb) + " -> " + StageProject.Fmt(p.Camera.Shots[1].Beat);
+				}
+				tLog(string.Format("lanes: segment {0} {1} -> {2} beats ({3}); {4}; selected segment {5} shot {6}", k + 1, StageProject.Fmt(was), StageProject.Fmt(now),
+				                   now == was + 4 ? "right" : "WRONG", shotLog, selSeg, selShot));
+				Undo();
+				Undo();
+				tLog("undone twice: segment " + (k + 1) + " is " + StageProject.Fmt(p.Course.Segments[k].Beats) + " beats again");
+				Save();
+				tLog("course.json and camera.json written: " + System.IO.File.Exists(System.IO.Path.Combine(p.Folder, "course.json")) + " / " + System.IO.File.Exists(System.IO.Path.Combine(p.Folder, "camera.json")));
+				selSeg = 2;
+				Next(0.6);
+				break;
+			}
+			case 17:
+				tShot("e12_segment.png");
+				tPlayDone = false;
+				TestShotAt = p.MsAt(36) / 1000.0;
+				TestShotName = "e13_playtest_course.png";
+				StartPlaytest(double.NaN, true);
+				Next(0.5);
+				break;
+			case 18:
+				if (!tPlayDone) { tAt += 0.5; break; }
+				tLog("playtest on the shaped course: " + status);
+				Next(0.3);
+				break;
+			case 19: {
+				// STAGE: kits of the game's own models (picked here from what the game folder has), cues
+				page = Page.Stage;
+				Game g = game();
+				if (g == null) { tLog("no game: the stage steps are skipped"); tStep = 24; break; }
+				string[] names = g.ModelNames();
+				List<string> small = new List<string>();
+				foreach (string m in names) {
+					ModelInfo mi;
+					if (small.Count < 3 && g.ModelInfo(m, out mi) && mi.VertexCount >= 8 && mi.VertexCount <= 400 && mi.TriIndexCount > 0) small.Add(m);
+					if (small.Count == 3) break;
+				}
+				tLog(names.Length + " models in the game; " + small.Count + " small ones picked for the kits");
+				if (small.Count < 3) { tStep = 24; break; }
+				cursorBeat = 0;
+				AddKit(0, small[0]);
+				cursorBeat = 32;
+				AddKit(1, small[1]);
+				AddKit(5, small[2]);
+				AddCue(CueLane.Back);
+				StageD.Background[0].Colors = new[] { "#200830", "#200830", "#401060", "#401060" };
+				AddCue(CueLane.Fx);
+				StageD.Effects[0].Effect = "rays";
+				AddCue(CueLane.Particles);
+				selObj = 0;
+				cursorBeat = 36;
+				viewStart = 0;
+				viewBeats = 64;
+				tLog("stage: " + StageD.Objects.Count + " entries (" + string.Join(", ", StageD.Objects.ConvertAll(o => o.Label + " x" + o.Copies).ToArray()) + "), " +
+				     StageD.Background.Count + " background, " + StageD.Effects.Count + " effect, " + StageD.Particles.Count + " particles");
+				Next(2.0);
+				break;
+			}
+			case 20:
+				if (needBuild || report == null || (pvStageR == null && pvChart != null && game() != null && pvStageKey == null)) { tAt += 0.2; break; }
+				tLog(string.Format("stage built: ok {0}, {1} errors, {2} warnings; the 3D scene {3}", report.Ok, report.Errors, report.Warnings, pvStage != null ? pvStage.Info.ObjectCount + " objects, " + pvStage.Info.ModelsLoaded + " of " + pvStage.Info.ModelCount + " models read" : "none"));
+				foreach (Ugcc.Core.BuildIssue x in report.Issues) tLog("  check: " + x.Severity + " " + x.File + (x.HasBeat ? " beat " + StageProject.Fmt(x.Beat) : "") + ": " + x.Text);
+				tLog(string.Format("budget: {0} models, {1} objects, at most {2} drawn at once (bar {3}), {4} triangles, {5} line segments", budget.Models, budget.Objects, budget.MaxDrawn,
+				                   Math.Floor(budget.WorstBeat / 4) + 1, budget.MaxTris, budget.MaxSegments));
+				tShot("e14_stage.png");
+				selObj = -1;
+				Next(0.6);
+				break;
+			case 21:
+				tShot("e15_stage_overview.png");
+				OpenLibrary(m => { });
+				libPick = StageD.Objects[0].Model;
+				Next(0.8);
+				break;
+			case 22:
+				tShot("e16_library.png");
+				libOpen = false;
+				Save();
+				tLog("stage.json written: " + System.IO.File.Exists(System.IO.Path.Combine(p.Folder, "stage.json")));
+				tPlayDone = false;
+				TestShotAt = p.MsAt(36) / 1000.0;
+				TestShotName = "e17_playtest_stage.png";
+				StartPlaytest(32, true);
+				Next(0.5);
+				break;
+			case 23:
+				if (!tPlayDone) { tAt += 0.5; break; }
+				tLog("playtest with the scenery from beat 32: " + status);
+				Next(0.2);
+				break;
+			case 24:
+				// HELP (E6): EXTRA made from the music
+				page = Page.Chart;
+				diff = 3;
+				if (p.Charts[3] == null) p.Charts[3] = new List<EdNote>();
+				AutoChart(3, false);
+				tLog("from the music, EXTRA: " + Kinds(p.Charts[3]));
+				Next(1.0);
+				break;
+			case 25:
+				if (needBuild) { tAt += 0.2; break; }
+				LogChecks(3);
+				// NORMAL derived from EXTRA, EASY from the music
+				diff = 1;
+				if (p.Charts[1] == null) p.Charts[1] = new List<EdNote>();
+				DeriveChart(1);
+				tLog("NORMAL from " + DiffName(HarderSource(1) >= 0 ? HarderSource(1) : 3) + " (the nearest harder): " + Kinds(p.Charts[1]));
+				diff = 0;
+				if (p.Charts[0] == null) p.Charts[0] = new List<EdNote>();
+				AutoChart(0, false);
+				tLog("from the music, EASY: " + Kinds(p.Charts[0]));
+				Next(1.0);
+				break;
+			case 26:
+				if (needBuild) { tAt += 0.2; break; }
+				LogChecks(0);
+				LogChecks(1);
+				for (int d = 0; d < 4; d++)
+					tLog(DiffName(d) + ": " + (p.Charts[d] != null ? p.Charts[d].Count + " notes; " + (rating[d] != null ? SuggestLine(d) : "not rated") : "none"));
+				diff = 3;
+				sel.Clear();
+				Next(0.6);
+				break;
+			case 27:
+				if (!tShotDone) { tShot("e18_help_extra.png"); tShotDone = true; tAt += 0.2; break; }
+				if (game() == null) { tLog("no game: the EXTRA playtest is skipped"); tStep = 29; break; }
+				tPlayDone = false;
+				TestShotAt = p.MsAt(40) / 1000.0;
+				TestShotName = "e19_playtest_extra.png";
+				StartPlaytest(double.NaN, true);
+				Next(0.5);
+				break;
+			case 28:
+				if (!tPlayDone) { tAt += 0.5; break; }
+				tLog("the EXTRA from the music on autoplay: " + status);
+				diff = 2;
+				Next(0.2);
+				break;
+			case 29: {
+				// EXPORT: in place of a song of Wai Wai Party (the open game), with a jacket
+				Game g = game();
+				if (g == null || g.Info.Kind != GameKind.WaiWaiParty) { tLog("the open game is not Wai Wai Party: its export is skipped"); tStep = 32; break; }
+				MakeTestJacket();
+				page = Page.Export;
+				exTarget = ExTarget.Wwp;
+				st.exportWwpGame = "";
+				List<Song> cand = ExCandidates(ExTarget.Wwp, g);
+				Song s = cand.Find(x => x.Info.Id == 1) ?? cand[0];
+				SetExSongId(ExTarget.Wwp, s.Info.Id);
+				exJacket[1] = true;
+				RunExport(ExTarget.Wwp, g, s);
+				LogExport("Wai Wai Party", s);
+				CheckExport(48000, 512, 512);
+				Next(0.6);
+				break;
+			}
+			case 30:
+				if (!tShotDone) { tShot("e20_export_wwp.png"); tShotDone = true; tAt += 0.2; break; }
+				if (exReport == null || !exReport.Ok) { tLog("the Wai Wai Party export failed: not played"); tStep = 32; break; }
+				tPlayDone = false;
+				TestShotAt = p.MsAt(36) / 1000.0;
+				TestShotName = "e21_play_wwp_export.png";
+				TryExport(true);
+				Next(0.5);
+				break;
+			case 31:
+				if (!tPlayDone) { tAt += 0.5; break; }
+				tLog("the Wai Wai Party export played in UGCC: " + status);
+				Next(0.2);
+				break;
+			case 32: {
+				// in place of a song of the arcade (-editorarcade <folder>), its hit tracks rendered
+				if (string.IsNullOrEmpty(TestArcade)) { tLog("no -editorarcade folder: the arcade export is skipped"); tStep = 35; break; }
+				MakeTestJacket();
+				page = Page.Export;
+				exTarget = ExTarget.Arcade;
+				st.exportArcadeGame = TestArcade;
+				Game g = ExGame(ExTarget.Arcade);
+				if (g == null) { tLog("the arcade folder did not open: " + exGameErr[2]); tStep = 35; break; }
+				List<Song> cand = ExCandidates(ExTarget.Arcade, g);
+				Song s = cand.Find(x => x.Info.Id == 1) ?? cand[0];
+				SetExSongId(ExTarget.Arcade, s.Info.Id);
+				// the scenery the test made is Wai Wai Party's models: only those the arcade has too (undone after)
+				int before = StageD.Objects.Count;
+				ModelInfo mi;
+				Changing();
+				tArcadeUndo = true;
+				StageD.Objects.RemoveAll(o => !g.ModelInfo(o.Model, out mi));
+				p.StageEdited = true;
+				tLog("the arcade has the models of " + StageD.Objects.Count + " of the scenery's " + before + " entries: the rest left out of this export");
+				exJacket[2] = true;
+				RunExport(ExTarget.Arcade, g, s);
+				LogExport(g.KindName + " (" + Path.GetFileName(g.Root.TrimEnd('/', '\\')) + ")", s);
+				CheckExport(44100, 512, 256);
+				Next(0.6);
+				break;
+			}
+			case 33:
+				if (!tShotDone) { tShot("e22_export_arcade.png"); tShotDone = true; tAt += 0.2; break; }
+				if (tArcadeUndo) { Undo(); tArcadeUndo = false; }                 // the scenery as it was
+				if (exReport == null || !exReport.Ok) { tLog("the arcade export failed: not played"); tStep = 35; break; }
+				tPlayDone = false;
+				TestShotAt = p.MsAt(36) / 1000.0;
+				TestShotName = "e23_play_arcade_export.png";
+				TryExport(true);
+				Next(0.5);
+				break;
+			case 34:
+				if (!tPlayDone) { tAt += 0.5; break; }
+				tLog("the arcade export played in UGCC: " + status);
+				Next(0.2);
+				break;
+			case 35: {
+				// installed as a custom song of UGCC-PC (into the test's own Songs folder)
+				exTarget = ExTarget.Ugcc;
+				InstallUgcc();
+				string ini = exInstall != null && exInstall.Ok ? Path.Combine(exInstall.Folder, "song.ini") : "";
+				tLog(string.Format("installed in UGCC-PC: ok {0}, {1} errors, {2} warnings, {3}", exInstall != null && exInstall.Ok, exInstall != null ? exInstall.Errors : -1,
+				                   exInstall != null ? exInstall.Warnings : -1, File.Exists(ini) ? Path.GetFileName(exInstall.Folder) + "/song.ini written, " + Directory.GetFiles(exInstall.Folder).Length + " files" : "NO song.ini"));
+				Game g = game();
+				if (g != null && File.Exists(ini)) {
+					using (Game again = Game.Open(g.Root, Path.GetDirectoryName(exInstall.Folder))) {
+						Song c = Array.Find(again.Songs, x => x.IsCustom && x.CustomDir.TrimEnd('/', '\\').EndsWith(p.Name, StringComparison.OrdinalIgnoreCase));
+						tLog("the game lists it: " + (c != null ? "\"" + c.Title + "\" under CUSTOM, " + (c.Info.HasChart(2) ? "HARD " + c.Info.Level(2) : "no HARD") : "NO"));
+					}
+				}
+				tShot("e24_install.png");
+				Next(0.3);
+				break;
+			}
+			case 36:
 				tLog("editor test done");
 				tLog = null;
 				tDone();
 				break;
+			}
+		}
+
+		/// <summary>(-editorarcade) the arcade game folder the export test uses.</summary>
+		public string TestArcade;
+		bool tArcadeUndo, tShotDone;
+
+		/// <summary>(The autotest) a chart's notes by kind.</summary>
+		static string Kinds(List<EdNote> notes)
+		{
+			if (notes == null) return "none";
+			SortedDictionary<string, int> c = new SortedDictionary<string, int>();
+			foreach (EdNote n in notes) { int k; c.TryGetValue(n.Label, out k); c[n.Label] = k + 1; }
+			string s = notes.Count + " notes:";
+			foreach (KeyValuePair<string, int> kv in c) s += " " + kv.Key + " " + kv.Value;
+			return s;
+		}
+
+		/// <summary>(The autotest) the build's checks of one chart.</summary>
+		void LogChecks(int d)
+		{
+			if (report == null) { tLog("no build"); return; }
+			string file = "charts/" + StageProject.DiffFiles[d] + ".json";
+			int n = 0;
+			foreach (BuildIssue x in report.Issues)
+				if (x.File == file) { tLog("  check " + DiffName(d) + ": " + x.Severity + (x.HasBeat ? " beat " + StageProject.Fmt(x.Beat) : "") + ": " + x.Text); n++; }
+			tLog("  " + DiffName(d) + " built: ok " + report.Ok + ", " + n + " checks on it");
+		}
+
+		/// <summary>(The autotest) a 640 x 400 picture as the project's jacket: four colours and a ring, so a
+		/// misplaced or mirrored export shows.</summary>
+		void MakeTestJacket()
+		{
+			if (File.Exists(p.JacketPath) && p.Jacket == "art/test_jacket.png") return;
+			const int w = 640, h = 400;
+			Texture2D t = new Texture2D(w, h, TextureFormat.RGBA32, false);
+			Color32[] px = new Color32[w * h];
+			for (int y = 0; y < h; y++)
+				for (int x = 0; x < w; x++) {
+					float dx = x - w * 0.5f, dy = y - h * 0.5f, d = Mathf.Sqrt(dx * dx + dy * dy);
+					bool top = y >= h / 2, leftSide = x < w / 2;              // Unity: row 0 is the bottom
+					Color32 c = top ? (leftSide ? new Color32(230, 40, 60, 255) : new Color32(40, 200, 90, 255)) : (leftSide ? new Color32(40, 90, 230, 255) : new Color32(240, 220, 40, 255));
+					if (Mathf.Abs(d - 120f) < 14f) c = new Color32(255, 255, 255, 255);
+					px[y * w + x] = c;
+				}
+			t.SetPixels32(px);
+			t.Apply();
+			Directory.CreateDirectory(Path.Combine(p.Folder, "art"));
+			File.WriteAllBytes(Path.Combine(p.Folder, "art", "test_jacket.png"), t.EncodeToPNG());
+			UnityEngine.Object.Destroy(t);
+			Changing();
+			p.Jacket = "art/test_jacket.png";
+			Changed();
+			Save();
+		}
+
+		void LogExport(string what, Song s)
+		{
+			if (exReport == null) { tLog("export to " + what + ": no report (" + status + ")"); return; }
+			tLog(string.Format("export to {0} over \"{1}\" (id {2}): ok {3}, {4} errors, {5} warnings, {6} files", what, s.Title, s.Info.Id, exReport.Ok, exReport.Errors, exReport.Warnings, exReport.Files.Count));
+			foreach (BuildIssue x in exReport.Issues) tLog("  check: " + x.Severity + " " + x.File + (x.HasBeat ? " beat " + StageProject.Fmt(x.Beat) : "") + ": " + x.Text);
+		}
+
+		/// <summary>(The autotest) every exported file read back by UGCC's own readers: the charts (their notes, the
+		/// header's version), the music (its rate and length against the project's), the hit tracks, the jacket (its
+		/// size, and its four colours where the test jacket has them).</summary>
+		void CheckExport(int rate, int jw, int jh)
+		{
+			if (exReport == null || !exReport.Ok) return;
+			double musicS = audio.Length;
+			foreach (ExportedFile f in exReport.Files) {
+				string line = "  " + f.Rel + ": ";
+				try {
+					if (!File.Exists(f.Path)) { tLog(line + "MISSING"); continue; }
+					switch (f.Kind) {
+					case ExportReport.KindChart:
+						using (Chart c = Chart.Load(f.Path)) {
+							byte[] head = File.ReadAllBytes(f.Path);
+							string ver = f.Path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) ? "gzipped" : "version " + ((head[48] << 24) | (head[49] << 16) | (head[50] << 8) | head[51]);
+							int want = p.Charts[f.Diff] != null ? p.Charts[f.Diff].Count : -1;
+							tLog(line + c.Info.NoteCount + " notes (the project's " + StageProject.DiffFiles[f.Diff] + ": " + want + "), " + ver);
+						}
+						break;
+					case ExportReport.KindMusic:
+					case ExportReport.KindHitTrack:
+						using (AudioDecoder a = new AudioDecoder(f.Path)) {
+							float[] buf = new float[4096 * a.Info.Channels];
+							double peak = 0;
+							int got, total = 0;
+							while ((got = a.Read(buf, 4096)) > 0) { total += got; for (int i = 0; i < got * a.Info.Channels; i++) peak = Math.Max(peak, Math.Abs(buf[i])); }
+							tLog(line + string.Format("{0} Hz {1} ch, {2:0.00} s (the music {3:0.00} s), peak {4:0.00}{5}", a.Info.Rate, a.Info.Channels, total / (double)a.Info.Rate, musicS, peak,
+							                          a.Info.Rate == rate ? "" : "  (WANTED " + rate + " Hz)"));
+						}
+						break;
+					case ExportReport.KindJacket: {
+						int w, h;
+						byte[] px = ImageDecoder.Load(f.Path, false, out w, out h);
+						if (px == null) { tLog(line + "DOES NOT LOAD"); break; }
+						// the test jacket's quadrants: red top left, green top right, blue bottom left, yellow bottom right
+						int sz = jh == 256 ? 160 : w;
+						Func<int, int, string> at = (x, y) => { int o = (y * w + x) * 4; return px[o] + "," + px[o + 1] + "," + px[o + 2]; };
+						tLog(line + w + " x " + h + (w == jw && h == jh ? "" : "  (WANTED " + jw + " x " + jh + ")") + "; quadrants " + at(sz / 8, sz / 8) + " | " + at(sz * 7 / 8, sz / 8) + " | " +
+						     at(sz / 8, sz * 7 / 8) + " | " + at(sz * 7 / 8, sz * 7 / 8));
+						break;
+					}
+					default:
+						tLog(line + new FileInfo(f.Path).Length + " bytes");
+						break;
+					}
+				} catch (Exception e) {
+					tLog(line + "FAILED: " + e.Message);
+				}
 			}
 		}
 	}

@@ -2,11 +2,9 @@
 
 UGCC-PC's own editor for custom stages: on the title screen, **STAGE EDITOR**
 (or the E key). It edits a stage project (the files are described in
-[stage-project.md](stage-project.md)) and plays it in the game itself.
-This is step E2 of [chart-editor.md](chart-editor.md): the SONG and CHART
-tabs. The course, the camera and the scenery are still edited as files
-(course.json, camera.json, stage.json) until their tabs arrive; the editor
-keeps them and builds with them.
+[stage-project.md](stage-project.md)), plays it in the game itself, and
+exports it to UGCC-PC, Wai Wai Party and the arcade. Steps E2 to E6 of
+[chart-editor.md](chart-editor.md).
 
 ## Starting
 
@@ -80,6 +78,103 @@ once: it records as a HIT. Esc stops; Ctrl+Z takes the whole take back.
 `ugcc_build`, and the game's rules are checked (docs/stage-project.md
 lists them). Click a check to go to its note.
 
+**Help** (on the right when no note is selected, and on an empty chart's page):
+
+- **Suggested level**: the level the open game would list for the chart, from
+  how it plays (notes a second, the busiest five seconds, the share of slides,
+  two-hand notes and sustains, how many come fast) and which difficulty it is.
+  The model is fitted on each game's own charts and their listed levels: it
+  comes within one level of the list for about 90 % of them. *Use* sets it;
+  the other games' levels are beside it.
+- **From the music**: a starting chart for this difficulty made from the
+  music's attacks on the beat grid -- denser where the music is louder, a HOLD
+  where a sound carries on, a CRITICAL into each section, slides on the
+  brightest attacks, AD-LIBs in the gaps (about one note in twenty, the
+  shipped charts' share). *Another* makes a different
+  one. It replaces the chart's notes (Ctrl+Z takes it back): play it, then
+  change what you like.
+- **From HARD** (or the nearest harder chart): an easier chart from a harder
+  one -- the notes on the strongest beats kept first, none closer than the
+  difficulty allows, the two-hand and fast kinds made simpler.
+
+## COURSE & CAMERA
+
+The course is a list of **segments** (so many beats, turning so many degrees
+right or left, climbing or diving); the camera is a list of **shots** (follow,
+near, far, high, low, top, behind, side right / left, front, spin, tripod,
+fixed), each lasting to the next and blending into it over so many beats.
+Shots turn with the course: a follow shot stays behind the rider through
+every turn.
+
+- **Shape from the music**: finds the song's sections (where its loudness
+  changes) and lays a course on them: straight and gentle where it is quiet,
+  sweeping turns where it is loud, a climb into each drop. GENTLE, LIVELY or
+  WILD; *Again* for another one.
+- **Auto camera**: a shot per section (closer when quiet, higher or wider
+  when loud, a spin into a wild drop, a turn to the side in a long loud part).
+- **Find the sections**: the song's parts, named (intro, verse, chorus,
+  break, outro) and shown in every timeline's ruler; rename, remove or add
+  them on the right.
+- The **map** shows the course from above (click: the cursor to that point),
+  the **profile** its height along the song, the square on the left the chart
+  through the camera at the cursor.
+- On the timeline, the COURSE lane and the CAMERA lane: click a block to
+  change it on the right (a segment: beats, turn, climb, speed, quick turns,
+  insert, split at the cursor, delete; a shot: its kind, the blend, its own
+  distance, elevation, yaw, roll, spin); drag a segment's end to lengthen it;
+  drag a shot's start to move it; right click a shot to delete it.
+- SPEED: units a beat (the games use 5 to 9, mostly 6 or 7).
+
+## STAGE
+
+The scenery, made of the game's own models (the stage names them; nothing is
+copied). The square on the left is the stage at the cursor, in 3D, through the
+chart's camera.
+
+- **+ Object** opens the **library**: every model of the game data, filtered by
+  name, turning in a preview with its size and counts. Pick one and it stands
+  on the course at the cursor's beat.
+- **Kits** place a pattern of the model you pick over the cursor's section:
+  PILLARS either side on every other beat, RINGS round the course, a FLOOR
+  under it, ARCHES over it, FLOATERS bobbing by, STARS scattered in the sky.
+- The **object list** in the middle; the **inspector** on the right: where
+  (a beat on the course and an offset right, up, ahead; repeated every so many
+  beats to a beat; mirrored; or a place in the world, scattered), its size,
+  turn and colour, and its **behaviours**: pulse on the beat, spin, bob, show
+  only near its beat, fade out, colour cycle, wireframe.
+- **+ Background**, **+ Effect**, **+ Particles**: cues on the timeline's lanes
+  (the background's colours, the screen effects -- spokes, bands, spectrum,
+  rings, rays, wheel, arcs --, particle spawners). Click a cue to change it,
+  right click to delete. The fog and the way's colours are on the right when
+  nothing is selected.
+- The **budget** says what the scene asks of the games: models, objects, keys,
+  and the most drawn at once in the 9:16 frame over the whole song (the
+  shipped stages' envelope; amber past it, red past their ceiling).
+
+## EXPORT
+
+- **UGCC-PC**: *Install* makes the stage a custom song in UGCC-PC's Songs
+  folder, listed under CUSTOM when you leave the editor.
+- **Wai Wai Party (Switch)** and **Arcade**: the stage **in place of** one of
+  the game's songs. Pick the game's folder (the open game when it is that
+  kind), the song (the search box filters; Wai Wai Party marks songs whose
+  camera distance differs from the project's), whether the jacket is replaced,
+  and *Export*. Everything is checked first: on an error nothing is written,
+  and the reasons are on the right with the files written.
+  - Wai Wai Party: the folder has `atmosphere/contents/0100EB500D92E000/romfs/...`
+    -- copy `atmosphere` to the root of the SD card (Atmosphere's LayeredFS).
+    Delete those files to have the song back.
+  - The arcade: the folder has `data/...` -- copy it over the game's data
+    folder, keeping the files it replaces. The hit track (`_SHOT.wav`) is the
+    hit sounds of your chart, as UGCC plays its own.
+  - The song select keeps the replaced song's title, artist, levels and
+    preview. The arcade's jacket file also holds the title and artist as
+    pictures: replacing the jacket leaves them blank (so it is off by default).
+- *Play it in UGCC* / *Autoplay* plays the exported files themselves in UGCC.
+
+The details, and what is not done yet: [stage-project.md](stage-project.md),
+"Exporting to the real games".
+
 ## Playtest
 
 **F5** plays the chart in the game from the cursor's beat; **Shift+F5** on
@@ -95,12 +190,12 @@ saves. **Ctrl+Z** / **Ctrl+Y** undo and redo. A chart removed on the SONG
 tab is kept as `charts/<name>.json.removed`. Comments in a file the editor
 saves are not kept.
 
-To put the stage in the song list: `build/ugcc_build.exe "<project folder>"`
-(the editor's own Export comes with step E5).
+To put the stage in the song list without the editor: `build/ugcc_build.exe "<project folder>"`.
 
 ## Limits for now
 
 - The music is WAV (or Wai Wai Party's .wav.opus): what UGCC decodes.
-- The course, the camera and the scenery are edited as files.
-- The preview is a sketch of the course and the notes; the playtest is the
-  real picture.
+- The preview is a sketch of the course and the notes over the 3D scene; the
+  playtest is the real picture.
+- An export replaces a song; adding a song of its own to a game's list is not
+  done yet, and neither has been tried on a Switch or a cabinet.

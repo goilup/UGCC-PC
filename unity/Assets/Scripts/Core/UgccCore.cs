@@ -228,6 +228,21 @@ namespace Ugcc.Core
 		[MarshalAs(UnmanagedType.ByValArray, SizeConst = 240)] public byte[] Text;
 	}
 
+	/// <summary>An export to a real game (ugcc_project_export).</summary>
+	[StructLayout(LayoutKind.Sequential)]
+	public struct ExportResult
+	{
+		public int Ok, Errors, Warnings, Issues, Files, Reserved;
+		[MarshalAs(UnmanagedType.ByValArray, SizeConst = 1100)] public byte[] Root;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	public struct ExportFile
+	{
+		[MarshalAs(UnmanagedType.ByValArray, SizeConst = 400)] public byte[] Rel;
+		public int Kind, Diff, Slot, Written;
+	}
+
 	[StructLayout(LayoutKind.Sequential)]
 	public struct ImageInfo
 	{
@@ -361,8 +376,16 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_chart_load_path(IntPtr g, byte[] utf8Path, float camDistScale);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_build(byte[] utf8Project, byte[] utf8SongsDir, ref BuildOptions opt, out BuildResult result);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_issue(int index, out Issue issue);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_export(byte[] utf8Project, IntPtr g, int songId, byte[] utf8OutDir, int checkOnly, byte[] jacketRgba, int jacketW, int jacketH, out ExportResult result);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_export_file(int index, out ExportFile file);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_song_replaceable(IntPtr g, int index, [Out] byte[] why, int whyN);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_wav_write(byte[] utf8Path, float[] pcm, int frames, int channels, int rate);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_chart_rate(byte[] utf8Path, int diff, [Out] float[] result);
 
-		public const int ApiVersion = 10;
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_model_info(IntPtr g, byte[] utf8Name, out ModelInfo info);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_model_data(IntPtr g, byte[] utf8Name, [Out] float[] verts, [Out] int[] tris, [Out] int[] lines, [Out] int[] edges);
+
+		public const int ApiVersion = 12;
 
 		public static string LastError { get { return Utf8(ugcc_last_error()); } }
 
@@ -403,7 +426,8 @@ namespace Ugcc.Core
 			Type[] types = { typeof(ChartInfo), typeof(Note), typeof(RailPoint), typeof(Camera), typeof(Input),
 			                 typeof(ReplayRecord), typeof(Event), typeof(MarkState), typeof(PlayState), typeof(Result),
 			                 typeof(GameInfo), typeof(SongInfo), typeof(AudioInfo), typeof(ImageInfo), typeof(StageInfo), typeof(ModelInfo),
-			                 typeof(StageItem), typeof(StageEnv), typeof(Spawner), typeof(BuildOptions), typeof(BuildResult), typeof(Issue) };
+			                 typeof(StageItem), typeof(StageEnv), typeof(Spawner), typeof(BuildOptions), typeof(BuildResult), typeof(Issue),
+			                 typeof(ExportResult), typeof(ExportFile) };
 			for (int i = 0; i < types.Length; i++) {
 				int native = ugcc_struct_size(i), managed = Marshal.SizeOf(types[i]);
 				if (native != managed) return types[i].Name + ": " + managed + " bytes here, " + native + " in the core";
@@ -419,6 +443,14 @@ namespace Ugcc.Core
 		public ChartInfo Info;
 
 		internal Chart(IntPtr handle) { h = handle; Native.ugcc_chart_info(h, out Info); }
+
+		/// <summary>How hard the chart file at path plays as a chart of slot diff: the level Wai Wai Party, GC1EX
+		/// and GC4MAX would list ([0..2]), its notes a second ([3]) and over its densest 5 s ([4]); null if it does not read.</summary>
+		public static float[] Rate(string path, int diff)
+		{
+			float[] r = new float[5];
+			return Native.ugcc_chart_rate(Native.Utf8Z(path), diff, r) != 0 ? r : null;
+		}
 
 		public static Chart Load(string wchPath)
 		{
@@ -557,6 +589,29 @@ namespace Ugcc.Core
 		/// <summary>A file of the game by its path under a data root, or "".</summary>
 		public string Find(string rel) { return Native.Utf8(Native.ugcc_game_find(h, Native.Utf8Z(rel))); }
 
+		/// <summary>The models of the game (model/*.tumo in every data root), by name, sorted.</summary>
+		public string[] ModelNames()
+		{
+			System.Collections.Generic.SortedSet<string> names = new System.Collections.Generic.SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+			foreach (string root in Layers) {
+				string dir = System.IO.Path.Combine(root, "model");
+				if (!System.IO.Directory.Exists(dir)) continue;
+				foreach (string f in System.IO.Directory.GetFiles(dir, "*.tumo")) names.Add(System.IO.Path.GetFileNameWithoutExtension(f));
+			}
+			string[] a = new string[names.Count];
+			names.CopyTo(a);
+			return a;
+		}
+
+		/// <summary>A model of the game by name: its counts and bounds (false: not there or not readable).</summary>
+		public bool ModelInfo(string name, out ModelInfo info) { return Native.ugcc_game_model_info(h, Native.Utf8Z(name), out info) != 0; }
+
+		/// <summary>Its vertices (xyz) and index lists (arrays sized from ModelInfo; any may be null).</summary>
+		public bool ModelData(string name, float[] verts, int[] tris, int[] lines, int[] edges)
+		{
+			return Native.ugcc_game_model_data(h, Native.Utf8Z(name), verts, tris, lines, edges) != 0;
+		}
+
 		/// <summary>An effect skin's name (BASIC ...), or "".</summary>
 		public string FxSkinName(int id) { return Native.Utf8(Native.ugcc_game_fx_skin(h, id, 0)); }
 		/// <summary>An effect skin's sprite sheet (skin/&lt;dir&gt;/img.dat), or "".</summary>
@@ -571,6 +626,15 @@ namespace Ugcc.Core
 			                        : Native.ugcc_game_chart_load_path(h, Native.Utf8Z(s.ChartPath[slot]), s.Info.CamDistScale > 0f ? s.Info.CamDistScale : 1f);
 			if (p == IntPtr.Zero) throw new InvalidOperationException("chart: " + Native.LastError);
 			return new Chart(p);
+		}
+
+		/// <summary>Whether the stage editor can export in place of this song, and why not.</summary>
+		public bool Replaceable(Song s, out string why)
+		{
+			byte[] b = new byte[400];
+			bool ok = s.Index >= 0 && Native.ugcc_game_song_replaceable(h, s.Index, b, b.Length) != 0;
+			why = s.Index >= 0 ? Native.Utf8(b) : "it is not one of the game's songs";
+			return ok;
 		}
 
 		public void Dispose()
@@ -610,6 +674,54 @@ namespace Ugcc.Core
 				rep.Issues.Add(new BuildIssue { Severity = x.Severity, HasBeat = x.HasBeat != 0, Beat = x.Beat, File = Native.Utf8(x.File), Text = Native.Utf8(x.Text) });
 			}
 			return rep;
+		}
+	}
+
+	/// <summary>A file an export made (or left to the caller: the arcade's hit track).</summary>
+	public struct ExportedFile
+	{
+		public string Rel, Path;
+		public int Kind, Diff, Slot;      // Kind: 0 chart, 1 sidecar, 2 clip, 3 music, 4 jacket, 5 hit track
+		public bool Written;
+	}
+
+	/// <summary>A stage project exported in place of a song of a real game (core export.h).</summary>
+	public sealed class ExportReport
+	{
+		public const int KindChart = 0, KindSidecar = 1, KindClip = 2, KindMusic = 3, KindJacket = 4, KindHitTrack = 5;
+		public bool Ok;
+		public int Errors, Warnings;
+		public string Root = "";
+		public readonly System.Collections.Generic.List<BuildIssue> Issues = new System.Collections.Generic.List<BuildIssue>();
+		public readonly System.Collections.Generic.List<ExportedFile> Files = new System.Collections.Generic.List<ExportedFile>();
+
+		/// <summary>jacket: w x h RGBA8, top row first (null: the game's stays).</summary>
+		public static ExportReport Run(string project, Game game, int songId, string outDir, bool checkOnly, byte[] jacket, int w, int h)
+		{
+			ExportResult r;
+			ExportReport rep = new ExportReport();
+			rep.Ok = Native.ugcc_project_export(Native.Utf8Z(project), game.Handle, songId, Native.Utf8Z(outDir), checkOnly ? 1 : 0, jacket, jacket != null ? w : 0, jacket != null ? h : 0, out r) != 0;
+			rep.Errors = r.Errors;
+			rep.Warnings = r.Warnings;
+			rep.Root = Native.Utf8(r.Root);
+			for (int i = 0; i < r.Issues; i++) {
+				Issue x;
+				if (Native.ugcc_project_issue(i, out x) == 0) break;
+				rep.Issues.Add(new BuildIssue { Severity = x.Severity, HasBeat = x.HasBeat != 0, Beat = x.Beat, File = Native.Utf8(x.File), Text = Native.Utf8(x.Text) });
+			}
+			for (int i = 0; i < r.Files; i++) {
+				ExportFile f;
+				if (Native.ugcc_project_export_file(i, out f) == 0) break;
+				string rel = Native.Utf8(f.Rel);
+				rep.Files.Add(new ExportedFile { Rel = rel, Path = System.IO.Path.Combine(rep.Root, rel), Kind = f.Kind, Diff = f.Diff, Slot = f.Slot, Written = f.Written != 0 });
+			}
+			return rep;
+		}
+
+		/// <summary>Interleaved float samples as a PCM16 WAV file (the arcade's hit track).</summary>
+		public static bool WriteWav(string path, float[] pcm, int channels, int rate)
+		{
+			return Native.ugcc_wav_write(Native.Utf8Z(path), pcm, pcm.Length / channels, channels, rate) != 0;
 		}
 	}
 
