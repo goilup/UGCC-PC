@@ -1,8 +1,9 @@
 # The stage editor: research and design
 
-Status: branch `chart-editor`, 2026-10-01. Steps E0 (the writer) and E1
-(the project format and the build) are built (section 13); the rest is the
-plan.
+Status: branch `chart-editor`, 2026-10-01. Steps E0 (the writer), E1 (the
+project format and the build) and E2 (the editor's SONG and CHART tabs and
+the playtest, [stage-editor.md](stage-editor.md)) are built (section 13);
+the rest is the plan.
 
 A "stage" in Groove Coaster is the whole thing a song plays as: the notes,
 the course the avatar rides, the camera, the 3D scenery, the colours and
@@ -524,6 +525,26 @@ games within 0.031 degree (`build/slide_solve.exe`). Corrections it made to
 this plan: the view check holds a note at its own time only (above), and a
 new check, no note within 1/8 beat after a sustain ends, comes from the
 corpus too.
+
+**E2 is done** ([stage-editor.md](stage-editor.md)): the editor is a screen of
+UGCC-PC (`unity/Assets/Scripts/StageEditor/`), reached from the title. SONG:
+the song's details, the charts and levels, the preview; the tempo found from
+the music (`BeatDetect.cs`: spectral flux, a comb over every whole BPM, the
+attacks to the millisecond -- 128 BPM and the first beat at 2 ms on the
+example's music, where the truth is 0), checked by ear against the metronome,
+tapped, nudged by a beat. CHART: the timeline over the waveform, painting with
+the mouse and keys, RECORD with the game's controls, undo, copy and paste,
+the checks of every background build, and a preview of the course and notes
+through the chart's camera at the cursor. Playtest (F5) builds the chart from
+the cursor's beat and plays it in the game, back to the editor after. Proved
+by `UGCC-PC -editortest <folder> -editormusic <wav>`: a project made from the
+music, the tempo found, a chart painted with every note kind, undo and redo,
+saved and read back the same, playtests from the start and from beat 32
+(PERFECT on autoplay), a take recorded from a virtual pad (HIT, CRITICAL,
+SLIDE, a face button as a HIT, HOLD, DUAL SLIDE, each on its beat) and taken
+back with one undo, and the mouse and keys sent as events (place, drag out a
+HOLD, move, delete; the tools, an arrow, Enter, mirror, copy, paste, delete).
+The engine now takes a play that starts part way into a song.
 
 ## 14. Open questions
 

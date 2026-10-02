@@ -915,8 +915,9 @@ static void custom_one(const char* name, bool is_dir, void* ctx)
 	s.text[GD_TEXT_BPM] = dup_s((v = ini_get(&in, "Bpm")) ? v : "");
 	s.text[GD_TEXT_DURATION] = dup_s((v = ini_get(&in, "Duration")) ? v : "");
 	s.text[GD_TEXT_CUSTOM_DIR] = dup_s(dir);
-	if ((v = ini_get(&in, "Music")) && v[0] && u_join(path, sizeof path, dir, v) && u_is_file(path)) s.text[GD_TEXT_MUSIC_PATH] = dup_s(path);
-	if ((v = ini_get(&in, "Jacket")) && v[0] && u_join(path, sizeof path, dir, v) && u_is_file(path)) {
+	/* the music and jacket beside it, or where the stage editor's builds name them */
+	if ((v = ini_get(&in, "Music")) && v[0] && u_resolve(path, sizeof path, dir, v) && u_is_file(path)) s.text[GD_TEXT_MUSIC_PATH] = dup_s(path);
+	if ((v = ini_get(&in, "Jacket")) && v[0] && u_resolve(path, sizeof path, dir, v) && u_is_file(path)) {
 		s.text[GD_TEXT_JACKET_PATH] = dup_s(path);
 		s.has_jacket = true;
 	}

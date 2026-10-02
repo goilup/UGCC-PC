@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define UGCC_API_VERSION 9
+#define UGCC_API_VERSION 10
 
 /* -------------------------------------------------------------------------
  * general
@@ -45,7 +45,8 @@ enum {
 	UGCC_STRUCT_INPUT, UGCC_STRUCT_REPLAY_RECORD, UGCC_STRUCT_EVENT, UGCC_STRUCT_MARK_STATE,
 	UGCC_STRUCT_PLAY_STATE, UGCC_STRUCT_RESULT, UGCC_STRUCT_GAME_INFO, UGCC_STRUCT_SONG,
 	UGCC_STRUCT_AUDIO_INFO, UGCC_STRUCT_IMAGE_INFO, UGCC_STRUCT_STAGE_INFO, UGCC_STRUCT_MODEL_INFO,
-	UGCC_STRUCT_STAGE_ITEM, UGCC_STRUCT_STAGE_ENV, UGCC_STRUCT_SPAWNER, UGCC_STRUCT_COUNT
+	UGCC_STRUCT_STAGE_ITEM, UGCC_STRUCT_STAGE_ENV, UGCC_STRUCT_SPAWNER, UGCC_STRUCT_BUILD_OPTIONS,
+	UGCC_STRUCT_BUILD_RESULT, UGCC_STRUCT_ISSUE, UGCC_STRUCT_COUNT
 };
 UGCC_API int32_t     ugcc_struct_size(int32_t which);
 
@@ -331,6 +332,9 @@ UGCC_API int32_t     ugcc_game_song(const UgccGame* g, int32_t index, UgccSong* 
 UGCC_API const char* ugcc_game_song_text(const UgccGame* g, int32_t index, int32_t which);
 /* The chart in `slot` (style * 4 + difficulty); play it with ugcc_play_begin(c, slot & 3, ...). */
 UGCC_API UgccChart*  ugcc_game_chart_load(const UgccGame* g, int32_t index, int32_t slot);
+/* A chart file that is not in the song list (the stage editor's playtest build),
+ * under the game's rules; `cam_dist_scale` as a song's (1). */
+UGCC_API UgccChart*  ugcc_game_chart_load_path(const UgccGame* g, const char* path, float cam_dist_scale);
 /* A file of the game by its path under a data root ("sound/SEList.csv"), from the
  * first root that has it; "" when none.  Valid until the next call on this game. */
 UGCC_API const char* ugcc_game_find(const UgccGame* g, const char* rel);
@@ -455,6 +459,41 @@ UGCC_API int32_t    ugcc_stage_eval(UgccStage* s, int32_t t_ms, UgccStageItem* o
 UGCC_API void       ugcc_stage_env(const UgccStage* s, int32_t t_ms, UgccStageEnv* out);
 /* The spawner records (out may be NULL); returns how many there are. */
 UGCC_API int32_t    ugcc_stage_spawners(const UgccStage* s, UgccSpawner* out, int32_t max);
+
+/* -------------------------------------------------------------------------
+ * stage projects: the stage editor's build (docs/stage-project.md)
+ * ------------------------------------------------------------------------- */
+
+typedef struct {
+	int32_t check_only;      /* build and check, write nothing */
+	int32_t link_media;      /* the song.ini names the project's music and jacket where they are (no copies) */
+	int32_t only_diff;       /* -1: every chart; else 0..3 */
+	int32_t reserved;
+	double  from_beat;       /* a playtest from this beat: the notes before it are left out (NaN: every note) */
+} UgccBuildOptions;
+
+typedef struct {
+	int32_t ok;              /* built (warnings allowed) */
+	int32_t errors, warnings;
+	int32_t issues;          /* ugcc_project_issue's count */
+	char    folder[1024];    /* the song folder written (UTF-8), "" when none */
+} UgccBuildResult;
+
+enum { UGCC_ISSUE_NOTE = 0, UGCC_ISSUE_WARNING = 1, UGCC_ISSUE_ERROR = 2 };
+
+typedef struct {
+	int32_t severity;        /* UGCC_ISSUE_* */
+	int32_t has_beat;
+	double  beat;
+	char    file[48];        /* "charts/hard.json" ..., "" for the project as a whole (UTF-8) */
+	char    text[240];
+} UgccIssue;
+
+/* Build the project in `project` (its folder) into <songs_dir>/<name>/ as
+ * ugcc_build does; `opt` may be NULL.  Returns out->ok.  The issues stay
+ * readable until the next build. */
+UGCC_API int32_t ugcc_project_build(const char* project, const char* songs_dir, const UgccBuildOptions* opt, UgccBuildResult* out);
+UGCC_API int32_t ugcc_project_issue(int32_t index, UgccIssue* out);
 
 #ifdef __cplusplus
 }

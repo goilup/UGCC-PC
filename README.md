@@ -93,8 +93,11 @@ beats, the course as turns and climbs, the camera, the colours -- is built by
 `build/ugcc_build.exe` into the games' own chart format and listed under
 CUSTOM beside the game folder's songs, playing under that game's rules; see
 [docs/stage-project.md](docs/stage-project.md) and the example in
-`examples/`. The stage editor that will make these projects is planned in
-[docs/chart-editor.md](docs/chart-editor.md).
+`examples/`. The **stage editor** (the title screen's STAGE EDITOR, or E)
+makes them: the music's tempo found, notes painted or played in with the
+controls, a preview through the chart's camera, the checks as you go, and a
+playtest in the game from any beat ([docs/stage-editor.md](docs/stage-editor.md);
+the plan: [docs/chart-editor.md](docs/chart-editor.md)).
 
 Options -> Audio -> "Calibrate the judge offset" plays a click at 120 BPM through
 the same clock and input path as a song; tap a hit button on each click and

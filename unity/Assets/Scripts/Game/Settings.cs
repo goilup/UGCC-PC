@@ -41,6 +41,10 @@ namespace Ugcc
 		public bool autoSongPlayback = false;  // the marks' sounds at their times, however the player plays (Wai Wai Party's option; the MUSIC PLAYER item)
 		public bool showGameInfo = true;       // the score, gauge and judgements on the play (off: the NO INFO item)
 		public int fxSkin = 0;                 // which of the game's effect skins: 0 each song's own, else a boot/skin.dat id (1 BASIC ...)
+		public string editorProject = "";      // the stage editor's last project (its .ugcproj folder)
+		public int editorSnap = 4;             // the editor's grid: divisions of a beat
+		public bool editorMetronome = true;    // the editor's metronome and note ticks while it plays
+		public bool editorTicks = true;
 
 		static string FilePath { get { return Path.Combine(Application.persistentDataPath, "settings.json"); } }
 

@@ -45,8 +45,59 @@ namespace Ugcc
 #endif
 		}
 
+		/// <summary>Windows' own "open file" dialog: a file of the kinds `filter` names ("Audio", "*.wav;*.opus"),
+		/// starting in `start` (a folder).  Null when cancelled or not available.</summary>
+		public static string PickFile(string title, string start, string filterName, string filterSpec)
+		{
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
-		const uint FOS_PICKFOLDERS = 0x20, FOS_FORCEFILESYSTEM = 0x40, FOS_PATHMUSTEXIST = 0x800;
+			IntPtr specs = IntPtr.Zero, name = IntPtr.Zero, spec = IntPtr.Zero;
+			try {
+				IFileDialog d = (IFileDialog)new FileOpenDialogCom();
+				try {
+					uint opts;
+					d.GetOptions(out opts);
+					d.SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST);
+					if (!string.IsNullOrEmpty(title)) d.SetTitle(title);
+					if (!string.IsNullOrEmpty(filterSpec)) {
+						// one COMDLG_FILTERSPEC { LPCWSTR name; LPCWSTR spec; }
+						name = Marshal.StringToCoTaskMemUni(filterName ?? filterSpec);
+						spec = Marshal.StringToCoTaskMemUni(filterSpec);
+						specs = Marshal.AllocCoTaskMem(2 * IntPtr.Size);
+						Marshal.WriteIntPtr(specs, 0, name);
+						Marshal.WriteIntPtr(specs, IntPtr.Size, spec);
+						d.SetFileTypes(1, specs);
+					}
+					if (!string.IsNullOrEmpty(start) && Directory.Exists(start)) {
+						IShellItem folder;
+						Guid iid = typeof(IShellItem).GUID;
+						if (SHCreateItemFromParsingName(start, IntPtr.Zero, ref iid, out folder) == 0 && folder != null) d.SetFolder(folder);
+					}
+					if (d.Show(GetActiveWindow()) != 0) return null;           // cancelled
+					IShellItem item;
+					d.GetResult(out item);
+					IntPtr p;
+					item.GetDisplayName(SIGDN_FILESYSPATH, out p);
+					string path = Marshal.PtrToStringUni(p);
+					Marshal.FreeCoTaskMem(p);
+					return path;
+				} finally {
+					Marshal.ReleaseComObject(d);
+				}
+			} catch (Exception e) {
+				UnityEngine.Debug.LogWarning("file picker: " + e.Message);
+				return null;
+			} finally {
+				if (specs != IntPtr.Zero) Marshal.FreeCoTaskMem(specs);
+				if (name != IntPtr.Zero) Marshal.FreeCoTaskMem(name);
+				if (spec != IntPtr.Zero) Marshal.FreeCoTaskMem(spec);
+			}
+#else
+			return null;
+#endif
+		}
+
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+		const uint FOS_PICKFOLDERS = 0x20, FOS_FORCEFILESYSTEM = 0x40, FOS_PATHMUSTEXIST = 0x800, FOS_FILEMUSTEXIST = 0x1000;
 		const uint SIGDN_FILESYSPATH = 0x80058000;
 
 		[DllImport("user32.dll")] static extern IntPtr GetActiveWindow();

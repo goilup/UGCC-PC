@@ -24,16 +24,25 @@
 
 /* One difficulty: the chart and its sidecar.  `music_ms` is the music's
  * length (0 when unknown): the stage ends there unless the project says
- * otherwise.  False when errors keep it from being built (the reasons are
- * in `is`); free *c and *s with dat_chart_free / dat_sidecar_free either way. */
-bool sb_build_chart(const Project* p, int diff, u32 music_ms, DatChart* c, DatSidecar* s, PjIssues* is);
+ * otherwise.  `from_beat` (NAN: none) leaves out the notes before it -- a
+ * playtest from the middle of the song.  False when errors keep it from
+ * being built (the reasons are in `is`); free *c and *s with
+ * dat_chart_free / dat_sidecar_free either way. */
+bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, DatChart* c, DatSidecar* s, PjIssues* is);
+
+typedef struct {
+	bool   check_only;    /* build and check, write nothing */
+	bool   link_media;    /* song.ini names the project's music and jacket where they are (no copies): the editor's builds */
+	int    only_diff;     /* -1: every chart; else only this difficulty */
+	double from_beat;     /* sb_build_chart's (NAN: every note) */
+} SbOptions;
 
 /* The whole song as a UGCC-PC custom song folder, <songs_dir>/<name>/ (name:
  * the project folder's, without .ugcproj); the folder made goes to out.
  * Every chart written is read back through UGCC's own loader.  False on any
  * error (nothing is half-written: the files are replaced one by one, each
- * whole). */
-bool sb_write_song(const Project* p, const char* songs_dir, char* out, size_t out_n, PjIssues* is);
+ * whole).  `opt` NULL: every chart, copies of the media. */
+bool sb_write_song(const Project* p, const char* songs_dir, const SbOptions* opt, char* out, size_t out_n, PjIssues* is);
 
 /* The arrow of a SLIDE at t_ms that the game shows at `theta_deg` on screen
  * (0 up, 90 right, clockwise): the vector of length fA in the camera's image

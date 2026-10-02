@@ -33,7 +33,7 @@ namespace Ugcc
 {
 	public sealed class GameMain : MonoBehaviour
 	{
-		enum State { Title, Folder, Select, Mode, Groove, HowTo, Play, Results, Calibrate }
+		enum State { Title, Folder, Select, Mode, Groove, HowTo, Play, Results, Calibrate, Editor }
 
 		[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
 		static void Boot()
@@ -74,6 +74,9 @@ namespace Ugcc
 		float lastFrameReal;
 		Preview preview;
 		Calibration calib;
+		StageEditor editor;                    // the stage editor (docs/chart-editor.md)
+		bool editorPlay;                       // the play is the editor's playtest: back to it after, no records
+		double lastFrom;                       // the play's start in the song (s): a playtest from the cursor
 
 		UnityEngine.Camera bgCam, playCam;
 		AudioSource music;
@@ -113,6 +116,7 @@ namespace Ugcc
 		bool atSynth;                                          // -synth: UGCC's hit sounds
 		bool atRandom;                                         // -random: SELECT MUSIC's RANDOM instead of -song's pick
 		InputSelfTest inputTest;                               // -inputtest: the controls checked on a virtual pad first
+		string editorTest, editorTestMusic;                    // -editortest <folder> -editormusic <wav>: the stage editor's autotest
 		bool atMash;                                           // -mash: no autoplay, a virtual pad tapping both sides through the play
 		string atExportSounds;                                 // -exportsounds NAME: write the built-in sounds out as a pack, then quit
 		Gamepad mashPad;
@@ -138,6 +142,8 @@ namespace Ugcc
 				string a = args[i], next = i + 1 < args.Length ? args[i + 1] : "";
 				if (a == "-game") st.gameFolder = next;
 				else if (a == "-autotest") { autotest = true; persist = false; }
+				else if (a == "-editortest") { editorTest = next; persist = false; }
+				else if (a == "-editormusic") editorTestMusic = next;
 				else if (a == "-song") atSong = next;
 				else if (a == "-diff") int.TryParse(next, out atDiff);
 				else if (a == "-seconds") double.TryParse(next, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out atSeconds);
@@ -220,6 +226,9 @@ namespace Ugcc
 			BuildOptions();
 			BuildScreens();
 			preview = new Preview(gameObject);
+			editor = new StageEditor(gameObject, st, input, () => game);
+			editor.Close = () => SetState(State.Title);
+			editor.Playtest = (song, slot, auto, from) => { editorPlay = true; StartPlay(song, slot, auto, from); if (play == null) { editorPlay = false; SetState(State.Editor); } };
 			if (Keyboard.current != null) Keyboard.current.onTextInput += OnNameText;
 
 			string bad = Native.Check();
@@ -237,6 +246,14 @@ namespace Ugcc
 
 			if (!autotest) SetState(State.Title);
 			if (autotest) AutotestBegin();
+			if (editorTest != null) {
+				atShots = editorTest;
+				Directory.CreateDirectory(atShots);
+				AudioListener.volume = 0f;
+				Log("UGCC-PC stage editor test " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + (game != null ? ", " + game.KindName + " at " + game.Root : ", no game"));
+				editor.TestBegin(editorTest, editorTestMusic, Log, Shot, AutotestEnd);
+				SetState(State.Editor);
+			}
 		}
 
 		/// <summary>Persist the settings -- not from an autotest run, which must leave the player's alone.</summary>
@@ -406,6 +423,7 @@ namespace Ugcc
 			if (calib != null) calib.Dispose();
 			if (play != null) play.Dispose();
 			if (game != null) game.Dispose();
+			if (editor != null) editor.Dispose();
 			if (input != null) { SaveSettings(); input.Dispose(); }
 			if (field != null) field.Dispose();
 		}
@@ -418,7 +436,7 @@ namespace Ugcc
 			pauseMenu.Items.Add(MenuRow.Act("Resume", () => { if (play != null) play.Resume(); }));
 			pauseMenu.Items.Add(MenuRow.Act("Retry", Retry));
 			pauseMenu.Items.Add(MenuRow.Act("Options", () => { optionsOpen = true; FillOptions(); }));
-			pauseMenu.Items.Add(MenuRow.Act("Back to song select", () => StopPlay(false)));
+			pauseMenu.Items.Add(MenuRow.Act(editorPlay ? "Back to the editor" : "Back to song select", () => StopPlay(false)));
 		}
 
 		void BuildOptions()
@@ -616,6 +634,10 @@ namespace Ugcc
 			case State.Calibrate:
 				if (calib != null) CalibrateKeys(kb, pad);
 				break;
+			case State.Editor:
+				editor.Update();
+				editor.TestFrame();
+				break;
 			case State.Groove:
 				if (StateTime >= GrooveSeconds) AfterGroove();
 				break;
@@ -634,6 +656,7 @@ namespace Ugcc
 				}
 				if (play != null) {
 					play.Update();
+					if (editorPlay && editor.TestShotAt >= 0 && play.NowSeconds >= editor.TestShotAt) { Shot(editor.TestShotName); editor.TestShotAt = -1; }
 					if (play.Finished) StopPlay(true);
 				}
 				break;
@@ -657,10 +680,13 @@ namespace Ugcc
 					    (kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame ||
 					                    kb.fKey.wasPressedThisFrame || kb.jKey.wasPressedThisFrame)) ||
 					    (pad != null && (pad.startButton.wasPressedThisFrame || pad.buttonSouth.wasPressedThisFrame));
-					if (start) { if (game != null && game.Songs.Length > 0) GoSelect(); else SetState(State.Folder); }
+					if (kb != null && kb.eKey.wasPressedThisFrame) OpenEditor();
+					else if (titleEditor) OpenEditor();
+					else if (start) { if (game != null && game.Songs.Length > 0) GoSelect(); else SetState(State.Folder); }
 					else if ((kb != null && kb.escapeKey.wasPressedThisFrame) || (pad != null && pad.buttonEast.wasPressedThisFrame)) { quitOpen = true; quitMenu.Sel = 1; }
 				}
 				titleClicked = false;
+				titleEditor = false;
 				break;
 			}
 			if (autotest) AutotestStep();
@@ -798,14 +824,17 @@ namespace Ugcc
 
 		// ---- play ---------------------------------------------------------------------------
 
-		void StartPlay(Song s, int slot, bool auto)
+		void StartPlay(Song s, int slot, bool auto, double fromSeconds = 0.0)
 		{
 			playError = "";
 			try {
-				st.lastSong = s.Index;
-				st.lastDifficulty = slot & 3;
-				st.lastStyle = slot >> 2;
-				SaveSettings();
+				if (s.Index >= 0) {                                       // a song of the list (not the editor's playtest)
+					st.lastSong = s.Index;
+					st.lastDifficulty = slot & 3;
+					st.lastStyle = slot >> 2;
+					SaveSettings();
+				}
+				BuildPauseMenu();
 				if (startCard != null) Destroy(startCard);
 				startCard = Jackets.LoadImage(s.StartPath);             // before the clock starts
 				// the hit effects' pictures: the game's of the song's effect skin (or the player's pick), or the
@@ -817,7 +846,7 @@ namespace Ugcc
 					fxArt = FxArt.Build(game, st.fxSkin > 0 && st.fxSkin < game.Info.FxSkinCount ? st.fxSkin : s.Info.FxSkin, st.hitEffects == 0, out fxSource);
 				fxBuildMs = (Time.realtimeSinceStartupAsDouble - fxT0) * 1000.0;
 				try {
-					play = new PlaySession(game, s, slot, auto, music, input, st, gameObject);
+					play = new PlaySession(game, s, slot, auto, music, input, st, gameObject, fromSeconds);
 				} catch (Exception) {
 					if (fxArt != null) Destroy(fxArt);
 					throw;
@@ -832,6 +861,7 @@ namespace Ugcc
 				lastSong = s;
 				lastSlot = slot;
 				lastAuto = auto;
+				lastFrom = fromSeconds;
 				field.SetVisible(true);
 				playCam.enabled = true;
 				SetState(State.Play);
@@ -858,13 +888,34 @@ namespace Ugcc
 			Song s = lastSong;
 			int slot = lastSlot;
 			bool auto = lastAuto;
-			StopPlay(false);
-			StartPlay(s, slot, auto);
+			double from = lastFrom;
+			bool ed = editorPlay;
+			StopPlay(false, true);
+			editorPlay = ed;
+			StartPlay(s, slot, auto, from);
+			if (play == null && ed) { editorPlay = false; SetState(State.Editor); }
 		}
 
-		void StopPlay(bool showResults)
+		void StopPlay(bool showResults, bool retrying = false)
 		{
 			if (play == null) return;
+			if (editorPlay) {
+				// the editor's playtest: no records, no RESULT; back to the editor with the score
+				bool done = play.Finished || showResults;
+				if (done && !play.Finished) play.Finish();
+				Result r = play.Result;
+				if (stageR != null) { stageR.Dispose(); stageR = null; }
+				if (stage != null) { stage.Dispose(); stage = null; }
+				if (field.Effects != null) { field.Effects.Dispose(); field.Effects = null; }
+				play.Dispose();
+				play = null;
+				if (startCard != null) { Destroy(startCard); startCard = null; }
+				field.SetVisible(false);
+				playCam.enabled = false;
+				editorPlay = false;
+				if (!retrying) { editor.PlaytestDone(r, done); SetState(State.Editor); }
+				return;
+			}
 			if (autotest) {
 				Log(string.Format("stopped at {0:F2} s after {1} frames ({2:F0} fps mean)", play.NowSeconds, play.Frames,
 					play.Frames / Math.Max(0.001, play.NowSeconds + PlaySession.LeadSeconds)));
@@ -942,6 +993,7 @@ namespace Ugcc
 			case State.Play: PlayGUI(s); break;
 			case State.Results: result.Draw(StateTime); break;
 			case State.Calibrate: CalibrateGUI(); break;
+			case State.Editor: editor.Draw(); break;
 			}
 			if (state != State.Play && state != State.Folder && !string.IsNullOrEmpty(playError))
 				Ui.Text(new Rect(20 * s, 20 * s, Screen.width - 40 * s, 30 * s), playError, 22 * s, Theme.Error, TextAnchor.MiddleLeft, true);
@@ -1039,10 +1091,20 @@ namespace Ugcc
 			Prompts.Draw(new Rect(0, H * 0.78f, W, 60 * u), "PRESS  [Enter|Menu]", 40 * u, Theme.A(Theme.TitlePress, blink), TextAnchor.MiddleCenter, true);
 			string data = game != null ? game.KindName + "   ·   " + game.Songs.Length + " songs   ·   " + game.Root : "No game data picked yet";
 			Ui.Text(new Rect(0, H - 80 * u, W, 34 * u), data, 20 * u, Theme.TextDim, TextAnchor.MiddleCenter);
-			if (UnityEngine.Event.current.type == EventType.MouseDown) titleClicked = true;
+			// the stage editor: its own way in
+			Rect ed = new Rect(W * 0.5f - 170 * u, H * 0.86f, 340 * u, 54 * u);
+			bool overEd = ed.Contains(UnityEngine.Event.current.mousePosition);
+			if (MenuButton(ed, "STAGE EDITOR   [E]", u)) titleEditor = true;
+			if (UnityEngine.Event.current.type == EventType.MouseDown && !overEd) titleClicked = true;
 		}
 
-		bool titleClicked;
+		bool titleClicked, titleEditor;
+
+		void OpenEditor()
+		{
+			editor.Enter();
+			SetState(State.Editor);
+		}
 
 		/// <summary>"Let's GROOVE!": a dark band across the page, the words in pink, then NOW LOADING (GC4: the
 		/// words pop up glowing, the band closes, the globe swells and the page washes out to white).</summary>

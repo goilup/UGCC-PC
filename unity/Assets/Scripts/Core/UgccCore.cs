@@ -171,6 +171,18 @@ namespace Ugcc.Core
 
 		/// <summary>True if any chart of `style` (0 Standard, 1 Active) is there.</summary>
 		public bool HasStyle(int style) { for (int d = 0; d < 4; d++) if (HasChart(style * 4 + d)) return true; return false; }
+
+		/// <summary>(A song made here, not read from a game) a Standard chart's level and presence.</summary>
+		public void SetChart(int slot, int level, bool has)
+		{
+			int h = has ? 1 : 0;
+			switch (slot) {
+			case 0: Level0 = level; HasChart0 = h; break;
+			case 1: Level1 = level; HasChart1 = h; break;
+			case 2: Level2 = level; HasChart2 = h; break;
+			case 3: Level3 = level; HasChart3 = h; break;
+			}
+		}
 	}
 
 	public static class SongText
@@ -186,6 +198,34 @@ namespace Ugcc.Core
 	public struct AudioInfo
 	{
 		public int Rate, Channels, Frames;
+	}
+
+	/// <summary>The stage build's options (ugcc_project_build).</summary>
+	[StructLayout(LayoutKind.Sequential)]
+	public struct BuildOptions
+	{
+		public int CheckOnly;          // build and check, write nothing
+		public int LinkMedia;          // song.ini names the project's music and jacket where they are (no copies)
+		public int OnlyDiff;           // -1 every chart, else 0..3
+		public int Reserved;
+		public double FromBeat;        // a playtest from this beat (NaN: every note)
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	public struct BuildResult
+	{
+		public int Ok, Errors, Warnings, Issues;
+		[MarshalAs(UnmanagedType.ByValArray, SizeConst = 1024)] public byte[] Folder;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	public struct Issue
+	{
+		public int Severity;           // 0 note, 1 warning, 2 error
+		public int HasBeat;
+		public double Beat;
+		[MarshalAs(UnmanagedType.ByValArray, SizeConst = 48)] public byte[] File;
+		[MarshalAs(UnmanagedType.ByValArray, SizeConst = 240)] public byte[] Text;
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
@@ -318,7 +358,11 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_image_pixels(IntPtr im, byte[] outRgba, int cap, int bottomUp);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_image_free(IntPtr im);
 
-		public const int ApiVersion = 9;
+		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_chart_load_path(IntPtr g, byte[] utf8Path, float camDistScale);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_build(byte[] utf8Project, byte[] utf8SongsDir, ref BuildOptions opt, out BuildResult result);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_issue(int index, out Issue issue);
+
+		public const int ApiVersion = 10;
 
 		public static string LastError { get { return Utf8(ugcc_last_error()); } }
 
@@ -329,6 +373,15 @@ namespace Ugcc.Core
 			byte[] z = new byte[b.Length + 1];
 			Buffer.BlockCopy(b, 0, z, 0, b.Length);
 			return z;
+		}
+
+		/// <summary>A NUL-terminated UTF-8 buffer of a struct as text.</summary>
+		public static string Utf8(byte[] b)
+		{
+			if (b == null) return "";
+			int n = 0;
+			while (n < b.Length && b[n] != 0) n++;
+			return System.Text.Encoding.UTF8.GetString(b, 0, n);
 		}
 
 		/// <summary>The core's UTF-8 text at p ("" for NULL).</summary>
@@ -350,7 +403,7 @@ namespace Ugcc.Core
 			Type[] types = { typeof(ChartInfo), typeof(Note), typeof(RailPoint), typeof(Camera), typeof(Input),
 			                 typeof(ReplayRecord), typeof(Event), typeof(MarkState), typeof(PlayState), typeof(Result),
 			                 typeof(GameInfo), typeof(SongInfo), typeof(AudioInfo), typeof(ImageInfo), typeof(StageInfo), typeof(ModelInfo),
-			                 typeof(StageItem), typeof(StageEnv), typeof(Spawner) };
+			                 typeof(StageItem), typeof(StageEnv), typeof(Spawner), typeof(BuildOptions), typeof(BuildResult), typeof(Issue) };
 			for (int i = 0; i < types.Length; i++) {
 				int native = ugcc_struct_size(i), managed = Marshal.SizeOf(types[i]);
 				if (native != managed) return types[i].Name + ": " + managed + " bytes here, " + native + " in the core";
@@ -436,6 +489,7 @@ namespace Ugcc.Core
 		public string CustomDir;                                   // a custom song's folder (the stage editor's), "" for the game's own
 		public bool IsCustom { get { return !string.IsNullOrEmpty(CustomDir); } }
 		public string[] ChartStem = new string[SongInfo.Slots];
+		public string[] ChartPath = new string[SongInfo.Slots];   // the chart files (a song not in the list, Index -1, is loaded from these)
 		public string[] HitTrack = new string[SongInfo.Slots];   // the arcade's _SHOT.wav per chart, "" when none
 	}
 
@@ -472,6 +526,7 @@ namespace Ugcc.Core
 				s.CustomDir = Text(i, SongText.CustomDir);
 				for (int k = 0; k < SongInfo.Slots; k++) {
 					s.ChartStem[k] = Text(i, SongText.ChartStem + k);
+					s.ChartPath[k] = Text(i, SongText.ChartPath + k);
 					s.HitTrack[k] = Text(i, SongText.HitTrack + k);
 				}
 				Songs[i] = s;
@@ -512,7 +567,8 @@ namespace Ugcc.Core
 		/// <summary>The chart in `slot` (style * 4 + difficulty); play it at difficulty slot &amp; 3.</summary>
 		public Chart LoadChart(Song s, int slot)
 		{
-			IntPtr p = Native.ugcc_game_chart_load(h, s.Index, slot);
+			IntPtr p = s.Index >= 0 ? Native.ugcc_game_chart_load(h, s.Index, slot)
+			                        : Native.ugcc_game_chart_load_path(h, Native.Utf8Z(s.ChartPath[slot]), s.Info.CamDistScale > 0f ? s.Info.CamDistScale : 1f);
 			if (p == IntPtr.Zero) throw new InvalidOperationException("chart: " + Native.LastError);
 			return new Chart(p);
 		}
@@ -520,6 +576,40 @@ namespace Ugcc.Core
 		public void Dispose()
 		{
 			if (h != IntPtr.Zero) { Native.ugcc_game_close(h); h = IntPtr.Zero; }
+		}
+	}
+
+	/// <summary>A check's finding from a stage build.</summary>
+	public struct BuildIssue
+	{
+		public int Severity;          // 0 note, 1 warning, 2 error
+		public bool HasBeat;
+		public double Beat;
+		public string File, Text;
+	}
+
+	/// <summary>A stage project built (docs/stage-project.md): what was made and what the checks said.</summary>
+	public sealed class BuildReport
+	{
+		public bool Ok;
+		public int Errors, Warnings;
+		public string Folder = "";
+		public readonly System.Collections.Generic.List<BuildIssue> Issues = new System.Collections.Generic.List<BuildIssue>();
+
+		public static BuildReport Run(string project, string songsDir, BuildOptions opt)
+		{
+			BuildResult r;
+			BuildReport rep = new BuildReport();
+			rep.Ok = Native.ugcc_project_build(Native.Utf8Z(project), Native.Utf8Z(songsDir), ref opt, out r) != 0;
+			rep.Errors = r.Errors;
+			rep.Warnings = r.Warnings;
+			rep.Folder = Native.Utf8(r.Folder);
+			for (int i = 0; i < r.Issues; i++) {
+				Issue x;
+				if (Native.ugcc_project_issue(i, out x) == 0) break;
+				rep.Issues.Add(new BuildIssue { Severity = x.Severity, HasBeat = x.HasBeat != 0, Beat = x.Beat, File = Native.Utf8(x.File), Text = Native.Utf8(x.Text) });
+			}
+			return rep;
 		}
 	}
 

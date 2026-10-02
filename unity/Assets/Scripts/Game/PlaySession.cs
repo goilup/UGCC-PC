@@ -88,7 +88,9 @@ namespace Ugcc
 		int tierWas, hundredWas;
 		float lastReal;
 
-		public PlaySession(Game game, Song song, int slot, bool autoplay, AudioSource src, PlayInput inp, Settings st, GameObject host)
+		/// <summary>`fromSeconds`: start that far into the song (the stage editor's playtest; its build leaves
+		/// out the notes before), after the usual lead-in.</summary>
+		public PlaySession(Game game, Song song, int slot, bool autoplay, AudioSource src, PlayInput inp, Settings st, GameObject host, double fromSeconds = 0.0)
 		{
 			Song = song;
 			Slot = slot;
@@ -134,8 +136,14 @@ namespace Ugcc
 			Hits = new HitSounds(host, game, song, slot, st.hitVolume, (HitSounds.Mode)Mathf.Clamp(st.hitSounds, 0, 3), st.seSet, SoundPack.Find(st.soundPack),
 			                     Notes, Duals, endMs, Chart.BpmAt, Mods.AutoSe, Mods.AutoAdlibSe);
 			Clock.LatencySeconds = SongClock.DeviceLatency() + st.audioOffsetMs / 1000.0;
-			Clock.Begin(source, LeadSeconds);
-			Hits.Schedule(Clock.StartDsp, 0.0);
+			if (fromSeconds > 0.0) {
+				double dspPlay = Clock.Resume(source, fromSeconds, LeadSeconds);   // the song time counts on from fromSeconds - the lead
+				Hits.Schedule(dspPlay, fromSeconds);
+				driftFrom = Time.realtimeSinceStartupAsDouble + LeadSeconds + 0.3;   // the drift meter from the music's start, not the lead's
+			} else {
+				Clock.Begin(source, LeadSeconds);
+				Hits.Schedule(Clock.StartDsp, 0.0);
+			}
 			lastReal = Time.realtimeSinceStartup;
 			if (!autoplay) input.Enable();
 		}

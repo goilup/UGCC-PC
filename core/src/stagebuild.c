@@ -505,7 +505,7 @@ static void ascii_name(const Project* p, char out[32])
 	out[k] = '\0';
 }
 
-bool sb_build_chart(const Project* p, int diff, u32 music_ms, DatChart* c, DatSidecar* s, PjIssues* is)
+bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, DatChart* c, DatSidecar* s, PjIssues* is)
 {
 	const PjChart* ch;
 	char F[48], name[32];
@@ -534,6 +534,7 @@ bool sb_build_chart(const Project* p, int diff, u32 music_ms, DatChart* c, DatSi
 	for (i = 0; i < ch->n; i++) {
 		const PjNote* pn = ord[i].n;
 		s64 t = ms_of(p, pn->beat), e = t;
+		if (!isnan(from_beat) && pn->beat < from_beat - 1e-9) continue;   /* a playtest from later on */
 		if (t < 0) { pj_issue(is, PJ_ERROR, F, pn->beat, "%s before the music starts (%lld ms)", type_name(pn), (long long)t); continue; }
 		if (c->nnotes && (u32)t <= c->notes[c->nnotes - 1].time_ms) {
 			pj_issue(is, PJ_ERROR, F, pn->beat, "%s at the same millisecond as the note before it (%lld ms): the games take one note per time; a chord is a CRITICAL, DUAL HOLD or a slide's dir2",
@@ -550,6 +551,7 @@ bool sb_build_chart(const Project* p, int diff, u32 music_ms, DatChart* c, DatSi
 		if ((u32)e > last_end) last_end = (u32)e;
 	}
 	check_notes(p, ord, ch->n, F, is);
+	if (!c->nnotes && !isnan(from_beat)) pj_issue(is, PJ_ERROR, F, from_beat, "no notes from here on to play");
 
 	/* where the stage ends: the project's end, else the music's, never before the last note is done */
 	if (!isnan(p->end_beat)) end_ms = (u32)(ms_of(p, p->end_beat) > 0 ? ms_of(p, p->end_beat) : 0);
@@ -740,8 +742,9 @@ static void ini_value(const char* s, char* out, size_t n)
 	out[k] = '\0';
 }
 
-bool sb_write_song(const Project* p, const char* songs_dir, char* out, size_t out_n, PjIssues* is)
+bool sb_write_song(const Project* p, const char* songs_dir, const SbOptions* opt, char* out, size_t out_n, PjIssues* is)
 {
+	static const SbOptions k_defaults = { false, false, -1, NAN };
 	char dir[1100], path[1400], src[1400], name[256], ext[16], v[1024];
 	const char* base;
 	MediaAudio a;
@@ -750,6 +753,7 @@ bool sb_write_song(const Project* p, const char* songs_dir, char* out, size_t ou
 	size_t sizes[PJ_DIFFS][2];
 	bool ok = true;
 	Txt ini = { 0 };
+	if (!opt) opt = &k_defaults;
 	memset(files, 0, sizeof files);
 	if (out && out_n) out[0] = '\0';
 
@@ -760,7 +764,7 @@ bool sb_write_song(const Project* p, const char* songs_dir, char* out, size_t ou
 	if (!name[0]) { pj_issue(is, PJ_ERROR, "", NAN, "the project folder has no name"); return false; }
 
 	/* the music: UGCC must be able to play it */
-	if (!p->music || !p->music[0] || !u_join(src, sizeof src, p->folder, p->music) || !u_is_file(src)) {
+	if (!p->music || !p->music[0] || !u_resolve(src, sizeof src, p->folder, p->music) || !u_is_file(src)) {
 		pj_issue(is, PJ_ERROR, "project.json", NAN, "the music \"%s\" is not in the project folder", p->music ? p->music : "");
 		ok = false;
 	} else {
@@ -773,23 +777,29 @@ bool sb_write_song(const Project* p, const char* songs_dir, char* out, size_t ou
 			media_audio_close(&a);
 		}
 	}
-	if (p->jacket && p->jacket[0] && !(u_join(src, sizeof src, p->folder, p->jacket) && u_is_file(src)))
+	if (p->jacket && p->jacket[0] && !(u_resolve(src, sizeof src, p->folder, p->jacket) && u_is_file(src)))
 		pj_issue(is, PJ_WARN, "project.json", NAN, "the jacket \"%s\" is not in the project folder", p->jacket);
 
 	/* every chart, built and written to bytes before anything is put on disk */
 	for (d = 0; d < PJ_DIFFS; d++) {
 		DatChart c;
 		DatSidecar s;
-		if (!p->charts[d].present) continue;
-		if (sb_build_chart(p, (int)d, music_ms, &c, &s, is)) {
-			files[d][0] = dat_chart_write(&c, &sizes[d][0]);
-			files[d][1] = dat_sidecar_write(&s, &sizes[d][1]);
-			if (!files[d][0] || !files[d][1]) { pj_issue(is, PJ_ERROR, "", NAN, "out of memory"); ok = false; }
+		if (!p->charts[d].present || (opt->only_diff >= 0 && (u32)opt->only_diff != d)) continue;
+		if (sb_build_chart(p, (int)d, music_ms, opt->from_beat, &c, &s, is)) {
+			if (!opt->check_only) {
+				files[d][0] = dat_chart_write(&c, &sizes[d][0]);
+				files[d][1] = dat_sidecar_write(&s, &sizes[d][1]);
+				if (!files[d][0] || !files[d][1]) { pj_issue(is, PJ_ERROR, "", NAN, "out of memory"); ok = false; }
+			}
 		} else ok = false;
 		dat_chart_free(&c);
 		dat_sidecar_free(&s);
 	}
 	if (is && is->errors != errors0) ok = false;
+	if (opt->check_only) {
+		for (d = 0; d < PJ_DIFFS; d++) { free(files[d][0]); free(files[d][1]); }
+		return ok;
+	}
 
 	if (ok) {
 		if (!u_join(dir, sizeof dir, songs_dir, name) || !u_mkdirs(dir)) {
@@ -817,16 +827,24 @@ bool sb_write_song(const Project* p, const char* songs_dir, char* out, size_t ou
 	for (d = 0; d < PJ_DIFFS; d++) { free(files[d][0]); free(files[d][1]); }
 
 	if (ok) {
-		char music[64] = "", jacket[64] = "";
+		/* the music and jacket: copied in beside the charts, or (link_media, the editor's
+		 * builds) named where they are -- a song's own copy would be rewritten every build */
+		char music[1400] = "", jacket[1400] = "";
 		u32 lo = 0xffffffffu, hi = 0, i;
+		u_resolve(src, sizeof src, p->folder, p->music);
 		ext_of(p->music, ext);
-		snprintf(music, sizeof music, "music%s", ext);
-		u_join(src, sizeof src, p->folder, p->music);
-		if (!u_join(path, sizeof path, dir, music) || !copy_file(src, path)) { pj_issue(is, PJ_ERROR, "", NAN, "cannot copy the music to %s", path); ok = false; }
-		if (ok && p->jacket && p->jacket[0] && u_join(src, sizeof src, p->folder, p->jacket) && u_is_file(src)) {
+		if (opt->link_media) snprintf(music, sizeof music, "%s", src);
+		else {
+			snprintf(music, sizeof music, "music%s", ext);
+			if (!u_join(path, sizeof path, dir, music) || !copy_file(src, path)) { pj_issue(is, PJ_ERROR, "", NAN, "cannot copy the music to %s", path); ok = false; }
+		}
+		if (ok && p->jacket && p->jacket[0] && u_resolve(src, sizeof src, p->folder, p->jacket) && u_is_file(src)) {
 			ext_of(p->jacket, ext);
-			snprintf(jacket, sizeof jacket, "jacket%s", ext);
-			if (!u_join(path, sizeof path, dir, jacket) || !copy_file(src, path)) { pj_issue(is, PJ_WARN, "", NAN, "cannot copy the jacket to %s", path); jacket[0] = '\0'; }
+			if (opt->link_media) snprintf(jacket, sizeof jacket, "%s", src);
+			else {
+				snprintf(jacket, sizeof jacket, "jacket%s", ext);
+				if (!u_join(path, sizeof path, dir, jacket) || !copy_file(src, path)) { pj_issue(is, PJ_WARN, "", NAN, "cannot copy the jacket to %s", path); jacket[0] = '\0'; }
+			}
 		}
 		for (i = 0; i < p->ntempo; i++) { if (p->tempo_bpm[i] < lo) lo = p->tempo_bpm[i]; if (p->tempo_bpm[i] > hi) hi = p->tempo_bpm[i]; }
 

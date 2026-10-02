@@ -29,6 +29,8 @@
 #include "src_chart.h"
 #include "stage.h"
 #include "rules.h"
+#include "project.h"
+#include "stagebuild.h"
 
 extern const char* chart_last_reason;   /* chart.c */
 
@@ -97,6 +99,9 @@ int32_t ugcc_struct_size(int32_t which)
 	case UGCC_STRUCT_STAGE_ITEM:    return (int32_t)sizeof(UgccStageItem);
 	case UGCC_STRUCT_STAGE_ENV:     return (int32_t)sizeof(UgccStageEnv);
 	case UGCC_STRUCT_SPAWNER:       return (int32_t)sizeof(UgccSpawner);
+	case UGCC_STRUCT_BUILD_OPTIONS: return (int32_t)sizeof(UgccBuildOptions);
+	case UGCC_STRUCT_BUILD_RESULT:  return (int32_t)sizeof(UgccBuildResult);
+	case UGCC_STRUCT_ISSUE:         return (int32_t)sizeof(UgccIssue);
 	default:                        return -1;
 	}
 }
@@ -665,6 +670,66 @@ UgccChart* ugcc_game_chart_load(const UgccGame* g, int32_t index, int32_t slot)
 		if (c) c->rules = g->d.rules;
 		return c;
 	}
+}
+
+UgccChart* ugcc_game_chart_load_path(const UgccGame* g, const char* path, float cam_dist_scale)
+{
+	UgccChart* c;
+	g_err[0] = '\0';
+	if (!g || !path) { set_err("chart", "no game / path"); return NULL; }
+	c = chart_from_source(path, NULL, cam_dist_scale);
+	if (c) c->rules = g->d.rules;
+	return c;
+}
+
+/* ---- stage projects ----------------------------------------------------------- */
+
+static PjIssues g_issues;
+
+int32_t ugcc_project_build(const char* project, const char* songs_dir, const UgccBuildOptions* opt, UgccBuildResult* out)
+{
+	Project p;
+	SbOptions o;
+	char made[1100] = "";
+	bool ok;
+	pj_issues_free(&g_issues);
+	memset(&p, 0, sizeof p);
+	memset(&o, 0, sizeof o);
+	o.only_diff = -1;
+	o.from_beat = NAN;
+	if (opt) {
+		o.check_only = opt->check_only != 0;
+		o.link_media = opt->link_media != 0;
+		o.only_diff = opt->only_diff;
+		o.from_beat = opt->from_beat;
+	}
+	ok = project && songs_dir && pj_load(project, &p, &g_issues);
+	if (ok) ok = sb_write_song(&p, songs_dir, &o, made, sizeof made, &g_issues);
+	else if (!project || !songs_dir) pj_issue(&g_issues, PJ_ERROR, "", NAN, "no project / songs folder");
+	pj_free(&p);
+	if (out) {
+		memset(out, 0, sizeof *out);
+		out->ok = ok ? 1 : 0;
+		out->errors = (int32_t)g_issues.errors;
+		out->warnings = (int32_t)g_issues.warnings;
+		out->issues = (int32_t)g_issues.n;
+		snprintf(out->folder, sizeof out->folder, "%s", ok && !o.check_only ? made : "");
+	}
+	return ok ? 1 : 0;
+}
+
+int32_t ugcc_project_issue(int32_t index, UgccIssue* out)
+{
+	const PjIssue* x;
+	if (!out || index < 0 || index >= (int32_t)g_issues.n) return 0;
+	x = &g_issues.v[index];
+	memset(out, 0, sizeof *out);
+	out->severity = x->severity;
+	out->has_beat = isnan(x->beat) ? 0 : 1;
+	out->beat = isnan(x->beat) ? 0.0 : x->beat;
+	snprintf(out->file, sizeof out->file, "%s", x->file);
+	snprintf(out->text, sizeof out->text, "%s", x->text);
+	return 1;
 }
 
 /* ---- music ----------------------------------------------------------------- */

@@ -32,6 +32,13 @@ bool  u_join(char* dst, size_t n, const char* a, const char* b);
  * UTF-8.  False if the directory cannot be read. */
 bool u_dir_each(const char* dir, void (*fn)(const char* name, bool is_dir, void* ctx), void* ctx);
 
+/* True for an absolute path ("/x", "\x", "C:/x"). */
+bool u_is_abs(const char* utf8_path);
+
+/* `path` as it is when absolute, else dir "/" path (u_join).  For files a
+ * project or a song folder names, which the stage editor may give whole. */
+bool u_resolve(char* dst, size_t n, const char* dir, const char* path);
+
 /* The file name part of a path (after the last / or \). */
 const char* u_basename(const char* path);
 

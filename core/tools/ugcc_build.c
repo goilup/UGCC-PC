@@ -74,18 +74,13 @@ int main(int argc, char** argv)
 			if (p.charts[d].present) printf(", %s %u (%u notes)", pj_diff_names[d], (unsigned)p.charts[d].level, (unsigned)p.charts[d].n);
 		printf("\n");
 	}
-	if (ok && check) {
-		for (d = 0; d < PJ_DIFFS; d++) {
-			DatChart c;
-			DatSidecar s;
-			if (!p.charts[d].present) continue;
-			sb_build_chart(&p, d, 0, &c, &s, &is);
-			dat_chart_free(&c);
-			dat_sidecar_free(&s);
-		}
-		ok = is.errors == 0;
-	} else if (ok) {
-		ok = sb_write_song(&p, songs, made, sizeof made, &is);
+	if (ok) {
+		SbOptions opt;
+		memset(&opt, 0, sizeof opt);
+		opt.check_only = check;
+		opt.only_diff = -1;
+		opt.from_beat = NAN;
+		ok = sb_write_song(&p, songs, &opt, made, sizeof made, &is);
 	}
 	print_issues(&is);
 	if (ok && !check) printf("built %s (%u warnings)\n", made, (unsigned)is.warnings);

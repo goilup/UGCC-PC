@@ -1,0 +1,695 @@
+// StageEditor.cs -- the stage editor (docs/chart-editor.md, step E2): a
+// screen of UGCC-PC, reached from the title.  It edits a stage project
+// (StageProject, docs/stage-project.md) and plays it in the game itself.
+//
+//   the start page   the projects in the Projects folders; a new one from a
+//                    music file; any project folder
+//   SONG             title, artist, music, jacket, levels, the preview; the
+//                    tempo and the first beat: found from the music, tapped,
+//                    typed, checked against a metronome
+//   CHART            the timeline (waveform, beat grid), the notes painted
+//                    with the mouse or keys or recorded by playing them with
+//                    the game's controls; a preview of the stage at the cursor
+//                    through the chart's own camera; the checks
+//   COURSE & CAMERA, STAGE, EXPORT   the steps after this one (E3 - E5)
+//
+// Every change is built in the background (the core's build, into a working
+// copy: the same files ugcc_build makes), so the preview and the checks are
+// always the game's own; Playtest plays that build in the game from the
+// cursor.  This file: the shell (pages, project, undo, build, playtest,
+// widgets); StageEditorSong.cs and StageEditorChart.cs: the two tabs.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+using Ugcc.Core;
+using Ev = UnityEngine.Event;
+
+namespace Ugcc
+{
+	public sealed partial class StageEditor : IDisposable
+	{
+		enum Page { Start, Song, Chart, Course, Stage, Export }
+
+		/// <summary>Back to the title.</summary>
+		public Action Close;
+		/// <summary>Play a build in the game: the song (not in the game's list), the slot, autoplay, the song
+		/// time (s) to start from.</summary>
+		public Action<Song, int, bool, double> Playtest;
+
+		readonly Settings st;
+		readonly PlayInput input;
+		readonly Func<Game> game;
+		readonly EditorAudio audio;
+		Page page = Page.Start;
+		StageProject p;
+		bool dirty;                           // unsaved changes
+		string status = "";
+		double statusAt = -10;
+		bool statusBad;
+
+		// the background build
+		bool needBuild;
+		double changedAt;
+		BuildReport report;
+		Chart pvChart;                        // the current chart as built: its course and camera
+		RailPoint[] pvRail = new RailPoint[0];
+		int pvDiff = -1;
+		string buildError = "";
+
+		public StageEditor(GameObject host, Settings settings, PlayInput inp, Func<Game> g)
+		{
+			st = settings;
+			input = inp;
+			game = g;
+			audio = new EditorAudio(host);
+		}
+
+		/// <summary>False in an autotest: the player's settings are left alone.</summary>
+		public bool Persist = true;
+		void SaveSt() { if (Persist) st.Save(); }
+
+		/// <summary>Where the background builds go (an autotest gives its own).</summary>
+		public string DataRoot;
+		string DataDir { get { return DataRoot ?? Path.Combine(Application.persistentDataPath, "StageEditor"); } }
+
+		/// <summary>Where projects are listed from: a Projects folder beside the game and one in the player's data
+		/// (where new ones are made).</summary>
+		public static string[] ProjectRoots
+		{
+			get {
+				return new[] {
+					Path.Combine(Application.persistentDataPath, "Projects"),
+					Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Projects"))
+				};
+			}
+		}
+
+		public bool HasProject { get { return p != null; } }
+		public string ProjectName { get { return p != null ? p.Name : ""; } }
+
+		// ---- opening and closing --------------------------------------------------------------
+
+		/// <summary>Into the editor: the last project if there is one, else the start page.</summary>
+		public void Enter()
+		{
+			if (p == null && !string.IsNullOrEmpty(st.editorProject) && File.Exists(Path.Combine(st.editorProject, "project.json"))) OpenProject(st.editorProject);
+			else if (p == null) { page = Page.Start; ScanProjects(); }
+		}
+
+		public void OpenProject(string folder)
+		{
+			StageProject np;
+			try {
+				np = StageProject.Load(folder);
+			} catch (Exception e) {
+				Say("Could not open " + folder + ": " + e.Message, true);
+				page = Page.Start;
+				return;
+			}
+			p = np;
+			dirty = false;
+			undo.Clear();
+			redo.Clear();
+			sel.Clear();
+			st.editorProject = folder;
+			SaveSt();
+			diff = 2;
+			for (int d = 0; d < 4 && p.Charts[diff] == null; d++) diff = d;
+			if (p.Charts[diff] == null) diff = 2;
+			cursorBeat = 0;
+			viewStart = -2;
+			LoadMusic();
+			page = p.Charts[diff] != null && p.Charts[diff].Count > 0 ? Page.Chart : Page.Song;
+			RequestBuild();
+			Say(p.LoadNotes.Count > 0 ? p.LoadNotes[0] + (p.LoadNotes.Count > 1 ? " (and " + (p.LoadNotes.Count - 1) + " more)" : "") : "Opened " + p.Name + ".", p.LoadNotes.Count > 0);
+		}
+
+		void LoadMusic()
+		{
+			try {
+				if (p != null && File.Exists(p.MusicPath)) audio.Load(p.MusicPath);
+				else if (p != null) Say("The music \"" + p.Music + "\" is not there: pick it again on the SONG tab.", true);
+			} catch (Exception e) {
+				Say("The music does not play: " + e.Message + " (UGCC plays WAV for now).", true);
+			}
+		}
+
+		void CloseProject()
+		{
+			audio.Stop();
+			StopRecording();
+			if (pvChart != null) { pvChart.Dispose(); pvChart = null; }
+			pvRail = new RailPoint[0];
+			p = null;
+			report = null;
+			page = Page.Start;
+			ScanProjects();
+		}
+
+		void Leave()
+		{
+			audio.Stop();
+			StopRecording();
+			if (dirty) Save();                       // nothing is lost by leaving
+			if (Close != null) Close();
+		}
+
+		void Say(string s, bool bad = false)
+		{
+			status = s;
+			statusAt = Time.realtimeSinceStartupAsDouble;
+			statusBad = bad;
+		}
+
+		bool Save()
+		{
+			if (p == null) return false;
+			try {
+				p.Save();
+				dirty = false;
+				Say("Saved to " + p.Folder + ".");
+				return true;
+			} catch (Exception e) {
+				Say("Could not save: " + e.Message, true);
+				return false;
+			}
+		}
+
+		// ---- undo -------------------------------------------------------------------------------
+
+		sealed class UndoState
+		{
+			public List<EdNote>[] Charts = new List<EdNote>[4];
+			public List<double> TempoBeat;
+			public List<int> TempoBpm;
+			public double Offset, PreviewFrom, PreviewTo, End;
+			public int[] Level;
+			public string Title, Artist, Sort, Music, Jacket;
+		}
+
+		readonly List<UndoState> undo = new List<UndoState>(), redo = new List<UndoState>();
+
+		UndoState Take()
+		{
+			UndoState s = new UndoState();
+			for (int d = 0; d < 4; d++) {
+				if (p.Charts[d] == null) continue;
+				s.Charts[d] = new List<EdNote>(p.Charts[d].Count);
+				foreach (EdNote n in p.Charts[d]) s.Charts[d].Add(n.Clone());
+			}
+			s.TempoBeat = new List<double>(p.TempoBeat);
+			s.TempoBpm = new List<int>(p.TempoBpm);
+			s.Offset = p.Offset; s.PreviewFrom = p.PreviewFrom; s.PreviewTo = p.PreviewTo; s.End = p.End;
+			s.Level = (int[])p.Level.Clone();
+			s.Title = p.Title; s.Artist = p.Artist; s.Sort = p.Sort; s.Music = p.Music; s.Jacket = p.Jacket;
+			return s;
+		}
+
+		void Put(UndoState s)
+		{
+			for (int d = 0; d < 4; d++) p.Charts[d] = s.Charts[d];
+			p.TempoBeat.Clear(); p.TempoBeat.AddRange(s.TempoBeat);
+			p.TempoBpm.Clear(); p.TempoBpm.AddRange(s.TempoBpm);
+			p.Offset = s.Offset; p.PreviewFrom = s.PreviewFrom; p.PreviewTo = s.PreviewTo; p.End = s.End;
+			Array.Copy(s.Level, p.Level, 4);
+			bool music = p.Music != s.Music;
+			p.Title = s.Title; p.Artist = s.Artist; p.Sort = s.Sort; p.Music = s.Music; p.Jacket = s.Jacket;
+			if (music) LoadMusic();
+			sel.Clear();
+		}
+
+		/// <summary>Before a change: the state as it was, for Ctrl+Z.</summary>
+		void Changing()
+		{
+			if (p == null) return;
+			undo.Add(Take());
+			if (undo.Count > 300) undo.RemoveAt(0);
+			redo.Clear();
+		}
+
+		/// <summary>After a change: unsaved, and built again shortly.</summary>
+		void Changed()
+		{
+			dirty = true;
+			RequestBuild();
+		}
+
+		void Undo()
+		{
+			if (undo.Count == 0) { Say("Nothing to undo."); return; }
+			redo.Add(Take());
+			Put(undo[undo.Count - 1]);
+			undo.RemoveAt(undo.Count - 1);
+			Changed();
+			Say("Undone.");
+		}
+
+		void Redo()
+		{
+			if (redo.Count == 0) { Say("Nothing to redo."); return; }
+			undo.Add(Take());
+			Put(redo[redo.Count - 1]);
+			redo.RemoveAt(redo.Count - 1);
+			Changed();
+			Say("Redone.");
+		}
+
+		// ---- the background build ---------------------------------------------------------------
+
+		void RequestBuild()
+		{
+			needBuild = true;
+			changedAt = Time.realtimeSinceStartupAsDouble;
+		}
+
+		string WorkDir { get { return Path.Combine(DataDir, "work", p.Name + ".ugcproj"); } }
+		string BuildSongs { get { return Path.Combine(DataDir, "build"); } }
+
+		/// <summary>The project as it is now, built (every chart, the media where they are) and checked; the
+		/// current chart loaded for the preview.</summary>
+		void Build()
+		{
+			needBuild = false;
+			if (p == null) return;
+			try {
+				p.WriteWorkingCopy(WorkDir, true);
+				BuildOptions o = new BuildOptions { LinkMedia = 1, OnlyDiff = -1, FromBeat = double.NaN };
+				report = BuildReport.Run(WorkDir, BuildSongs, o);
+				buildError = "";
+				LoadPreview();
+			} catch (Exception e) {
+				buildError = e.Message;
+			}
+		}
+
+		void LoadPreview()
+		{
+			if (pvChart != null) { pvChart.Dispose(); pvChart = null; }
+			pvRail = new RailPoint[0];
+			pvDiff = -1;
+			if (report == null || string.IsNullOrEmpty(report.Folder) || p.Charts[diff] == null) return;
+			string path = Path.Combine(report.Folder, StageProject.DiffFiles[diff] + ".dat");
+			if (!File.Exists(path)) return;
+			try {
+				pvChart = Chart.Load(path);
+				pvRail = pvChart.Rail();
+				pvDiff = diff;
+			} catch (Exception e) {
+				buildError = e.Message;
+			}
+		}
+
+		/// <summary>Play the chart in the game from `fromBeat` (NaN: the start).</summary>
+		void StartPlaytest(double fromBeat, bool auto)
+		{
+			if (p == null || p.Charts[diff] == null) return;
+			if (game() == null) { Say("A playtest needs the game: open your game data from the title first.", true); return; }
+			audio.Stop();
+			StopRecording();
+			try {
+				p.WriteWorkingCopy(WorkDir, false);
+				BuildOptions o = new BuildOptions { LinkMedia = 1, OnlyDiff = diff, FromBeat = fromBeat };
+				BuildReport r = BuildReport.Run(WorkDir, Path.Combine(DataDir, "playtest"), o);
+				if (!r.Ok) {
+					report = r;
+					foreach (BuildIssue x in r.Issues) if (x.Severity == 2) { Say("Cannot play it yet: " + x.Text + (x.HasBeat ? " (beat " + StageProject.Fmt(x.Beat) + ")" : ""), true); break; }
+					return;
+				}
+				Song s = new Song {
+					Index = -1, Title = p.Title.Length > 0 ? p.Title : p.Name, Artist = p.Artist, Sort = p.Sort, Short = "editor/" + p.Name,
+					Bpm = p.TempoBpm.Count > 0 ? p.TempoBpm[0].ToString() : "", Duration = "", MusicPath = p.MusicPath, JacketPath = p.JacketPath,
+					StartPath = "", CustomDir = r.Folder
+				};
+				s.Info.Genre = SongText.GenreCustom;
+				s.Info.CamDistScale = (float)p.Info.Num("camera_scale", 1.0);
+				s.Info.SeSet = (int)p.Info.Num("se_set", 1);
+				s.Info.FxSkin = (int)p.Info.Num("fx_skin", 0);
+				for (int d = 0; d < 4; d++) {
+					bool has = d == diff;
+					s.Info.SetChart(d, Math.Max(1, p.Level[d]), has);
+					s.ChartPath[d] = has ? Path.Combine(r.Folder, StageProject.DiffFiles[d] + ".dat") : "";
+					s.ChartStem[d] = StageProject.DiffFiles[d];
+					s.HitTrack[d] = "";
+				}
+				double from = double.IsNaN(fromBeat) ? 0.0 : Math.Max(0.0, p.MsAt(fromBeat) / 1000.0);
+				playtestFrom = fromBeat;
+				if (Playtest != null) Playtest(s, diff, auto, from);
+			} catch (Exception e) {
+				Say("Could not start the playtest: " + e.Message, true);
+			}
+		}
+
+		double playtestFrom = double.NaN;
+
+		/// <summary>Back from a playtest: what it scored.</summary>
+		public void PlaytestDone(Result r, bool finished)
+		{
+			tPlayDone = true;
+			string where = double.IsNaN(playtestFrom) ? "" : " from beat " + StageProject.Fmt(playtestFrom);
+			if (finished) Say(string.Format("Playtest{0}: {1:N0}   GREAT {2}  COOL {3}  GOOD {4}  MISS {5}   max chain {6}", where, r.Total, r.Great, r.Cool, r.Good, r.Miss, r.MaxChain));
+			else Say("Playtest" + where + " stopped.");
+		}
+
+		// ---- per frame -------------------------------------------------------------------------
+
+		public void Update()
+		{
+			if (p == null) return;
+			double now = Time.realtimeSinceStartupAsDouble;
+			if (needBuild && now - changedAt > 0.35) Build();
+			if (pvDiff != diff && report != null) LoadPreview();
+			if (audio.Playing) {
+				double t = audio.Now();
+				playBeat = p.BeatAt(t * 1000.0);
+				if (recording) RecordFrame();
+				audio.Schedule(Ticks);
+				if (audio.Clip != null && t > audio.Length + 0.5) StopPlayback(false);
+				FollowPlayhead();
+			}
+		}
+
+		double playBeat;
+
+		/// <summary>The metronome and the note ticks between two song times (s).</summary>
+		IEnumerable<KeyValuePair<double, EditorAudio.Tick>> Ticks(double from, double to)
+		{
+			List<KeyValuePair<double, EditorAudio.Tick>> list = new List<KeyValuePair<double, EditorAudio.Tick>>();
+			double b0 = Math.Ceiling(p.BeatAt(from * 1000.0) - 1e-9), b1 = p.BeatAt(to * 1000.0);
+			if (st.editorMetronome && (page == Page.Song || !recording))
+				for (double b = b0; b <= b1; b++)
+					list.Add(new KeyValuePair<double, EditorAudio.Tick>(p.MsAt(b) / 1000.0, Mod(b, 4) == 0 ? EditorAudio.Tick.Bar : EditorAudio.Tick.Beat));
+			List<EdNote> notes = page == Page.Chart ? p.Charts[diff] : null;
+			if (st.editorTicks && notes != null && !recording) {
+				double fb = p.BeatAt(from * 1000.0);
+				foreach (EdNote n in notes) {
+					if (n.Beat >= fb - 1e-9 && n.Beat <= b1 && !n.Adlib) list.Add(new KeyValuePair<double, EditorAudio.Tick>(p.MsAt(n.Beat) / 1000.0, EditorAudio.Tick.Note));
+					if (n.Sustained && n.EndBeat >= fb && n.EndBeat <= b1) list.Add(new KeyValuePair<double, EditorAudio.Tick>(p.MsAt(n.EndBeat) / 1000.0, EditorAudio.Tick.Hold));
+				}
+			}
+			return list;
+		}
+
+		static double Mod(double a, double m) { double r = a % m; return r < 0 ? r + m : r; }
+
+		double Latency { get { return SongClock.DeviceLatency() + st.audioOffsetMs / 1000.0; } }
+
+		void StartPlayback(double fromBeat)
+		{
+			if (p == null || audio.Clip == null) { Say("No music to play: pick it on the SONG tab.", true); return; }
+			audio.MusicVolume = st.musicVolume;
+			audio.TickVolume = Mathf.Clamp01(st.hitVolume);
+			playStartBeat = fromBeat;
+			audio.Play(p.MsAt(fromBeat) / 1000.0, Latency);
+			playBeat = fromBeat;
+		}
+
+		double playStartBeat;
+
+		void StopPlayback(bool back)
+		{
+			if (!audio.Playing) return;
+			double at = playBeat;
+			audio.Stop();
+			if (recording) StopRecording();
+			cursorBeat = back ? playStartBeat : at;
+		}
+
+		// ---- drawing -------------------------------------------------------------------------------
+
+		float u, W, H;
+
+		public void Draw()
+		{
+			u = Ui.Unit;
+			W = Screen.width;
+			H = Screen.height;
+			Ui.Page(Time.realtimeSinceStartup);
+			if (p == null) page = Page.Start;
+			float top = TopBar();
+			Rect area = new Rect(16 * u, top + 12 * u, W - 32 * u, H - top - 12 * u - 52 * u);
+			switch (page) {
+			case Page.Start: StartPage(area); break;
+			case Page.Song: SongTab(area); break;
+			case Page.Chart: ChartTab(area); break;
+			default: LaterTab(area); break;
+			}
+			StatusBar();
+			if (page != Page.Start) Keys(Ev.current);
+		}
+
+		static readonly string[] TabNames = { "", "SONG", "CHART", "COURSE & CAMERA", "STAGE", "EXPORT" };
+
+		float TopBar()
+		{
+			float h = 64 * u;
+			Ui.VGrad(new Rect(0, 0, W, h), Theme.TopBarTop, Theme.TopBarBottom);
+			Ui.Fill(new Rect(0, h - 2 * u, W, 2 * u), Theme.TopBarLines);
+			Ui.Text(new Rect(20 * u, 0, 400 * u, h), "STAGE EDITOR", 30 * u, Theme.TopBarText, TextAnchor.MiddleLeft, true);
+			float x = 260 * u;
+			if (p != null) {
+				Ui.Fit(new Rect(x, 0, 300 * u, h), p.Name + (dirty ? "  *" : ""), 22 * u, Theme.TopBarText, TextAnchor.MiddleLeft);
+				x += 310 * u;
+				for (int i = 1; i < TabNames.Length; i++) {
+					float tw = (i == 3 ? 210 : 120) * u;
+					if (Tab(new Rect(x, 10 * u, tw, h - 20 * u), TabNames[i], (int)page == i)) { page = (Page)i; GUIUtility.keyboardControl = 0; }
+					x += tw + 6 * u;
+				}
+			}
+			float bx = W - 20 * u;
+			bx -= 130 * u;
+			if (Button(new Rect(bx, 10 * u, 130 * u, h - 20 * u), p != null ? "Close" : "Back")) {
+				if (p != null) { if (dirty) Save(); CloseProject(); }
+				else Leave();
+			}
+			if (p != null) {
+				bx -= 136 * u;
+				if (Button(new Rect(bx, 10 * u, 130 * u, h - 20 * u), "Save", dirty)) Save();
+				bx -= 186 * u;
+				if (Button(new Rect(bx, 10 * u, 180 * u, h - 20 * u), "Playtest  F5", false, p.Charts[diff] != null)) StartPlaytest(page == Page.Chart ? Math.Max(0, Math.Floor(cursorBeat)) : double.NaN, false);
+			}
+			return h;
+		}
+
+		void StatusBar()
+		{
+			float h = 44 * u;
+			Rect r = new Rect(0, H - h, W, h);
+			Ui.VGrad(r, Theme.HelpTop, Theme.HelpBottom);
+			Ui.Fill(new Rect(0, r.y, W, 1.5f * u), Theme.HelpFrame);
+			double age = Time.realtimeSinceStartupAsDouble - statusAt;
+			string legend = page == Page.Chart ? ChartLegend() : page == Page.Song ? "Space play / stop    T tap the beat    Ctrl+S save    Ctrl+Z undo" : "";
+			if (age < 12 && status.Length > 0) Ui.Fit(new Rect(16 * u, r.y, W * 0.62f, h), status, 19 * u, statusBad ? Theme.Error : Theme.HelpText, TextAnchor.MiddleLeft, true);
+			else Ui.Fit(new Rect(16 * u, r.y, W * 0.62f, h), legend, 17 * u, Theme.HelpTextDim, TextAnchor.MiddleLeft);
+			if (p != null && report != null) {
+				string s = report.Errors > 0 ? report.Errors + " error" + (report.Errors == 1 ? "" : "s") : report.Warnings > 0 ? report.Warnings + " warning" + (report.Warnings == 1 ? "" : "s") : "no problems";
+				Ui.Fit(new Rect(W * 0.64f, r.y, W * 0.36f - 16 * u, h), "Checks: " + s + (buildError.Length > 0 ? "   (" + buildError + ")" : ""), 17 * u,
+				       report.Errors > 0 ? Theme.Error : Theme.HelpTextDim, TextAnchor.MiddleRight);
+			}
+		}
+
+		void LaterTab(Rect area)
+		{
+			Panel(area);
+			string what = page == Page.Course ? "The course and the camera: shaped from the music, shots instead of keys, an automatic follow camera (step E3).\n\nFor now they are course.json and camera.json in the project folder (docs/stage-project.md); the editor keeps them as they are and builds with them."
+			            : page == Page.Stage ? "The scenery: kits, the games' models, behaviours and the budget meters (step E4).\n\nFor now the background, fog and the way's colours are stage.json in the project folder."
+			            : "Export to Wai Wai Party and the arcade (step E5).\n\nFor now: build/ugcc_build.exe makes a custom song UGCC-PC lists under CUSTOM.";
+			Ui.Text(new Rect(area.x + 40 * u, area.y + 40 * u, area.width - 80 * u, area.height - 80 * u), what, 24 * u, Theme.PanelText, TextAnchor.UpperLeft);
+		}
+
+		// ---- the start page ------------------------------------------------------------------------
+
+		readonly List<string> projects = new List<string>();
+		string newName = "";
+
+		void ScanProjects()
+		{
+			projects.Clear();
+			foreach (string root in ProjectRoots) {
+				if (!Directory.Exists(root)) continue;
+				foreach (string d in Directory.GetDirectories(root))
+					if (File.Exists(Path.Combine(d, "project.json")) && !projects.Contains(d)) projects.Add(d);
+			}
+			projects.Sort((a, b) => string.Compare(Path.GetFileName(a), Path.GetFileName(b), StringComparison.OrdinalIgnoreCase));
+		}
+
+		void StartPage(Rect area)
+		{
+			float colW = Mathf.Min(760 * u, area.width * 0.5f - 12 * u);
+			Rect left = new Rect(area.x, area.y, colW, area.height);
+			Rect right = new Rect(area.x + colW + 24 * u, area.y, area.width - colW - 24 * u, area.height);
+			Panel(left);
+			float y = left.y + 20 * u, x = left.x + 24 * u, w = left.width - 48 * u;
+			Ui.Text(new Rect(x, y, w, 40 * u), "A new stage", 30 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
+			y += 52 * u;
+			Ui.Fit(new Rect(x, y, w, 30 * u), "Give it a name, then pick its music (WAV). The editor finds the tempo.", 20 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+			y += 46 * u;
+			newName = Field(new Rect(x, y, w, 50 * u), newName, "newname");
+			y += 66 * u;
+			if (Button(new Rect(x, y, 300 * u, 54 * u), "Choose the music...", false, newName.Trim().Length > 0)) NewProject();
+			y += 90 * u;
+			Ui.Text(new Rect(x, y, w, 40 * u), "Or open one", 30 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
+			y += 56 * u;
+			if (Button(new Rect(x, y, 300 * u, 54 * u), "Open a folder...")) {
+				string f = FolderPicker.Pick("Open a stage project (its .ugcproj folder)", ProjectRoots[0]);
+				if (!string.IsNullOrEmpty(f)) OpenProject(f);
+			}
+			y += 80 * u;
+			Ui.Fit(new Rect(x, y, w, 80 * u), "New projects go in " + ProjectRoots[0] + ". A project is a folder of plain files: docs/stage-project.md.", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
+
+			Panel(right);
+			float ry = right.y + 20 * u;
+			Ui.Text(new Rect(right.x + 24 * u, ry, right.width - 48 * u, 40 * u), "Projects", 30 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
+			ry += 56 * u;
+			if (projects.Count == 0) Ui.Fit(new Rect(right.x + 24 * u, ry, right.width - 48 * u, 34 * u), "None yet.", 20 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+			foreach (string d in projects) {
+				if (ry > right.yMax - 70 * u) break;
+				Rect row = new Rect(right.x + 20 * u, ry, right.width - 40 * u, 56 * u);
+				string name = Path.GetFileName(d);
+				if (Button(row, name.EndsWith(".ugcproj", StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - 8) : name)) { OpenProject(d); return; }
+				ry += 64 * u;
+			}
+		}
+
+		void NewProject()
+		{
+			string name = newName.Trim();
+			foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+			if (name.Length == 0) return;
+			string music = FolderPicker.PickFile("The music for " + name, null, "Music (WAV)", "*.wav;*.opus");
+			if (string.IsNullOrEmpty(music)) return;
+			string folder = Path.Combine(ProjectRoots[0], name + ".ugcproj");
+			try {
+				Say("Listening for the tempo...");
+				EditorAudio probe = audio;
+				probe.Load(music);
+				int rate;
+				BeatDetect.Result r = BeatDetect.Find(probe.Mono(out rate), rate);
+				StageProject np = StageProject.Create(folder, newName.Trim(), music, r.Bpm, Math.Round(r.OffsetMs, 1));
+				OpenProject(np.Folder);
+				page = Page.Song;
+				Say(string.Format("Made {0}. The tempo sounds like {1} BPM with the first beat at {2:0} ms: press Space to check it against the metronome.", np.Name, r.Bpm, r.OffsetMs));
+			} catch (Exception e) {
+				Say("Could not make the project: " + e.Message, true);
+			}
+		}
+
+		// ---- widgets -------------------------------------------------------------------------------
+
+		void Panel(Rect r)
+		{
+			Ui.RoundRect(r, 10 * u, Theme.PanelTop, Theme.PanelBottom);
+			Ui.RoundFrame(r, 10 * u, Theme.PanelFrame, 1.5f * u);
+		}
+
+		bool Tab(Rect r, string label, bool on)
+		{
+			Ui.Tab(r, label, on || r.Contains(Ev.current.mousePosition), u);
+			return GUI.Button(r, GUIContent.none, GUIStyle.none);
+		}
+
+		/// <summary>A button: `on` lit, `enabled` false greyed and dead.</summary>
+		bool Button(Rect r, string label, bool on = false, bool enabled = true)
+		{
+			bool hover = enabled && r.Contains(Ev.current.mousePosition);
+			Color top = on ? Theme.TabOnTop : Theme.TabOffTop, bottom = on ? Theme.TabOnBottom : Theme.TabOffBottom;
+			if (hover) { top = Color.Lerp(top, Color.white, 0.18f); bottom = Color.Lerp(bottom, Color.white, 0.1f); }
+			float a = enabled ? 1f : 0.4f;
+			Ui.RoundRect(r, 6 * u, Theme.A(top, a * top.a), Theme.A(bottom, a * bottom.a));
+			Ui.RoundFrame(r, 6 * u, Theme.A(Theme.TabFrame, a), 1.5f * u);
+			Ui.Fit(new Rect(r.x + 6 * u, r.y, r.width - 12 * u, r.height), label, Mathf.Min(22 * u, r.height * 0.48f), Theme.A(on ? Theme.TabOnText : Theme.TabOffText, a), TextAnchor.MiddleCenter, true);
+			return enabled && GUI.Button(r, GUIContent.none, GUIStyle.none);
+		}
+
+		GUIStyle fieldStyle;
+
+		GUIStyle FieldStyle(float size)
+		{
+			if (fieldStyle == null || fieldStyle.fontSize != (int)size || fieldStyle.font != Ui.SansFont) {
+				fieldStyle = new GUIStyle(GUI.skin.textField) { fontSize = (int)size, alignment = TextAnchor.MiddleLeft, font = Ui.SansFont,
+				                                                padding = new RectOffset((int)(10 * u), (int)(10 * u), 0, 0) };
+				fieldStyle.normal.background = fieldStyle.focused.background = fieldStyle.hover.background = Hud.White;
+				fieldStyle.normal.textColor = fieldStyle.focused.textColor = fieldStyle.hover.textColor = Theme.CardText;
+			}
+			return fieldStyle;
+		}
+
+		/// <summary>A text field.</summary>
+		string Field(Rect r, string value, string id)
+		{
+			Ui.Frame(new Rect(r.x - 2 * u, r.y - 2 * u, r.width + 4 * u, r.height + 4 * u), Theme.SearchFrame, 2f * u);
+			GUI.SetNextControlName(id);
+			return GUI.TextField(r, value ?? "", FieldStyle(Mathf.Min(24 * u, r.height * 0.5f)));
+		}
+
+		readonly Dictionary<string, string> numText = new Dictionary<string, string>();
+
+		/// <summary>A number field with − and + buttons; returns true and the new value when it changes.</summary>
+		bool Number(Rect r, string id, double value, double step, double min, double max, string fmt, out double result)
+		{
+			result = value;
+			float bw = r.height;
+			bool focused = GUI.GetNameOfFocusedControl() == id;
+			string shown;
+			if (!focused || !numText.TryGetValue(id, out shown)) shown = value.ToString(fmt, System.Globalization.CultureInfo.InvariantCulture);
+			string typed = Field(new Rect(r.x, r.y, r.width - 2 * bw - 8 * u, r.height), shown, id);
+			bool changed = false;
+			if (GUI.GetNameOfFocusedControl() == id) {
+				numText[id] = typed;
+				double v;
+				if (typed != shown && double.TryParse(typed, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) && v >= min && v <= max && v != value) {
+					result = v;
+					changed = true;
+				}
+			} else numText.Remove(id);
+			if (Button(new Rect(r.xMax - 2 * bw - 4 * u, r.y, bw, r.height), "−")) { result = Math.Max(min, value - step); changed = true; GUIUtility.keyboardControl = 0; }
+			if (Button(new Rect(r.xMax - bw, r.y, bw, r.height), "+")) { result = Math.Min(max, value + step); changed = true; GUIUtility.keyboardControl = 0; }
+			return changed;
+		}
+
+		void Label(Rect r, string s, bool dim = false)
+		{
+			Ui.Fit(r, s, Mathf.Min(20 * u, r.height * 0.7f), dim ? Theme.PanelLabel : Theme.PanelText, TextAnchor.MiddleLeft);
+		}
+
+		/// <summary>True while a text field has the keyboard (the shortcuts keep quiet).</summary>
+		static bool Typing { get { return GUIUtility.keyboardControl != 0; } }
+
+		// ---- keys common to the tabs ----------------------------------------------------------------
+
+		void Keys(Ev e)
+		{
+			if (e.type != EventType.KeyDown) return;
+			bool ctrl = e.control || e.command;
+			if (recording) {
+				if (e.keyCode == KeyCode.Escape) { StopPlayback(false); e.Use(); }
+				return;
+			}
+			if (e.keyCode == KeyCode.Escape && Typing) { GUIUtility.keyboardControl = 0; e.Use(); return; }
+			if (Typing) return;
+			if (ctrl && e.keyCode == KeyCode.S) { Save(); e.Use(); return; }
+			if (ctrl && e.keyCode == KeyCode.Z) { if (e.shift) Redo(); else Undo(); e.Use(); return; }
+			if (ctrl && e.keyCode == KeyCode.Y) { Redo(); e.Use(); return; }
+			if (e.keyCode == KeyCode.F5) {
+				StartPlaytest(ctrl ? double.NaN : Math.Max(0, Math.Floor(cursorBeat)), e.shift);
+				e.Use();
+				return;
+			}
+			if (e.keyCode == KeyCode.Space) {
+				if (audio.Playing) StopPlayback(e.shift); else StartPlayback(page == Page.Chart ? cursorBeat : songCursorBeat);
+				e.Use();
+				return;
+			}
+			if (page == Page.Song) SongKeys(e);
+			else if (page == Page.Chart) ChartKeys(e, ctrl);
+		}
+
+		public void Dispose()
+		{
+			if (dirty && p != null && Persist) Save();               // the game closed with the editor open: nothing is lost
+			StopRecording();
+			audio.Dispose();
+			if (pvChart != null) pvChart.Dispose();
+		}
+	}
+}

@@ -270,6 +270,24 @@ bool u_join(char* dst, size_t n, const char* a, const char* b)
 	return true;
 }
 
+bool u_is_abs(const char* p)
+{
+	if (!p || !p[0]) return false;
+	if (p[0] == '/' || p[0] == '\\') return true;
+	return ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':';
+}
+
+bool u_resolve(char* dst, size_t n, const char* dir, const char* path)
+{
+	size_t l, i;
+	if (!u_is_abs(path)) return u_join(dst, n, dir, path);
+	l = strlen(path);
+	if (l + 1 > n) return false;
+	memcpy(dst, path, l + 1);
+	for (i = 0; i < l; i++) if (dst[i] == '\\') dst[i] = '/';
+	return true;
+}
+
 const char* u_basename(const char* path)
 {
 	const char *a = strrchr(path, '/'), *b = strrchr(path, '\\');
