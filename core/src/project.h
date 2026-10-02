@@ -7,7 +7,8 @@
  *                  charts/<diff>.json the notes of each difficulty (easy normal hard extra)
  *                  course.json        the rail, as segments (optional: a straight course)
  *                  camera.json        the camera keys (optional: the follow camera)
- *                  stage.json         background, fog, the way's colours (optional)
+ *                  stage.json         background, fog, the way's colours, the scenery (optional)
+ *                  models/            the author's own models (stage.json names them)
  *
  * Reading never stops at the first problem: every one goes to the issue list
  * (an error, a warning or a note, with the file and the beat), and what can
@@ -33,9 +34,14 @@ typedef struct {
 	PjIssue* v;
 	u32      n, cap;
 	u32      errors, warnings;
+	u32      game_limits;       /* rules only the real games impose that the project breaks (pj_game_limit) */
 } PjIssues;
 
 void pj_issue(PjIssues* is, u8 severity, const char* file, double beat, const char* fmt, ...);
+/* A rule only the real games impose (their budgets, their 16-bit model indices ...): severity for a
+ * project made for them, a note for one made for UGCC only (ugcc_only); an error counts in
+ * is->game_limits either way (the stage then plays in UGCC only). */
+void pj_game_limit(PjIssues* is, bool ugcc_only, u8 severity, const char* file, double beat, const char* fmt, ...);
 void pj_issues_free(PjIssues* is);
 
 /* ---- the model ------------------------------------------------------------------------ */
@@ -64,6 +70,7 @@ typedef struct {
 	float  appear;            /* beats on screen before its time (0 = the default, 8) */
 	bool   has_color;
 	u32    color;             /* 0xRRGGBBAA */
+	bool   fake;              /* not judged: a stage object that looks like the note (stagebuild.h) */
 } PjNote;
 
 typedef struct {
@@ -151,7 +158,21 @@ typedef struct {
 	u32    scatter;           /* (in the world) this many, scattered round pos */
 	float  spread[3];         /* over this much (x, up, z) */
 	u32    seed;
+	s32    custom;            /* the project's own model it names (Project.models), -1: one of the game's */
 } PjObject;
+
+/* a model of the author's own (stage.json "models"): a file in the project, made into the games' .tumo */
+typedef struct {
+	char   name[26];          /* what objects call it */
+	char   game_name[32];     /* in the chart and the song's model/ folder: u<tag>_<name>, never one of the games' */
+	char*  file;              /* in the project folder: .obj .gltf .glb .tumo */
+	float  scale;
+	bool   z_up, mirror;
+} PjModel;
+
+/* the way's lookahead and the fog over the song (stage.json "way" / "fog" "keys": section 1 and its extension blocks) */
+typedef struct { double beat; float beats; } PjWayKey;                /* the way drawn this many beats ahead (0: none) */
+typedef struct { double beat; bool on, blend; float density; u32 color; } PjFogKey;   /* blend: fades into the next key */
 
 typedef struct { double beat; u32 kind, rgba; } PjEffect;              /* section 6: kind 0 off, 1..7 */
 typedef struct {                                                     /* section 5 */
@@ -183,6 +204,8 @@ typedef struct {
 	u32       nback;
 	PjObject* objs;
 	u32       nobjs;
+	PjModel*  models;
+	u32       nmodels;
 	PjEffect* fx;
 	u32       nfx;
 	PjParticles* parts;
@@ -193,6 +216,11 @@ typedef struct {
 	float     fog_density;
 	u32       fog_color;
 	float     particle_spread;
+	PjWayKey* way_keys;
+	u32       nway_keys;
+	PjFogKey* fog_keys;
+	u32       nfog_keys;
+	bool      ugcc_only;      /* project.json "target": "ugcc": made for UGCC only (the games' limits are notes) */
 } Project;
 
 /* Read the project in `folder` (the .ugcproj folder or its project.json).

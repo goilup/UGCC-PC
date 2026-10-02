@@ -9,6 +9,9 @@
 //                  charts in that version's header, the music and the hit track
 //                  as WAV, the jacket atlas as DDS)
 //
+// The two real games are off unless UGCC-PC runs with -realexport: their exports
+// are not yet confirmed on a Switch or a cabinet (docs/chart-editor.md, E5).
+//
 // The export itself is the core's (export.h).  This tab picks the game and
 // the song, renders the arcade's hit track (SynthHits, the track UGCC plays
 // for its own sounds), shows what the checks said and what was written, and
@@ -25,7 +28,9 @@ namespace Ugcc
 	{
 		enum ExTarget { Ugcc = 0, Wwp = 1, Arcade = 2 }
 		static readonly string[] ExTargetNames = { "UGCC-PC", "Wai Wai Party (Switch)", "Arcade (GC1EX, GC4MAX ...)" };
-		ExTarget exTarget = ExTarget.Wwp;
+		ExTarget exTarget = ExTarget.Ugcc;
+		/// <summary>(-realexport) the exports to Wai Wai Party and the arcade, not yet confirmed on the real hardware.</summary>
+		public bool RealExport;
 		readonly Game[] exOwn = new Game[3];             // a target's game opened here (not the one UGCC plays)
 		readonly string[] exOwnFolder = new string[3];
 		readonly string[] exGameErr = { "", "", "" };
@@ -120,10 +125,12 @@ namespace Ugcc
 			Rect right = new Rect(left.xMax + 18 * u, area.y, area.width - leftW - 18 * u, area.height);
 			Panel(left);
 			float x = left.x + 22 * u, w = left.width - 44 * u, y = left.y + 18 * u;
-			float tw = (w - 2 * 8 * u) / 3;
-			for (int i = 0; i < 3; i++)
-				if (Button(new Rect(x + i * (tw + 8 * u), y, tw, 50 * u), ExTargetNames[i], (int)exTarget == i)) { exTarget = (ExTarget)i; exSongScroll = Vector2.zero; GUIUtility.keyboardControl = 0; }
-			y += 70 * u;
+			if (RealExport) {
+				float tw = (w - 2 * 8 * u) / 3;
+				for (int i = 0; i < 3; i++)
+					if (Button(new Rect(x + i * (tw + 8 * u), y, tw, 50 * u), ExTargetNames[i], (int)exTarget == i)) { exTarget = (ExTarget)i; exSongScroll = Vector2.zero; GUIUtility.keyboardControl = 0; }
+				y += 70 * u;
+			} else exTarget = ExTarget.Ugcc;
 			if (exTarget == ExTarget.Ugcc) UgccCard(new Rect(x, y, w, left.yMax - y - 18 * u));
 			else GameCard(exTarget, new Rect(x, y, w, left.yMax - y - 18 * u));
 			ExportResultPanel(right);
@@ -140,6 +147,8 @@ namespace Ugcc
 			        18 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
 			y += 130 * u;
 			if (Button(new Rect(r.x, y, 320 * u, 58 * u), "Install in UGCC-PC", true)) InstallUgcc();
+			if (!RealExport)
+				Ui.Text(new Rect(r.x, y + 80 * u, r.width, 90 * u), "Exporting to Wai Wai Party and the arcade comes back once it has been confirmed on a Switch and a cabinet.", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
 		}
 
 		void InstallUgcc()
@@ -353,6 +362,12 @@ namespace Ugcc
 			if (issues == null) {
 				Ui.Text(new Rect(x, y, w, 36 * u), "Not exported yet", 24 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
 				y += 48 * u;
+				if (!RealExport) {
+					Ui.Text(new Rect(x, y, w, r.yMax - y - 20 * u),
+					        "Install puts the stage in UGCC-PC's song list: every difficulty the project has, the music and the jacket with it. Installing again replaces it.",
+					        18 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
+					return;
+				}
 				Ui.Text(new Rect(x, y, w, r.yMax - y - 20 * u),
 				        "An export puts the stage in place of one of the game's songs: the song select keeps that song's title, artist, levels and preview, " +
 				        "and plays this stage, this music (and this jacket, when you choose so).\n\n" +

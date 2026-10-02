@@ -7,6 +7,7 @@
  *                              stage/data_gz/<chart>_<1|2>.dat.gz, _ext, _clip   (gzipped)
  *                              stage/sound/<bgm>_bgm.wav.opus                   (Nintendo Opus)
  *                              <the jacket's folder>/<asset>_menu.bntx          (BC7, optional)
+ *                              model/<u<tag>_name>.tumo                          (the stage's own models)
  *                            -- the LayeredFS folder of Atmosphere, copied to the SD card
  *   the arcade (GC1EX, GC4MAX)  <out>/data/
  *                              stage/<chart>.dat, _ext, _clip                   (the game's chart version)
@@ -40,7 +41,7 @@
 
 #define EX_WWP_PROGRAM "0100EB500D92E000"
 
-enum { EX_CHART = 0, EX_SIDECAR, EX_CLIP, EX_MUSIC, EX_JACKET, EX_HIT_TRACK };
+enum { EX_CHART = 0, EX_SIDECAR, EX_CLIP, EX_MUSIC, EX_JACKET, EX_HIT_TRACK, EX_MODEL };
 
 typedef struct {
 	char rel[400];            /* under ExResult.root, "/" separators */

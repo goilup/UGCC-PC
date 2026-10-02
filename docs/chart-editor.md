@@ -1,8 +1,9 @@
 # The stage editor: research and design
 
-Status: branch `chart-editor`, 2026-10-01. Steps E0 to E6 are built
+Status: branch `chart-editor`, 2026-10-02. Steps E0 to E7 are built
 (section 13; the editor: [stage-editor.md](stage-editor.md)). E5's last
-condition is the player's: the exports played on a Switch and on a cabinet.
+condition is the player's: the exports played on a Switch and on a cabinet;
+until then they are off in the editor.
 
 A "stage" in Groove Coaster is the whole thing a song plays as: the notes,
 the course the avatar rides, the camera, the 3D scenery, the colours and
@@ -500,6 +501,7 @@ nothing forces the order.
 | E4 | Stage tab: library, kits, behaviours, environment, budget meters | a dressed stage within budget |
 | E5 | Export: Wai Wai Party (Opus encoder, BNTX writer, song list), arcade (`_SHOT` render, DDS, song lists) | the player confirms it plays on a Switch and on GC4MAX |
 | E6 | Help: difficulty derivation, suggested levels, auto-chart from the music as a starting point | |
+| E7 | A stage of one's own: made for the games or UGCC only, the author's own models (OBJ, glTF, .tumo) checked against the games' limits, fake notes, camera stops, the way and fog over the song | a stage with its own models and gimmicks plays in UGCC; the real games' limits hold unless it is UGCC only |
 
 E0 comes first because everything rests on it and the corpus can prove it
 without hardware.
@@ -589,6 +591,30 @@ out of the fit, it is within one level of the list for 90 % of Wai Wai Party's
 charts, 92 % of GC1EX's and 86 % of GC4MAX's. *From the music* makes a chart of
 the difficulty from the music's attacks on the beat grid; *From HARD* thins a
 harder chart to an easier one (ChartHelp.cs). Both are ordinary edits.
+
+**E7** (2026-10-02): UGCC-PC is a game of its own that can play the official
+charts, so a stage need not stop at what the shipped ones use.
+- **Made for**: a project is made for the games (the default: their limits
+  hold, as errors) or for UGCC only (`"target": "ugcc"`): the limits become
+  notes, bigger models and scenes are allowed, and such a stage is never
+  exported to the games. The build counts the games' limits a project breaks
+  either way (`pj_game_limit`), so the editor always says whether it fits them.
+- **The author's own models**: `.obj`, glTF (`.gltf`, `.glb`) or `.tumo`,
+  imported into the project and made into the games' `.tumo` by the build
+  (`core/src/mesh.c`, `tumo.c`), written beside the song as
+  `model/u<tag>_<name>.tumo` (never a game model's name), where UGCC looks
+  first. The `.tumo` writer is proved byte-identical on all 8,050 distinct
+  shipped models and the import keeps the shape of every one of them
+  (stage-project.md, "The proofs"). Checked per model and per song: 16-bit
+  vertex numbers (65,535), the biggest shipped model (30,449), 2 MB of new
+  models a song, the far plane.
+- **Gimmicks** the shipped charts use, all ordinary chart data: **fake notes**
+  (a note marked `fake` is scenery that looks like it, facing the camera with
+  its approach ring: it plays in the games too), the **camera stop** (a FIXED
+  shot, then the previous one blended back), and the **way and fog over the
+  song** (section 1 with its extension blocks: 0 beats ahead hides the path).
+- The **real-game exports are off** in the editor (`-realexport` turns them
+  on) until they are confirmed on hardware.
 
 ## 14. Open questions
 

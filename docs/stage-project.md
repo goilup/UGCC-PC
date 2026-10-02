@@ -59,6 +59,7 @@ note to the nearest millisecond).
 | `genre` | the target game's genre number (default 99: UGCC lists it under CUSTOM) |
 | `camera_scale` | Wai Wai Party's per-song camera distance multiplier (1; the games use 1 to 1.4) |
 | `se_set`, `fx_skin` | Wai Wai Party's hit sound set (1 to 8) and effect skin (0 none) |
+| `target` | what the stage is made for: `"games"` (the default: the real games' limits hold -- their budgets, their model sizes -- so it can go to Wai Wai Party and the arcade), or `"ugcc"`: made for UGCC only, where those limits are notes and bigger models and scenes are allowed; such a stage is never exported to the real games |
 
 ## charts/&lt;difficulty&gt;.json
 
@@ -100,6 +101,18 @@ with the course when the course is edited.
 | `flyin` | `true`, or `{"dist": 20, "yaw": 90, "elev": 0, "lands": 1}`: the note flies onto the course from `dist` units away (`yaw`/`elev` in world degrees), landing `lands` beats before its time |
 | `appear` | beats the note is on screen before its time (default: the way's length, 8) |
 | `color` | `"#rrggbb"` or `"#rrggbbaa"` instead of the type's colour |
+| `fake` | `true`: a **fake note**, not judged and not counted -- scenery that looks like the note (below) |
+
+**Fake notes** are a gimmick the shipped charts play with: something that
+looks like a note and is not one. The build leaves a fake note out of the
+judged notes and puts stage objects in the scene instead: a model of the
+note's shape (a ring; a slide's diamond and arrow, turned to its `dir`; a
+CRITICAL's gear) in the note's colour, at the course where the note would be,
+the size of a real one (0.62 units across, 0.82 for a CRITICAL), turned to
+face the camera every moment as the games' marks do, with the approach ring
+shrinking onto it; from the note's `appear` to its beat. The models are
+UGCC's own (`ugcc_fake_*`), written with the song. A fake note draws in UGCC
+and in the games alike: it is ordinary scenery.
 
 **Slides keep the direction they were given.** The games store a slide's arrow
 as a vector in the world and show it in whatever direction the camera makes of
@@ -220,17 +233,19 @@ course's heading (shots do that themselves).
 | key | meaning |
 |---|---|
 | `background` | keys of the background: `colors` one (flat), two (top, bottom) or four (top-left, top-right, bottom-left, bottom-right); `lerp` blends into the next key (default true); `pulse` pulses with the beat |
-| `fog` | on, its density (0.01 the usual) and colour |
-| `way` | how many beats of the way are drawn ahead, and its colours ahead and passed |
+| `fog` | on, its density (0.01 the usual) and colour; `keys`, the fog over the song: `[{"beat": 32, "on": true, "density": 0.05, "color": "#401060", "blend": true}]`, each from its beat on, `blend` fading into the next key (Wai Wai Party's fog track; the arcade keeps the stage's fog) |
+| `way` | how many beats of the way are drawn ahead, and its colours ahead and passed; `keys`, how far ahead over the song: `[{"beat": 36, "beats": 0}, {"beat": 40, "beats": 8}]` -- 0 hides the path, a gimmick the games use (55 of Wai Wai Party's way keys) |
 | `objects` | the scenery (below) |
 | `effects` | screen effects: `{ "beat": 32, "effect": "rays", "color": "#ffffff4c" }`; `effect` off, spokes, bands, spectrum, rings, rays, wheel or arcs, each until the next |
 | `particles` | particle spawners: `{ "beat": 0, "mode": "scatter", "sprite": 3, "every": 0.5, "life": 8, "drift": [0, 0, 0], "size": 120, "color": "#ffffff7f" }`; `mode` off, scatter, grid or circle; `sprite` one of the game's five particle pictures; `every` and `life` in beats |
 | `particle_spread` | how far round the rider the particles are spread |
+| `models` | the author's own models (below) |
 
-**Scenery.** Every object is one of the game's own models, by its name (the
+**Scenery.** Every object is a model: one of the game's own, by its name (the
 `model/<name>.tumo` files; nothing is copied, so the stage plays for anyone
-who has the game, and the DLC when it names a DLC model). The names below
-stand for ones picked from the editor's library:
+who has the game, and the DLC when it names a DLC model), or one of the
+author's own. The game's names below stand for ones picked from the editor's
+library:
 
 ```json
 "objects": [
@@ -256,6 +271,43 @@ stand for ones picked from the editor's library:
 
 The behaviours become the scene's own key channels: the build writes what the
 games read (section 9 of the chart).
+
+**The author's own models** are files in the project, named in `"models"`;
+an object names one as it names one of the game's:
+
+```json
+"models": [
+	{ "name": "spiral", "file": "models/spiral.obj", "scale": 2, "up": "y", "mirror": false, "tag": "3fa2" }
+],
+"objects": [ { "model": "spiral", "at": 16, "every": 8, "until": 64, "spin": 45 } ]
+```
+
+| key | meaning |
+|---|---|
+| `name` | what objects call it: 1 to 25 letters, digits, `_` or `-` |
+| `file` | the model, in the project folder: `.obj` (faces and `l` lines), `.gltf` / `.glb` (glTF 2.0: every mesh of the scene with its nodes' transforms; triangles, strips, fans, lines), or a `.tumo` |
+| `scale` | its size, times this |
+| `up` | `"z"` for a model made Z-up (Blender's export usually turns it Y-up already) |
+| `mirror` | flipped left to right |
+| `tag` | four hex digits the editor gives it, kept so its name in the game stays the same |
+
+The build makes each model an object uses into the games' own format (a
+`.tumo`: positions welded, triangles and line segments, the edge list for the
+wireframe look) and writes it beside the charts as `model/u<tag>_<name>.tumo`,
+a name no game model has; UGCC looks for a stage's models there first. A
+stage model is unlit and one colour (its object's): textures, vertex colours,
+normals and points are left out, with a note.
+
+The checks against the real games (`target` decides whether they are errors
+or notes):
+
+| check | |
+|---|---|
+| more than 65,535 vertices in a model | error: the games number a model's vertices in 16 bits (UGCC does not mind) |
+| more than 30,449 (the biggest shipped model) | warning: not proven on the games |
+| more than 5,000 | note |
+| the stage's own models over 2 MB as `.tumo` (1 MB) | error (warning) |
+| a model more than 2,000 units across | warning: the games draw nothing past 1,000 from the camera |
 
 ## Building
 
@@ -333,7 +385,11 @@ build/ugcc_build.exe "examples/First Stage.ugcproj" --export "<the game folder>"
 
 puts the stage **in place of** one of a game's songs (`--song` lists the ones
 that can be replaced when its id is not one). The editor's EXPORT tab does the
-same, and adds the jacket and the arcade's hit track.
+same (when UGCC-PC runs with `-realexport`: it is off in the editor until it
+has been confirmed on a Switch and a cabinet), and adds the jacket and the
+arcade's hit track. A stage made for UGCC only (`"target": "ugcc"`) is refused.
+The stage's own models and the fake notes' go into `model/` beside the game's
+(under names no game model has).
 
 | | Wai Wai Party (Switch) | the arcade (GC1EX, GC4MAX ...) |
 |---|---|---|
@@ -394,6 +450,19 @@ Switch and a cabinet.
   odd ones (and back): within one level of the list for 90 % of Wai Wai Party's
   2,408 charts, 92 % of GC1EX's 740 and 86 % of GC4MAX's 2,263; off by 0.7, 0.7
   and 0.8 on average.
+- `build/tumo_roundtrip.exe <folder>...`: the model writer. Every one of the
+  8,050 distinct `.tumo` files of Wai Wai Party (base, update, DLC), GC1EX and
+  GC4MAX reads into the lossless model and writes back byte for byte; and the
+  shipped models confirm what a new model is written to: the edge list is the
+  unique edges of the faces (8,257 of 8,259 objects), a layer's index count 3 a
+  triangle, 6 a quad, 2 a segment (all), the box's fourth values the corners'
+  lengths (all but the all-zero boxes).
+- `build/model_import.exe [<folder>...]`: the import. Small `.obj`, `.gltf`
+  (a data: buffer, a node's transform) and `.glb` (a line strip, mirrored)
+  models come out of the stage loader with the counts and bounds written; and
+  every shipped model with faces or lines (6,807 of Wai Wai Party's, 1,107 of
+  GC1EX's) goes the import's way -- read as a mesh, welded, written anew -- and
+  comes back with the same triangles and segments.
 
 ## The example
 

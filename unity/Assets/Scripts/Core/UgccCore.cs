@@ -215,6 +215,8 @@ namespace Ugcc.Core
 	public struct BuildResult
 	{
 		public int Ok, Errors, Warnings, Issues;
+		public int GameLimits;         // the real games' limits the project breaks (0: they would take it)
+		public int Reserved;
 		[MarshalAs(UnmanagedType.ByValArray, SizeConst = 1024)] public byte[] Folder;
 	}
 
@@ -241,6 +243,18 @@ namespace Ugcc.Core
 	{
 		[MarshalAs(UnmanagedType.ByValArray, SizeConst = 400)] public byte[] Rel;
 		public int Kind, Diff, Slot, Written;
+	}
+
+	/// <summary>A model file made into the games' .tumo (ugcc_model_convert).</summary>
+	[StructLayout(LayoutKind.Sequential)]
+	public struct ModelReport
+	{
+		public int Ok, Vertices, Triangles, Segments, Edges, Bytes;
+		public int GameLimits;         // the real games' limits it breaks (0: they would take it)
+		public int Issues;
+		[MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)] public float[] BboxMin;
+		[MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)] public float[] BboxMax;
+		[MarshalAs(UnmanagedType.ByValArray, SizeConst = 200)] public byte[] Error;
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
@@ -381,11 +395,12 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_song_replaceable(IntPtr g, int index, [Out] byte[] why, int whyN);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_wav_write(byte[] utf8Path, float[] pcm, int frames, int channels, int rate);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_chart_rate(byte[] utf8Path, int diff, [Out] float[] result);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_model_convert(byte[] utf8Src, float scale, int zUp, int mirror, byte[] utf8Dst, out ModelReport report);
 
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_model_info(IntPtr g, byte[] utf8Name, out ModelInfo info);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_model_data(IntPtr g, byte[] utf8Name, [Out] float[] verts, [Out] int[] tris, [Out] int[] lines, [Out] int[] edges);
 
-		public const int ApiVersion = 12;
+		public const int ApiVersion = 13;
 
 		public static string LastError { get { return Utf8(ugcc_last_error()); } }
 
@@ -427,7 +442,7 @@ namespace Ugcc.Core
 			                 typeof(ReplayRecord), typeof(Event), typeof(MarkState), typeof(PlayState), typeof(Result),
 			                 typeof(GameInfo), typeof(SongInfo), typeof(AudioInfo), typeof(ImageInfo), typeof(StageInfo), typeof(ModelInfo),
 			                 typeof(StageItem), typeof(StageEnv), typeof(Spawner), typeof(BuildOptions), typeof(BuildResult), typeof(Issue),
-			                 typeof(ExportResult), typeof(ExportFile) };
+			                 typeof(ExportResult), typeof(ExportFile), typeof(ModelReport) };
 			for (int i = 0; i < types.Length; i++) {
 				int native = ugcc_struct_size(i), managed = Marshal.SizeOf(types[i]);
 				if (native != managed) return types[i].Name + ": " + managed + " bytes here, " + native + " in the core";
@@ -606,6 +621,15 @@ namespace Ugcc.Core
 		/// <summary>A model of the game by name: its counts and bounds (false: not there or not readable).</summary>
 		public bool ModelInfo(string name, out ModelInfo info) { return Native.ugcc_game_model_info(h, Native.Utf8Z(name), out info) != 0; }
 
+		/// <summary>A .tumo file by its path (the stage editor's own models): its counts and bounds.</summary>
+		public static bool FileModelInfo(string path, out ModelInfo info) { return Native.ugcc_game_model_info(IntPtr.Zero, Native.Utf8Z(path), out info) != 0; }
+
+		/// <summary>... and its vertices and index lists.</summary>
+		public static bool FileModelData(string path, float[] verts, int[] tris, int[] lines, int[] edges)
+		{
+			return Native.ugcc_game_model_data(IntPtr.Zero, Native.Utf8Z(path), verts, tris, lines, edges) != 0;
+		}
+
 		/// <summary>Its vertices (xyz) and index lists (arrays sized from ModelInfo; any may be null).</summary>
 		public bool ModelData(string name, float[] verts, int[] tris, int[] lines, int[] edges)
 		{
@@ -657,6 +681,7 @@ namespace Ugcc.Core
 	{
 		public bool Ok;
 		public int Errors, Warnings;
+		public int GameLimits;            // the real games' limits the project breaks (0: they would take it)
 		public string Folder = "";
 		public readonly System.Collections.Generic.List<BuildIssue> Issues = new System.Collections.Generic.List<BuildIssue>();
 
@@ -667,6 +692,7 @@ namespace Ugcc.Core
 			rep.Ok = Native.ugcc_project_build(Native.Utf8Z(project), Native.Utf8Z(songsDir), ref opt, out r) != 0;
 			rep.Errors = r.Errors;
 			rep.Warnings = r.Warnings;
+			rep.GameLimits = r.GameLimits;
 			rep.Folder = Native.Utf8(r.Folder);
 			for (int i = 0; i < r.Issues; i++) {
 				Issue x;
@@ -722,6 +748,30 @@ namespace Ugcc.Core
 		public static bool WriteWav(string path, float[] pcm, int channels, int rate)
 		{
 			return Native.ugcc_wav_write(Native.Utf8Z(path), pcm, pcm.Length / channels, channels, rate) != 0;
+		}
+	}
+
+	/// <summary>A model of the author's own (.obj .gltf .glb .tumo) made into the games' .tumo, and what the checks say.</summary>
+	public sealed class ModelImport
+	{
+		public bool Ok;
+		public ModelReport Report;
+		public string Error = "";
+		public readonly System.Collections.Generic.List<BuildIssue> Issues = new System.Collections.Generic.List<BuildIssue>();
+		public bool FitsGames { get { return Ok && Report.GameLimits == 0; } }
+
+		/// <summary>dst the .tumo to write (null: none).</summary>
+		public static ModelImport Run(string src, double scale, bool zUp, bool mirror, string dst)
+		{
+			ModelImport m = new ModelImport();
+			m.Ok = Native.ugcc_model_convert(Native.Utf8Z(src), (float)scale, zUp ? 1 : 0, mirror ? 1 : 0, dst != null ? Native.Utf8Z(dst) : null, out m.Report) != 0;
+			m.Error = Native.Utf8(m.Report.Error);
+			for (int i = 0; i < m.Report.Issues; i++) {
+				Issue x;
+				if (Native.ugcc_project_issue(i, out x) == 0) break;
+				m.Issues.Add(new BuildIssue { Severity = x.Severity, HasBeat = x.HasBeat != 0, Beat = x.Beat, File = Native.Utf8(x.File), Text = Native.Utf8(x.Text) });
+			}
+			return m;
 		}
 	}
 

@@ -201,6 +201,31 @@ namespace Ugcc
 		public string Label { get { return Name.Length > 0 ? Name : Model; } }
 	}
 
+	/// <summary>A model of the author's own (stage.json "models"): a file in the project, made into the games' .tumo by the build.</summary>
+	public sealed class OwnModel
+	{
+		public string Name = "", File = "", Tag = "";
+		public double Scale = 1;
+		public bool ZUp, Mirror;
+		public OwnModel Clone() { return (OwnModel)MemberwiseClone(); }
+	}
+
+	/// <summary>How far ahead the way is drawn from a beat on (stage.json "way" "keys"; 0 hides it).</summary>
+	public sealed class WayKey
+	{
+		public double Beat, Beats = 8;
+		public WayKey Clone() { return (WayKey)MemberwiseClone(); }
+	}
+
+	/// <summary>The fog from a beat on (stage.json "fog" "keys"); Blend fades it into the next key's.</summary>
+	public sealed class FogKey
+	{
+		public double Beat, Density = 0.01;
+		public bool On = true, Blend;
+		public string Color = "#000000";
+		public FogKey Clone() { return (FogKey)MemberwiseClone(); }
+	}
+
 	public sealed class FxCue
 	{
 		public static readonly string[] Kinds = { "off", "spokes", "bands", "spectrum", "rings", "rays", "wheel", "arcs" };
@@ -232,6 +257,12 @@ namespace Ugcc
 		public List<StageObject> Objects = new List<StageObject>();
 		public List<FxCue> Effects = new List<FxCue>();
 		public List<ParticleCue> Particles = new List<ParticleCue>();
+		public List<OwnModel> Models = new List<OwnModel>();
+		public List<WayKey> WayKeys = new List<WayKey>();
+		public List<FogKey> FogKeys = new List<FogKey>();
+
+		/// <summary>The author's own model of that name, or null (one of the game's).</summary>
+		public OwnModel Own(string name) { return Models.Find(m => m.Name == name); }
 
 		public StageData Clone()
 		{
@@ -240,6 +271,9 @@ namespace Ugcc
 			d.Objects = Objects.ConvertAll(x => x.Clone());
 			d.Effects = Effects.ConvertAll(x => x.Clone());
 			d.Particles = Particles.ConvertAll(x => x.Clone());
+			d.Models = Models.ConvertAll(x => x.Clone());
+			d.WayKeys = WayKeys.ConvertAll(x => x.Clone());
+			d.FogKeys = FogKeys.ConvertAll(x => x.Clone());
 			return d;
 		}
 
@@ -273,10 +307,34 @@ namespace Ugcc
 					d.Background.Add(k);
 				}
 			JObj fog = j.Obj("fog");
-			if (fog != null) { d.FogOn = fog.Bool("on", true); d.FogDensity = fog.Num("density", 0.01); d.FogColor = fog.Str("color", "#000000"); }
+			if (fog != null) {
+				d.FogOn = fog.Bool("on", true); d.FogDensity = fog.Num("density", 0.01); d.FogColor = fog.Str("color", "#000000");
+				List<object> ks = fog.Arr("keys");
+				if (ks != null)
+					foreach (object o in ks) {
+						JObj e = o as JObj;
+						if (e != null) d.FogKeys.Add(new FogKey { Beat = e.Num("beat", 0), On = e.Bool("on", true), Density = e.Num("density", d.FogDensity), Color = e.Str("color", d.FogColor), Blend = e.Bool("blend", false) });
+					}
+			}
 			JObj way = j.Obj("way");
-			if (way != null) { d.WayBeats = way.Num("beats", 8); d.WayAhead = way.Str("ahead", "#00ffff"); d.WayPassed = way.Str("passed", "#ffffff"); }
+			if (way != null) {
+				d.WayBeats = way.Num("beats", 8); d.WayAhead = way.Str("ahead", "#00ffff"); d.WayPassed = way.Str("passed", "#ffffff");
+				List<object> ks = way.Arr("keys");
+				if (ks != null)
+					foreach (object o in ks) {
+						JObj e = o as JObj;
+						if (e != null) d.WayKeys.Add(new WayKey { Beat = e.Num("beat", 0), Beats = e.Num("beats", d.WayBeats) });
+					}
+			}
 			d.ParticleSpread = j.Num("particle_spread", double.NaN);
+			List<object> ms = j.Arr("models");
+			if (ms != null)
+				foreach (object o in ms) {
+					JObj e = o as JObj;
+					if (e == null) continue;
+					d.Models.Add(new OwnModel { Name = e.Str("name", ""), File = e.Str("file", ""), Tag = e.Str("tag", ""), Scale = e.Num("scale", 1),
+					                            ZUp = e.Str("up", "y") == "z", Mirror = e.Bool("mirror", false) });
+				}
 			List<object> objs = j.Arr("objects");
 			if (objs != null)
 				foreach (object o in objs) {
@@ -322,7 +380,8 @@ namespace Ugcc
 
 		static string V(double[] v) { return Json.Inline(new List<object>(Array.ConvertAll(v, x => (object)Math.Round(x, 4)))); }
 
-		public string ToJson()
+		/// <summary>stage.json; bsBase (the project folder) names the models' files whole: the build's working copy.</summary>
+		public string ToJson(string absBase = null)
 		{
 			StringBuilder b = new StringBuilder("// The stage: background, fog, the way, the scene's objects, screen effects, particles (docs/stage-project.md).\n{\n");
 			List<string> parts = new List<string>();
@@ -337,9 +396,32 @@ namespace Ugcc
 				}
 				parts.Add(s.Append("\t]").ToString());
 			}
-			parts.Add(string.Format("\t\"fog\": {{ \"on\": {0}, \"density\": {1}, \"color\": {2} }}", FogOn ? "true" : "false", Json.Num(FogDensity), Json.Quote(FogColor)));
-			parts.Add(string.Format("\t\"way\": {{ \"beats\": {0}, \"ahead\": {1}, \"passed\": {2} }}", Json.Num(WayBeats), Json.Quote(WayAhead), Json.Quote(WayPassed)));
+			string fogKeys = "", wayKeys = "";
+			if (FogKeys.Count > 0) {
+				List<string> ks = FogKeys.ConvertAll(k => "{ \"beat\": " + Json.Num(Math.Round(k.Beat, 6)) + (k.On ? "" : ", \"on\": false") + ", \"density\": " + Json.Num(k.Density) + ", \"color\": " + Json.Quote(k.Color) + (k.Blend ? ", \"blend\": true" : "") + " }");
+				fogKeys = ", \"keys\": [" + string.Join(", ", ks.ToArray()) + "]";
+			}
+			if (WayKeys.Count > 0) {
+				List<string> ks = WayKeys.ConvertAll(k => "{ \"beat\": " + Json.Num(Math.Round(k.Beat, 6)) + ", \"beats\": " + Json.Num(k.Beats) + " }");
+				wayKeys = ", \"keys\": [" + string.Join(", ", ks.ToArray()) + "]";
+			}
+			parts.Add(string.Format("\t\"fog\": {{ \"on\": {0}, \"density\": {1}, \"color\": {2}{3} }}", FogOn ? "true" : "false", Json.Num(FogDensity), Json.Quote(FogColor), fogKeys));
+			parts.Add(string.Format("\t\"way\": {{ \"beats\": {0}, \"ahead\": {1}, \"passed\": {2}{3} }}", Json.Num(WayBeats), Json.Quote(WayAhead), Json.Quote(WayPassed), wayKeys));
 			if (!double.IsNaN(ParticleSpread)) parts.Add("\t\"particle_spread\": " + Json.Num(ParticleSpread));
+			if (Models.Count > 0) {
+				StringBuilder s = new StringBuilder("\t\"models\": [\n");
+				for (int i = 0; i < Models.Count; i++) {
+					OwnModel m = Models[i];
+					string file = absBase != null && !System.IO.Path.IsPathRooted(m.File) ? System.IO.Path.Combine(absBase, m.File.Replace('/', System.IO.Path.DirectorySeparatorChar)) : m.File;
+					s.Append("\t\t{ \"name\": ").Append(Json.Quote(m.Name)).Append(", \"file\": ").Append(Json.Quote(file));
+					if (m.Tag.Length > 0) s.Append(", \"tag\": ").Append(Json.Quote(m.Tag));
+					if (m.Scale != 1) s.Append(", \"scale\": ").Append(Json.Num(m.Scale));
+					if (m.ZUp) s.Append(", \"up\": \"z\"");
+					if (m.Mirror) s.Append(", \"mirror\": true");
+					s.Append(i + 1 < Models.Count ? " },\n" : " }\n");
+				}
+				parts.Add(s.Append("\t]").ToString());
+			}
 			if (Objects.Count > 0) {
 				StringBuilder s = new StringBuilder("\t\"objects\": [\n");
 				for (int i = 0; i < Objects.Count; i++) {

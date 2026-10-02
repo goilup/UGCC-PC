@@ -194,7 +194,7 @@ namespace Ugcc
 			public CourseModel Course;
 			public CameraModel Camera;
 			public StageData Stage;
-			public bool CourseEdited, CameraEdited, StageEdited;
+			public bool CourseEdited, CameraEdited, StageEdited, UgccOnly;
 			public List<Section> Sections;
 		}
 
@@ -220,6 +220,7 @@ namespace Ugcc
 			s.Stage = p.Stage != null ? p.Stage.Clone() : null;
 			s.StageEdited = p.StageEdited;
 			s.Sections = p.Sections.ConvertAll(x => x.Clone());
+			s.UgccOnly = p.UgccOnly;
 			return s;
 		}
 
@@ -239,6 +240,7 @@ namespace Ugcc
 			p.Stage = s.Stage;
 			p.StageEdited = s.StageEdited;
 			p.Sections = s.Sections;
+			p.UgccOnly = s.UgccOnly;
 			selObj = -1;
 			selSeg = -1;
 			selShot = -1;
@@ -414,7 +416,7 @@ namespace Ugcc
 			if (st.editorTicks && notes != null && !recording) {
 				double fb = p.BeatAt(from * 1000.0);
 				foreach (EdNote n in notes) {
-					if (n.Beat >= fb - 1e-9 && n.Beat <= b1 && !n.Adlib) list.Add(new KeyValuePair<double, EditorAudio.Tick>(p.MsAt(n.Beat) / 1000.0, EditorAudio.Tick.Note));
+					if (n.Beat >= fb - 1e-9 && n.Beat <= b1 && !n.Adlib && !n.Fake) list.Add(new KeyValuePair<double, EditorAudio.Tick>(p.MsAt(n.Beat) / 1000.0, EditorAudio.Tick.Note));
 					if (n.Sustained && n.EndBeat >= fb && n.EndBeat <= b1) list.Add(new KeyValuePair<double, EditorAudio.Tick>(p.MsAt(n.EndBeat) / 1000.0, EditorAudio.Tick.Hold));
 				}
 			}
@@ -519,7 +521,8 @@ namespace Ugcc
 			else Ui.Fit(new Rect(16 * u, r.y, W * 0.62f, h), legend, 17 * u, Theme.HelpTextDim, TextAnchor.MiddleLeft);
 			if (p != null && report != null) {
 				string s = report.Errors > 0 ? report.Errors + " error" + (report.Errors == 1 ? "" : "s") : report.Warnings > 0 ? report.Warnings + " warning" + (report.Warnings == 1 ? "" : "s") : "no problems";
-				Ui.Fit(new Rect(W * 0.64f, r.y, W * 0.36f - 16 * u, h), "Checks: " + s + (buildError.Length > 0 ? "   (" + buildError + ")" : ""), 17 * u,
+				string made = p.UgccOnly ? "   ·   UGCC only" : report.GameLimits == 0 ? "   ·   fits the games" : "";
+				Ui.Fit(new Rect(W * 0.64f, r.y, W * 0.36f - 16 * u, h), "Checks: " + s + made + (buildError.Length > 0 ? "   (" + buildError + ")" : ""), 17 * u,
 				       report.Errors > 0 ? Theme.Error : Theme.HelpTextDim, TextAnchor.MiddleRight);
 			}
 		}

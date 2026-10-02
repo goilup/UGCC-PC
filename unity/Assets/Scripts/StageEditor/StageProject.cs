@@ -53,11 +53,12 @@ namespace Ugcc
 		public object FlyIn;              // null, true or the file's object (kept as written)
 		public double Appear;             // 0: the default
 		public string Color;              // null: the type's
+		public bool Fake;                 // not judged: drawn as stage objects that look like it (the build's fake notes)
 
 		public EdNote Clone() { return (EdNote)MemberwiseClone(); }
 		public bool Sustained { get { return EdType.Sustained(Type); } }
 		public double EndBeat { get { return Sustained ? Beat + Length : Beat; } }
-		public string Label { get { return Adlib ? "AD-LIB" : Type == EdType.Slide && Dual ? "DUAL SLIDE" : EdType.Label(Type); } }
+		public string Label { get { return (Fake ? "FAKE " : "") + (Adlib ? "AD-LIB" : Type == EdType.Slide && Dual ? "DUAL SLIDE" : EdType.Label(Type)); } }
 	}
 
 	public sealed class StageProject
@@ -88,6 +89,14 @@ namespace Ugcc
 				string n = Path.GetFileName(Folder.TrimEnd('/', '\\'));
 				return n.EndsWith(".ugcproj", StringComparison.OrdinalIgnoreCase) ? n.Substring(0, n.Length - 8) : n;
 			}
+		}
+
+		/// <summary>Made for UGCC only (project.json "target": "ugcc"): the real games' limits are notes, not errors, and it
+		/// cannot be exported to them.</summary>
+		public bool UgccOnly
+		{
+			get { return Info.Str("target", "games") == "ugcc"; }
+			set { if (value) Info["target"] = "ugcc"; else Info.Remove("target"); }
 		}
 
 		public string MusicPath { get { return Resolve(Music); } }
@@ -265,6 +274,7 @@ namespace Ugcc
 				if (o.Has("flyin") && !(o["flyin"] is bool && !(bool)o["flyin"])) n.FlyIn = o["flyin"];
 				n.Appear = o.Num("appear", 0);
 				n.Color = o.Str("color", null);
+				n.Fake = o.Bool("fake", false);
 				list.Add(n);
 			}
 			SortNotes(list);
@@ -311,6 +321,7 @@ namespace Ugcc
 				if (n.FlyIn != null) b.Append(", \"flyin\": ").Append(Json.Inline(n.FlyIn));
 				if (n.Appear > 0) b.Append(", \"appear\": ").Append(Json.Num(n.Appear));
 				if (!string.IsNullOrEmpty(n.Color)) b.Append(", \"color\": ").Append(Json.Quote(n.Color));
+				if (n.Fake) b.Append(", \"fake\": true");
 				b.Append(i + 1 < notes.Count ? " },\n" : " }\n");
 			}
 			return b.Append("\t]\n}\n").ToString();
@@ -405,9 +416,10 @@ namespace Ugcc
 				WriteText(Path.Combine(dir, "charts", DiffFiles[d] + ".json"), WriteChart(notes));
 			}
 			foreach (string f in new[] { "course.json", "camera.json", "stage.json" }) {
+				// the stage with its models' files named where they are (the copy is not in the project folder)
 				string text = f == "course.json" ? (CourseEdited && Course != null ? Course.ToJson() : CourseText)
 				            : f == "camera.json" ? (CameraEdited && Camera != null ? Camera.ToJson() : CameraText)
-				            : (StageEdited && Stage != null ? Stage.ToJson() : StageText);
+				            : (Stage != null && (StageEdited || Stage.Models.Count > 0) ? Stage.ToJson(Folder) : StageText);
 				string path = Path.Combine(dir, f);
 				if (text != null) WriteText(path, text);
 				else if (File.Exists(path)) File.Delete(path);

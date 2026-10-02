@@ -506,9 +506,110 @@ namespace Ugcc
 				Next(0.2);
 				break;
 			case 29: {
+				// OWN MODELS: a small one (a torus with a ring of lines) and one past the games' 16-bit vertex numbers
+				page = Page.Stage;
+				string torus = Path.Combine(tDir, "torus.obj"), big = Path.Combine(tDir, "bigplane.obj");
+				WriteTestTorus(torus);
+				WriteTestGrid(big, 262);
+				string a = ImportModelFile(torus), b = ImportModelFile(big);
+				foreach (string nm in new[] { a, b }) {
+					OwnModel m = nm != null ? StageD.Own(nm) : null;
+					ModelImport r = m != null ? OwnMade(m) : null;
+					tLog(r == null ? "import FAILED: " + status : string.Format("imported {0}: ok {1}, {2:N0} vertices, {3:N0} triangles, {4:N0} lines, {5:N0} bytes as a .tumo; {6}",
+					     nm, r.Ok, r.Report.Vertices, r.Report.Triangles, r.Report.Segments, r.Report.Bytes, r.FitsGames ? "fits the games" : "past the games' limits (" + r.Report.GameLimits + ")"));
+					if (r != null) foreach (BuildIssue x in r.Issues) tLog("  check: " + x.Severity + ": " + x.Text);
+				}
+				// the small one on the course, both sides, spinning
+				Changing();
+				StageD.Objects.Add(new StageObject { Name = "tori", Model = a, At = 8, Every = 4, Until = 60, Offset = new double[] { 7, 2, 0 }, Mirror = true, Spin = 45, Color = "#ff80ffff" });
+				StageChanged();
+				libOpen = true;
+				libOwn = true;
+				libPick = a;
+				tOwnSmall = a;
+				tOwnBig = b;
+				Next(1.0);
+				break;
+			}
+			case 30:
+				if (needBuild) { tAt += 0.2; break; }
+				if (!tShotDone) { tShot("e19a_own_models.png"); tShotDone = true; tAt += 0.3; break; }
+				libOpen = false;
+				tLog(string.Format("built with the torus: ok {0}, {1} errors, {2} warnings, {3} of the games' limits; the 3D scene {4}", report.Ok, report.Errors, report.Warnings, report.GameLimits,
+				                   pvStage != null ? pvStage.Info.ObjectCount + " objects, " + pvStage.Info.ModelsLoaded + " of " + pvStage.Info.ModelCount + " models read" : "none"));
+				// the big one too: past the games' limits, an error for a stage made for the games ...
+				Changing();
+				StageD.Objects.Add(new StageObject { Name = "plane", Model = tOwnBig, OnCourse = false, Pos = new double[] { 0, -30, 200 } });
+				StageChanged();
+				Next(1.0);
+				break;
+			case 31:
+				if (needBuild) { tAt += 0.2; break; }
+				tLog(string.Format("with the big plane, made for the games: ok {0}, {1} errors, {2} of the games' limits", report.Ok, report.Errors, report.GameLimits));
+				foreach (BuildIssue x in report.Issues) if (x.File == "stage.json") tLog("  check: " + x.Severity + ": " + x.Text);
+				// ... and a note for one made for UGCC only
+				Changing();
+				p.UgccOnly = true;
+				Changed();
+				Next(1.0);
+				break;
+			case 32:
+				if (needBuild) { tAt += 0.2; break; }
+				tLog(string.Format("the same, made for UGCC only: ok {0}, {1} errors, {2} warnings, {3} of the games' limits", report.Ok, report.Errors, report.Warnings, report.GameLimits));
+				page = Page.Song;
+				Next(0.4);
+				break;
+			case 33:
+				tShot("e19b_made_for_ugcc.png");
+				Undo();
+				Undo();                                                            // back to the games, without the plane
+				// FAKE NOTES and a CAMERA STOP on HARD
+				diff = 2;
+				page = Page.Chart;
+				Changing();
+				Notes.Add(new EdNote { Beat = 36.5, Type = EdType.Hit, Fake = true });
+				Notes.Add(new EdNote { Beat = 37.5, Type = EdType.Slide, Dir = 90, Fake = true });
+				Notes.Add(new EdNote { Beat = 38.5, Type = EdType.Critical, Fake = true });
+				StageProject.SortNotes(Notes);
+				// the way hidden from beat 36 to 40, a purple fog from 32
+				StageD.WayKeys.Add(new WayKey { Beat = 36, Beats = 0 });
+				StageD.WayKeys.Add(new WayKey { Beat = 40, Beats = 8 });
+				StageD.FogKeys.Add(new FogKey { Beat = 32, Density = 0.05, Color = "#401060" });
+				p.StageEdited = true;
+				Changed();
+				cursorBeat = 40;
+				CameraStop(4);
+				cursorBeat = 35;
+				ShowCursor();
+				Next(1.0);
+				break;
+			case 34:
+				if (needBuild) { tAt += 0.2; break; }
+				if (!tShotDone) tLog(string.Format("three fake notes, the way hidden from 36 to 40, a fog from 32 and a camera stop at 40: ok {0}, {1} errors, {2} warnings, {3} of the games' limits; HARD {4} notes ({5} judged); the 3D scene {6} objects",
+				                   report.Ok, report.Errors, report.Warnings, report.GameLimits, Notes.Count, Notes.FindAll(q => !q.Fake).Count, pvStage != null ? pvStage.Info.ObjectCount : -1));
+				if (!tShotDone) {
+					foreach (BuildIssue x in report.Issues) tLog("  check: " + x.Severity + " " + x.File + (x.HasBeat ? " beat " + StageProject.Fmt(x.Beat) : "") + ": " + x.Text);
+					tShot("e19c_fake_notes.png");
+					tShotDone = true;
+					tAt += 0.2;
+					break;
+				}
+				tPlayDone = false;
+				TestShotAt = p.MsAt(37.0) / 1000.0;
+				TestShotName = "e19d_playtest_fakes.png";
+				StartPlaytest(32, true);
+				Next(0.5);
+				break;
+			case 35:
+				if (!tPlayDone) { tAt += 0.5; break; }
+				tLog("playtest with the fake notes and the camera stop, from beat 32: " + status);
+				Next(0.2);
+				break;
+			case 36: {
 				// EXPORT: in place of a song of Wai Wai Party (the open game), with a jacket
+				if (!RealExport) { tLog("the exports to the real games are off (-realexport turns them on)"); tStep = 42; break; }
 				Game g = game();
-				if (g == null || g.Info.Kind != GameKind.WaiWaiParty) { tLog("the open game is not Wai Wai Party: its export is skipped"); tStep = 32; break; }
+				if (g == null || g.Info.Kind != GameKind.WaiWaiParty) { tLog("the open game is not Wai Wai Party: its export is skipped"); tStep = 39; break; }
 				MakeTestJacket();
 				page = Page.Export;
 				exTarget = ExTarget.Wwp;
@@ -523,29 +624,29 @@ namespace Ugcc
 				Next(0.6);
 				break;
 			}
-			case 30:
+			case 37:
 				if (!tShotDone) { tShot("e20_export_wwp.png"); tShotDone = true; tAt += 0.2; break; }
-				if (exReport == null || !exReport.Ok) { tLog("the Wai Wai Party export failed: not played"); tStep = 32; break; }
+				if (exReport == null || !exReport.Ok) { tLog("the Wai Wai Party export failed: not played"); tStep = 39; break; }
 				tPlayDone = false;
 				TestShotAt = p.MsAt(36) / 1000.0;
 				TestShotName = "e21_play_wwp_export.png";
 				TryExport(true);
 				Next(0.5);
 				break;
-			case 31:
+			case 38:
 				if (!tPlayDone) { tAt += 0.5; break; }
 				tLog("the Wai Wai Party export played in UGCC: " + status);
 				Next(0.2);
 				break;
-			case 32: {
+			case 39: {
 				// in place of a song of the arcade (-editorarcade <folder>), its hit tracks rendered
-				if (string.IsNullOrEmpty(TestArcade)) { tLog("no -editorarcade folder: the arcade export is skipped"); tStep = 35; break; }
+				if (string.IsNullOrEmpty(TestArcade)) { tLog("no -editorarcade folder: the arcade export is skipped"); tStep = 42; break; }
 				MakeTestJacket();
 				page = Page.Export;
 				exTarget = ExTarget.Arcade;
 				st.exportArcadeGame = TestArcade;
 				Game g = ExGame(ExTarget.Arcade);
-				if (g == null) { tLog("the arcade folder did not open: " + exGameErr[2]); tStep = 35; break; }
+				if (g == null) { tLog("the arcade folder did not open: " + exGameErr[2]); tStep = 42; break; }
 				List<Song> cand = ExCandidates(ExTarget.Arcade, g);
 				Song s = cand.Find(x => x.Info.Id == 1) ?? cand[0];
 				SetExSongId(ExTarget.Arcade, s.Info.Id);
@@ -564,22 +665,22 @@ namespace Ugcc
 				Next(0.6);
 				break;
 			}
-			case 33:
+			case 40:
 				if (!tShotDone) { tShot("e22_export_arcade.png"); tShotDone = true; tAt += 0.2; break; }
 				if (tArcadeUndo) { Undo(); tArcadeUndo = false; }                 // the scenery as it was
-				if (exReport == null || !exReport.Ok) { tLog("the arcade export failed: not played"); tStep = 35; break; }
+				if (exReport == null || !exReport.Ok) { tLog("the arcade export failed: not played"); tStep = 42; break; }
 				tPlayDone = false;
 				TestShotAt = p.MsAt(36) / 1000.0;
 				TestShotName = "e23_play_arcade_export.png";
 				TryExport(true);
 				Next(0.5);
 				break;
-			case 34:
+			case 41:
 				if (!tPlayDone) { tAt += 0.5; break; }
 				tLog("the arcade export played in UGCC: " + status);
 				Next(0.2);
 				break;
-			case 35: {
+			case 42: {
 				// installed as a custom song of UGCC-PC (into the test's own Songs folder)
 				exTarget = ExTarget.Ugcc;
 				InstallUgcc();
@@ -597,7 +698,7 @@ namespace Ugcc
 				Next(0.3);
 				break;
 			}
-			case 36:
+			case 43:
 				tLog("editor test done");
 				tLog = null;
 				tDone();
@@ -608,6 +709,46 @@ namespace Ugcc
 		/// <summary>(-editorarcade) the arcade game folder the export test uses.</summary>
 		public string TestArcade;
 		bool tArcadeUndo, tShotDone;
+		string tOwnSmall, tOwnBig;
+
+		/// <summary>(The autotest) a torus (24 x 12, quads) and a ring of line segments around it, as an .obj.</summary>
+		static void WriteTestTorus(string path)
+		{
+			System.Text.StringBuilder b = new System.Text.StringBuilder("# a torus and a ring of lines\n");
+			const int U = 24, V = 12;
+			for (int i = 0; i < U; i++)
+				for (int j = 0; j < V; j++) {
+					double a = 2 * Math.PI * i / U, c = 2 * Math.PI * j / V, r = 3 + Math.Cos(c);
+					b.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "v {0:0.####} {1:0.####} {2:0.####}\n", r * Math.Cos(a), Math.Sin(c), r * Math.Sin(a));
+				}
+			for (int i = 0; i < U; i++)
+				for (int j = 0; j < V; j++) {
+					int q0 = i * V + j + 1, q1 = ((i + 1) % U) * V + j + 1, q2 = ((i + 1) % U) * V + (j + 1) % V + 1, q3 = i * V + (j + 1) % V + 1;
+					b.Append("f ").Append(q0).Append(' ').Append(q1).Append(' ').Append(q2).Append(' ').Append(q3).Append('\n');
+				}
+			for (int i = 0; i < 32; i++) {
+				double a = 2 * Math.PI * i / 32;
+				b.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "v {0:0.####} 0 {1:0.####}\n", 5.5 * Math.Cos(a), 5.5 * Math.Sin(a));
+			}
+			b.Append("l");
+			for (int i = 0; i <= 32; i++) b.Append(' ').Append(U * V + 1 + i % 32);
+			File.WriteAllText(path, b.Append('\n').ToString());
+		}
+
+		/// <summary>(The autotest) an n x n grid of quads, rippled: n * n vertices (past 65,535 from n = 256).</summary>
+		static void WriteTestGrid(string path, int n)
+		{
+			System.Text.StringBuilder b = new System.Text.StringBuilder("# a big rippled plane\n");
+			for (int i = 0; i < n; i++)
+				for (int j = 0; j < n; j++)
+					b.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "v {0} {1:0.###} {2}\n", i - n / 2, Math.Sin(i * 0.2) * Math.Cos(j * 0.2) * 3, j - n / 2);
+			for (int i = 0; i + 1 < n; i++)
+				for (int j = 0; j + 1 < n; j++) {
+					int a = i * n + j + 1;
+					b.Append("f ").Append(a).Append(' ').Append(a + n).Append(' ').Append(a + n + 1).Append(' ').Append(a + 1).Append('\n');
+				}
+			File.WriteAllText(path, b.ToString());
+		}
 
 		/// <summary>(The autotest) a chart's notes by kind.</summary>
 		static string Kinds(List<EdNote> notes)

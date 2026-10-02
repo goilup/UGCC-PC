@@ -146,8 +146,20 @@ namespace Ugcc
 
 		void Glyph(EdNote n, Vector2 c, float s, bool selected)
 		{
-			Color col = TypeColor(n.Type, n.Adlib);
+			if (n.Fake) {
+				// a fake note: the note faded, an F over it (it is scenery, not judged)
+				if (selected) Ui.Ring(c, s * 1.45f, 2.5f * u, Color.white, 24);
+				using (Ui.Fade(0.4f)) GlyphShape(n, c, s);
+				Ui.Text(new Rect(c.x - s, c.y - s * 2.4f, 2 * s, s * 1.2f), "F", s * 0.9f, Theme.A(Color.white, 0.85f), TextAnchor.MiddleCenter, true);
+				return;
+			}
 			if (selected) Ui.Ring(c, s * 1.45f, 2.5f * u, Color.white, 24);
+			GlyphShape(n, c, s);
+		}
+
+		void GlyphShape(EdNote n, Vector2 c, float s)
+		{
+			Color col = TypeColor(n.Type, n.Adlib);
 			if (n.Adlib) {
 				Ui.Ring(c, s * 0.8f, 2f * u, Theme.A(col, 0.75f), 20);
 				Ui.Text(new Rect(c.x - s, c.y - s, 2 * s, 2 * s), "A", s * 0.9f, Theme.A(col, 0.9f), TextAnchor.MiddleCenter, true);
@@ -659,6 +671,7 @@ namespace Ugcc
 				if (Button(new Rect(x, y, 170 * u, 38 * u), "AD-LIB", n.Adlib)) { Changing(); n.Adlib = !n.Adlib; Changed(); }
 				if (!EdType.IsSlide(n.Type) && Button(new Rect(x + 180 * u, y, 170 * u, 38 * u), "Fly in", n.FlyIn != null)) { Changing(); n.FlyIn = n.FlyIn == null ? (object)true : null; Changed(); }
 				if (n.Type == EdType.Slide && Button(new Rect(x + 180 * u, y, 170 * u, 38 * u), "Dual", n.Dual)) { Changing(); n.Dual = !n.Dual; if (n.Dual && Math.Abs(n.Dir2 - n.Dir) < 1) n.Dir2 = (n.Dir + 180f) % 360f; Changed(); }
+				if (Button(new Rect(x + 360 * u, y, 170 * u, 38 * u), "FAKE", n.Fake)) { Changing(); n.Fake = !n.Fake; Changed(); }
 				if (Button(new Rect(x + w - 150 * u, y, 150 * u, 38 * u), "Delete")) { Changing(); Notes.Remove(n); sel.Clear(); Changed(); return; }
 				y += 52 * u;
 				if (EdType.IsSlide(n.Type)) {
@@ -677,15 +690,16 @@ namespace Ugcc
 				if (Button(new Rect(x, y, 150 * u, 40 * u), "Delete")) { Changing(); Notes.RemoveAll(sel.Contains); sel.Clear(); Changed(); return; }
 				if (Button(new Rect(x + 160 * u, y, 150 * u, 40 * u), "Mirror  M")) { Changing(); foreach (EdNote n in sel) { n.Dir = (360f - n.Dir) % 360f; n.Dir2 = (360f - n.Dir2) % 360f; } Changed(); }
 				if (Button(new Rect(x + 320 * u, y, 150 * u, 40 * u), "AD-LIB")) { Changing(); bool all = one.TrueForAll(q => q.Adlib); foreach (EdNote n in sel) n.Adlib = !all; Changed(); }
+				if (Button(new Rect(x + 480 * u, y, 150 * u, 40 * u), "FAKE")) { Changing(); bool all = one.TrueForAll(q => q.Fake); foreach (EdNote n in sel) n.Fake = !all; Changed(); }
 				y += 52 * u;
 				Ui.Fit(new Rect(x, y, w, 30 * u), "Shift+Left / Right moves them by the grid; Alt+Left / Right changes the sustains' length; Ctrl+C copies.", 17 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
 				y += 40 * u;
 			} else {
 				Ui.Text(new Rect(x, y, w, 34 * u), DiffName(diff) + "  level " + p.Level[diff], 26 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
 				y += 44 * u;
-				int slides = 0, sus = 0, adlibs = 0;
-				foreach (EdNote n in Notes) { if (EdType.IsSlide(n.Type)) slides++; if (n.Sustained) sus++; if (n.Adlib) adlibs++; }
-				Ui.Fit(new Rect(x, y, w, 30 * u), string.Format("{0} notes   {1} slides   {2} sustained   {3} AD-LIB", Notes.Count, slides, sus, adlibs), 19 * u, Theme.PanelText, TextAnchor.MiddleLeft);
+				int slides = 0, sus = 0, adlibs = 0, fakes = 0;
+				foreach (EdNote n in Notes) { if (EdType.IsSlide(n.Type)) slides++; if (n.Sustained) sus++; if (n.Adlib) adlibs++; if (n.Fake) fakes++; }
+				Ui.Fit(new Rect(x, y, w, 30 * u), string.Format("{0} notes   {1} slides   {2} sustained   {3} AD-LIB{4}", Notes.Count - fakes, slides, sus, adlibs, fakes > 0 ? "   " + fakes + " fake" : ""), 19 * u, Theme.PanelText, TextAnchor.MiddleLeft);
 				y += 36 * u;
 				y += HelpBlock(x, y, w);
 				Ui.Fit(new Rect(x, y, w, 60 * u), "Pick a note kind above and click the timeline, or press Enter to put one at the cursor. RECORD plays the song while you play the notes.", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
@@ -844,7 +858,7 @@ namespace Ugcc
 			}
 			for (int i = notes.Count - 1; i >= 0; i--) {
 				EdNote n = notes[i];
-				if (n.Beat < bFrom || n.Beat > bTo || n.Adlib) continue;
+				if (n.Beat < bFrom || n.Beat > bTo || n.Adlib || n.Fake) continue;            // a fake one is in the 3D scene
 				Vector2 s;
 				if (!Project(RailAt(p.MsAt(n.Beat)), out s) || !r.Contains(s)) continue;
 				double dt = p.MsAt(n.Beat) - ms;

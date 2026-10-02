@@ -97,10 +97,12 @@ CUSTOM beside the game folder's songs, playing under that game's rules; see
 makes them: the music's tempo found, notes painted or played in with the
 controls (or a starting chart made from the music, easier ones from harder
 ones, a suggested level), the course and camera shaped from the music, scenery
-from the game's own models, a 3D preview, the checks as you go, and a playtest
-in the game from any beat. It exports a stage as a custom song of UGCC-PC, or
-in place of a song of Wai Wai Party (a LayeredFS folder) or the arcade (its
-data files) -- made from the project alone, nothing of the game's copied
+from the game's own models or models of your own (OBJ, glTF), gimmicks (fake
+notes, camera stops, the path hidden, fog changes), a 3D preview, the checks as
+you go, and a playtest in the game from any beat. A stage is made for the real
+games too (their limits are kept) or for UGCC only (bigger things allowed). It
+installs as a custom song of UGCC-PC; the exports in place of a song of Wai Wai
+Party or the arcade wait for a test on the hardware (`-realexport`)
 ([docs/stage-editor.md](docs/stage-editor.md); the plan:
 [docs/chart-editor.md](docs/chart-editor.md)).
 

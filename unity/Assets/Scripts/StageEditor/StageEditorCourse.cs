@@ -469,6 +469,12 @@ namespace Ugcc
 					CameraChanged();
 				}
 			}
+			y += rh + 8 * u;
+			// a camera stop: the camera holds where it is while the course runs on, then follows again
+			double nb;
+			if (Button(new Rect(x, y, bw, rh), "Camera stop at the cursor")) CameraStop(stopBeats);
+			Label(new Rect(x + bw + 6 * u, y, 70 * u, rh), "beats", true);
+			if (Number(new Rect(x + bw + 76 * u, y, bw - 70 * u, rh), "stopb", stopBeats, 1, 0.25, 64, "0.##", out nb)) stopBeats = nb;
 			y += rh + 20 * u;
 			Ui.Text(new Rect(x, y, w, 28 * u), "Sections", 20 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
 			y += 34 * u;
@@ -490,6 +496,31 @@ namespace Ugcc
 					Changed();
 				}
 			}
+		}
+
+		double stopBeats = 4;
+
+		/// <summary>A camera stop (the games' gimmick): a FIXED shot at the cursor, cut to, then the shot that ran before it
+		/// again, blended in over a beat, `beats` later.</summary>
+		void CameraStop(double beats)
+		{
+			double b = Math.Round(cursorBeat * 4) / 4, e = b + beats;
+			Shot before = null;
+			foreach (Shot s in CameraData.Shots) if (s.Beat <= b + 1e-6) before = s;
+			if (before != null && before.Kind == "fixed" && Math.Abs(before.Beat - b) > 1e-6) { Say("The camera is already stopped there.", true); return; }
+			Changing();
+			CameraData.Shots.RemoveAll(s => s.Beat > b - 1e-6 && s.Beat < e - 1e-6);
+			CameraData.Shots.Add(new Shot { Beat = b, Kind = "fixed", Blend = 0 });
+			if (!CameraData.Shots.Exists(s => Math.Abs(s.Beat - e) < 1e-6)) {
+				Shot back = before != null && before.Beat < b - 1e-6 ? before.Clone() : new Shot { Kind = "follow" };
+				back.Beat = e;
+				back.Blend = Math.Min(1, beats);
+				CameraData.Shots.Add(back);
+			}
+			CameraData.Shots.Sort((a2, b2) => a2.Beat.CompareTo(b2.Beat));
+			selShot = CameraData.Shots.FindIndex(s => Math.Abs(s.Beat - b) < 1e-6);
+			CameraChanged();
+			Say(string.Format("The camera stops at beat {0} for {1} beats while the course runs on, then follows again.", StageProject.Fmt(b), StageProject.Fmt(beats)));
 		}
 
 		void CourseKeys(Ev e)

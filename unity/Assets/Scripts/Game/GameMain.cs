@@ -117,6 +117,7 @@ namespace Ugcc
 		bool atRandom;                                         // -random: SELECT MUSIC's RANDOM instead of -song's pick
 		InputSelfTest inputTest;                               // -inputtest: the controls checked on a virtual pad first
 		string editorTest, editorTestMusic, editorTestArcade;  // -editortest <folder> -editormusic <wav> [-editorarcade <arcade folder>]: the stage editor's autotest
+		bool realExport;                                       // -realexport: the stage editor's exports to Wai Wai Party and the arcade (not yet confirmed on hardware)
 		bool atMash;                                           // -mash: no autoplay, a virtual pad tapping both sides through the play
 		string atExportSounds;                                 // -exportsounds NAME: write the built-in sounds out as a pack, then quit
 		Gamepad mashPad;
@@ -145,6 +146,7 @@ namespace Ugcc
 				else if (a == "-editortest") { editorTest = next; persist = false; }
 				else if (a == "-editormusic") editorTestMusic = next;
 				else if (a == "-editorarcade") editorTestArcade = next;
+				else if (a == "-realexport") realExport = true;
 				else if (a == "-song") atSong = next;
 				else if (a == "-diff") int.TryParse(next, out atDiff);
 				else if (a == "-seconds") double.TryParse(next, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out atSeconds);
@@ -228,6 +230,7 @@ namespace Ugcc
 			BuildScreens();
 			preview = new Preview(gameObject);
 			editor = new StageEditor(gameObject, st, input, () => game);
+			editor.RealExport = realExport;
 			editor.Close = () => { if (editor.SongsChanged) { editor.SongsChanged = false; ReloadSongs(); } SetState(State.Title); };
 			editor.Playtest = (song, slot, auto, from) => { editorPlay = true; StartPlay(song, slot, auto, from); if (play == null) { editorPlay = false; SetState(State.Editor); } };
 			if (Keyboard.current != null) Keyboard.current.onTextInput += OnNameText;

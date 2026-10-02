@@ -14,6 +14,7 @@
  *                  <diff>_ext.dat      the sidecar (the DUAL SLIDE partners)
  *                  music.<ext>         the project's music, as it is
  *                  jacket.<ext>        the project's jacket, as it is
+ *                  model/<name>.tumo   the author's own models the scene uses
  */
 #ifndef UGCC_STAGEBUILD_H
 #define UGCC_STAGEBUILD_H
@@ -21,6 +22,7 @@
 #include "datfile.h"
 #include "project.h"
 #include "render_project.h"
+#include "tumo.h"
 
 /* One difficulty: the chart and its sidecar.  `music_ms` is the music's
  * length (0 when unknown): the stage ends there unless the project says
@@ -43,6 +45,43 @@ typedef struct {
  * error (nothing is half-written: the files are replaced one by one, each
  * whole).  `opt` NULL: every chart, copies of the media. */
 bool sb_write_song(const Project* p, const char* songs_dir, const SbOptions* opt, char* out, size_t out_n, PjIssues* is);
+
+/* ---- the author's own models (stage.json "models") ------------------------------------
+ *
+ * Each one an object uses is made into the games' .tumo (tumo.h) and written as
+ * <song>/model/<its game name>.tumo, where UGCC looks before the game's folders. */
+
+typedef struct {
+	u8*       bytes;           /* the .tumo */
+	size_t    n;
+	TumoStats st;
+	float     mn[3], mx[3];    /* its bounds */
+	bool      had_textures, had_colors, had_points;
+	u32       dropped;         /* faces that collapsed */
+} SbModel;
+
+/* A model file (mesh.h reads it) made into the games' .tumo: scaled, turned Y-up,
+ * mirrored.  False with the reason in `why`. */
+bool sb_model_from_file(const char* path, float scale, bool z_up, bool mirror, SbModel* out, char* why, size_t why_n);
+void sb_model_free(SbModel* m);
+/* What the games make of it: their limits as pj_game_limit rules, what is left out as notes. */
+void sb_model_check(const SbModel* m, const char* name, bool ugcc_only, PjIssues* is);
+/* Every model of the project's own an object uses, made and checked: out[i] for p->models[i]
+ * (p->nmodels of them; the unused ones empty; free each with sb_model_free); the games' budget
+ * for new model bytes per song (1 MB, 2 MB at most).  False on an error. */
+bool sb_build_models(const Project* p, SbModel* out, PjIssues* is);
+
+/* ---- fake notes (a chart note's "fake": true) ---------------------------------------------
+ *
+ * Not judged: drawn as stage objects that look like the note, with UGCC's own models of the
+ * marks (a ring, a slide's diamond and arrow, a CRITICAL's gear, the approach ring), written
+ * beside the song's charts like the author's own. */
+
+#define SB_FAKE_MODELS 4
+extern const char* const sb_fake_names[SB_FAKE_MODELS];
+bool sb_fake_models(SbModel out[SB_FAKE_MODELS]);
+/* whether any chart of the project has a fake note */
+bool sb_uses_fakes(const Project* p);
 
 /* The arrow of a SLIDE at t_ms that the game shows at `theta_deg` on screen
  * (0 up, 90 right, clockwise): the vector of length fA in the camera's image

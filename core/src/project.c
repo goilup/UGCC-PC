@@ -42,6 +42,19 @@ void pj_issue(PjIssues* is, u8 severity, const char* file, double beat, const ch
 	else if (severity == PJ_WARN) is->warnings++;
 }
 
+void pj_game_limit(PjIssues* is, bool ugcc_only, u8 severity, const char* file, double beat, const char* fmt, ...)
+{
+	char text[240];
+	va_list ap;
+	if (!is) return;
+	va_start(ap, fmt);
+	vsnprintf(text, sizeof text, fmt, ap);
+	va_end(ap);
+	if (severity == PJ_ERROR) is->game_limits++;
+	if (ugcc_only) pj_issue(is, PJ_NOTE, file, beat, "%s (made for UGCC only: the real games would not take this)", text);
+	else pj_issue(is, severity, file, beat, "%s", text);
+}
+
 void pj_issues_free(PjIssues* is)
 {
 	if (!is) return;
@@ -229,7 +242,7 @@ double pj_beat_at(const Project* p, double ms)
 
 static const char* const k_project_keys[] = {
 	"format", "title", "artist", "sort", "genre", "music", "jacket", "offset", "bpm", "tempo",
-	"preview", "end", "levels", "camera_scale", "se_set", "fx_skin", "sections", NULL
+	"preview", "end", "levels", "camera_scale", "se_set", "fx_skin", "sections", "target", NULL
 };
 
 static void read_project(Project* p, const Js* j, PjIssues* is)
@@ -255,6 +268,12 @@ static void read_project(Project* p, const Js* j, PjIssues* is)
 	p->se_set = (u32)num_of(j, "se_set", 1, F, NAN, is);
 	p->fx_skin = (u32)num_of(j, "fx_skin", 0, F, NAN, is);
 	p->end_beat = num_of(j, "end", NAN, F, NAN, is);
+	v = js_get(j, "target");
+	if (v) {
+		const char* tg = js_str(v, "");
+		if (!strcmp(tg, "ugcc")) p->ugcc_only = true;
+		else if (strcmp(tg, "games")) pj_issue(is, PJ_ERROR, F, NAN, "\"target\" is \"games\" (made for the real games: their limits hold) or \"ugcc\" (UGCC only)");
+	}
 
 	/* the tempo: "bpm": 150, or "tempo": [{"beat": 0, "bpm": 150}, ...] */
 	t = js_get(j, "tempo");
@@ -346,7 +365,7 @@ static bool dir_of(const Js* v, float* out)
 }
 
 static const char* const k_note_keys[] = {
-	"beat", "type", "dir", "dir2", "length", "adlib", "flyin", "appear", "color", "hits", "spacing", NULL
+	"beat", "type", "dir", "dir2", "length", "adlib", "flyin", "appear", "color", "hits", "spacing", "fake", NULL
 };
 
 static void read_note(const Js* e, PjNote* n, const char* F, PjIssues* is, bool* ok)
@@ -429,6 +448,8 @@ static void read_note(const Js* e, PjNote* n, const char* F, PjIssues* is, bool*
 	n->appear = (float)num_of(e, "appear", 0.0, F, n->beat, is);
 	if (n->appear < 0.0f || n->appear > 90.0f) { pj_issue(is, PJ_WARN, F, n->beat, "\"appear\" is beats on screen before the note (the games: 0.1 to 90)"); n->appear = 0.0f; }
 	n->has_color = color_of(e, "color", &n->color, F, n->beat, is);
+	n->fake = bool_of(e, "fake", false, F, n->beat, is);
+	if (n->fake && n->adlib) pj_issue(is, PJ_WARN, F, n->beat, "a fake AD-LIB shows nothing: an AD-LIB is invisible");
 	*ok = true;
 }
 
@@ -673,6 +694,57 @@ static bool span_of(const Js* obj, const char* key, double out[2], const char* f
 	return true;
 }
 
+/* the author's own models: {"name": "spiral", "file": "models/spiral.obj", "scale": 1, "up": "y", "mirror": false, "tag": "3fa2"} */
+static void read_models(Project* p, const Js* v, PjIssues* is)
+{
+	static const char* const keys[] = { "name", "file", "scale", "up", "mirror", "tag", NULL };
+	const char* F = "stage.json";
+	u32 i, k;
+	if (v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "\"models\" must be a list of {\"name\": \"spiral\", \"file\": \"models/spiral.obj\"}"); return; }
+	p->models = (PjModel*)calloc(v->n ? v->n : 1, sizeof *p->models);
+	if (!p->models) return;
+	for (i = 0; i < v->n; i++) {
+		const Js* e = &v->items[i];
+		PjModel* m = &p->models[p->nmodels];
+		const char* name = str_of(e, "name", F, is);
+		const char* file = str_of(e, "file", F, is);
+		const char* tag = js_str(js_get(e, "tag"), "");
+		const char* up = js_str(js_get(e, "up"), "y");
+		size_t nl = strlen(name);
+		bool ok = nl >= 1 && nl <= 25;
+		char tg[8];
+		if (e->kind != JS_OBJ) { pj_issue(is, PJ_ERROR, F, NAN, "model %u must be { ... }", (unsigned)i + 1); continue; }
+		check_keys(e, keys, F, NAN, is);
+		for (k = 0; k < nl && ok; k++) ok = isalnum((unsigned char)name[k]) || name[k] == '_' || name[k] == '-';
+		if (!ok) { pj_issue(is, PJ_ERROR, F, NAN, "model %u: \"name\" is 1 to 25 letters, digits, _ or -", (unsigned)i + 1); continue; }
+		for (k = 0; k < p->nmodels && strcmp(p->models[k].name, name); k++) {}
+		if (k < p->nmodels) { pj_issue(is, PJ_ERROR, F, NAN, "two models are called \"%s\"", name); continue; }
+		if (!file[0]) { pj_issue(is, PJ_ERROR, F, NAN, "the model \"%s\" needs a \"file\" in the project folder", name); continue; }
+		snprintf(m->name, sizeof m->name, "%s", name);
+		m->file = dup_s(file);
+		m->scale = (float)num_of(e, "scale", 1.0, F, NAN, is);
+		if (!(m->scale > 0.0f)) { pj_issue(is, PJ_ERROR, F, NAN, "the model \"%s\": \"scale\" must be above 0", name); m->scale = 1.0f; }
+		m->z_up = !strcmp(up, "z");
+		if (strcmp(up, "y") && strcmp(up, "z")) pj_issue(is, PJ_WARN, F, NAN, "the model \"%s\": \"up\" is \"y\" or \"z\"", name);
+		m->mirror = bool_of(e, "mirror", false, F, NAN, is);
+		/* the name in the game: u<tag>_<name>, the tag four hex digits (stage.json's, else from the name and the file) */
+		ok = strlen(tag) == 4;
+		for (k = 0; k < 4 && ok; k++) ok = isxdigit((unsigned char)tag[k]) != 0;
+		if (ok) {
+			for (k = 0; k < 4; k++) tg[k] = (char)tolower((unsigned char)tag[k]);
+			tg[4] = '\0';
+		} else {
+			u32 h = 2166136261u;
+			const char* s;
+			for (s = name; *s; s++) { h ^= (u8)*s; h *= 16777619u; }
+			for (s = file; *s; s++) { h ^= (u8)*s; h *= 16777619u; }
+			snprintf(tg, sizeof tg, "%04x", (unsigned)(h & 0xffffu));
+		}
+		snprintf(m->game_name, sizeof m->game_name, "u%s_%s", tg, name);
+		p->nmodels++;
+	}
+}
+
 static void read_objects(Project* p, const Js* v, PjIssues* is)
 {
 	static const char* const keys[] = { "name", "model", "at", "every", "until", "offset", "pos", "mirror", "face", "scale", "rotate", "color",
@@ -692,6 +764,8 @@ static void read_objects(Project* p, const Js* v, PjIssues* is)
 		check_keys(e, keys, F, beat, is);
 		if (!m || !m[0] || strlen(m) > 31) { pj_issue(is, PJ_ERROR, F, beat, "object %u needs \"model\": a model of the game (its name, at most 31 letters)", (unsigned)i + 1); continue; }
 		snprintf(o->model, sizeof o->model, "%s", m);
+		for (o->custom = 0; o->custom < (s32)p->nmodels && strcmp(p->models[o->custom].name, m); o->custom++) {}
+		if (o->custom == (s32)p->nmodels) o->custom = -1;
 		o->on_course = !isnan(beat);
 		o->at = o->on_course ? beat : 0.0;
 		if (!o->on_course && !vec3_of(e, "pos", o->pos, F, NAN, is)) { pj_issue(is, PJ_ERROR, F, NAN, "object %u (%s) needs \"at\" (a beat on the course) or \"pos\" ([x, y, z])", (unsigned)i + 1, m); continue; }
@@ -797,12 +871,63 @@ static void read_particles(Project* p, const Js* v, PjIssues* is)
 	}
 }
 
+/* "way": { "keys": [{"beat": 32, "beats": 0}, ...] }: how far ahead the way is drawn from each beat on (0 hides it) */
+static void read_way_keys(Project* p, const Js* v, PjIssues* is)
+{
+	static const char* const keys[] = { "beat", "beats", NULL };
+	const char* F = "stage.json";
+	u32 i;
+	if (!v) return;
+	if (v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "\"way\": \"keys\" must be a list of {\"beat\": 32, \"beats\": 0}"); return; }
+	p->way_keys = (PjWayKey*)calloc(v->n ? v->n : 1, sizeof *p->way_keys);
+	if (!p->way_keys) return;
+	for (i = 0; i < v->n; i++) {
+		const Js* e = &v->items[i];
+		PjWayKey* k = &p->way_keys[p->nway_keys];
+		k->beat = num_of(e, "beat", NAN, F, NAN, is);
+		if (e->kind != JS_OBJ || isnan(k->beat)) { pj_issue(is, PJ_ERROR, F, NAN, "way key %u needs a \"beat\"", (unsigned)i + 1); continue; }
+		check_keys(e, keys, F, k->beat, is);
+		k->beats = (float)num_of(e, "beats", p->way_beats, F, k->beat, is);
+		if (!(k->beats >= 0.0f && k->beats <= 32.0f)) { pj_issue(is, PJ_ERROR, F, k->beat, "\"beats\" is how far ahead the way is drawn: 0 (hidden) to 32"); continue; }
+		if (p->nway_keys && k->beat < p->way_keys[p->nway_keys - 1].beat) { pj_issue(is, PJ_ERROR, F, k->beat, "way keys must be in beat order"); continue; }
+		p->nway_keys++;
+	}
+}
+
+/* "fog": { "keys": [{"beat": 16, "on": true, "density": 0.03, "color": "#200040", "blend": true}] }: the fog from each beat on;
+ * "blend" fades it into the next key's */
+static void read_fog_keys(Project* p, const Js* v, PjIssues* is)
+{
+	static const char* const keys[] = { "beat", "on", "density", "color", "blend", NULL };
+	const char* F = "stage.json";
+	u32 i;
+	if (!v) return;
+	if (v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "\"fog\": \"keys\" must be a list of {\"beat\": 16, \"density\": 0.03}"); return; }
+	p->fog_keys = (PjFogKey*)calloc(v->n ? v->n : 1, sizeof *p->fog_keys);
+	if (!p->fog_keys) return;
+	for (i = 0; i < v->n; i++) {
+		const Js* e = &v->items[i];
+		PjFogKey* k = &p->fog_keys[p->nfog_keys];
+		k->beat = num_of(e, "beat", NAN, F, NAN, is);
+		if (e->kind != JS_OBJ || isnan(k->beat)) { pj_issue(is, PJ_ERROR, F, NAN, "fog key %u needs a \"beat\"", (unsigned)i + 1); continue; }
+		check_keys(e, keys, F, k->beat, is);
+		k->on = bool_of(e, "on", true, F, k->beat, is);
+		k->density = (float)num_of(e, "density", p->fog_density, F, k->beat, is);
+		k->color = p->fog_color;
+		color_of(e, "color", &k->color, F, k->beat, is);
+		k->blend = bool_of(e, "blend", false, F, k->beat, is);
+		if (!(k->density >= 0.0f && k->density <= 1.0f)) { pj_issue(is, PJ_ERROR, F, k->beat, "\"density\" is 0 to 1 (0.01 the usual)"); continue; }
+		if (p->nfog_keys && k->beat < p->fog_keys[p->nfog_keys - 1].beat) { pj_issue(is, PJ_ERROR, F, k->beat, "fog keys must be in beat order"); continue; }
+		p->nfog_keys++;
+	}
+}
+
 static void read_stage(Project* p, const Js* j, PjIssues* is)
 {
-	static const char* const keys[] = { "background", "fog", "way", "particles", "particle_spread", "objects", "effects", NULL };
+	static const char* const keys[] = { "background", "fog", "way", "particles", "particle_spread", "objects", "effects", "models", NULL };
 	static const char* const back_keys[] = { "beat", "colors", "lerp", "pulse", NULL };
-	static const char* const fog_keys[] = { "on", "density", "color", NULL };
-	static const char* const way_keys[] = { "beats", "ahead", "passed", NULL };
+	static const char* const fog_keys[] = { "on", "density", "color", "keys", NULL };
+	static const char* const way_keys[] = { "beats", "ahead", "passed", "keys", NULL };
 	const char* F = "stage.json";
 	const Js* v;
 	u32 i, k;
@@ -839,6 +964,7 @@ static void read_stage(Project* p, const Js* j, PjIssues* is)
 		p->fog = bool_of(v, "on", true, F, NAN, is);
 		p->fog_density = (float)num_of(v, "density", p->fog_density, F, NAN, is);
 		color_of(v, "color", &p->fog_color, F, NAN, is);
+		read_fog_keys(p, js_get(v, "keys"), is);
 	}
 	v = js_get(j, "way");
 	if (v) {
@@ -847,8 +973,11 @@ static void read_stage(Project* p, const Js* j, PjIssues* is)
 		if (!(p->way_beats >= 1.0f && p->way_beats <= 32.0f)) { pj_issue(is, PJ_WARN, F, NAN, "\"way\": \"beats\" is how far ahead the way is drawn (the games: 4 to 16)"); p->way_beats = 8.0f; }
 		color_of(v, "ahead", &p->way_ahead, F, NAN, is);
 		color_of(v, "passed", &p->way_passed, F, NAN, is);
+		read_way_keys(p, js_get(v, "keys"), is);
 	}
 	p->particle_spread = (float)num_of(j, "particle_spread", p->particle_spread, F, NAN, is);
+	v = js_get(j, "models");
+	if (v) read_models(p, v, is);
 	v = js_get(j, "objects");
 	if (v) read_objects(p, v, is);
 	v = js_get(j, "effects");
@@ -916,7 +1045,14 @@ void pj_free(Project* p)
 	free(p->shots);
 	free(p->back);
 	free(p->objs);
+	{
+		u32 i;
+		for (i = 0; i < p->nmodels; i++) free(p->models[i].file);
+		free(p->models);
+	}
 	free(p->fx);
+	free(p->way_keys);
+	free(p->fog_keys);
 	free(p->parts);
 	memset(p, 0, sizeof *p);
 }

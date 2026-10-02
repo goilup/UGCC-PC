@@ -239,6 +239,7 @@ bool ex_export(const Project* p, const GameDir* g, const ExOptions* o, ExResult*
 	memset(sides, 0, sizeof sides);
 	memset(built, 0, sizeof built);
 	if (g->kind != GD_WWP && g->kind != GD_ARCADE) { pj_issue(is, PJ_ERROR, "", NAN, "the game folder is not Wai Wai Party's or an arcade version's"); return false; }
+	if (p->ugcc_only) { pj_issue(is, PJ_ERROR, "project.json", NAN, "the project is made for UGCC only (\"target\": \"ugcc\"): the real games' limits do not hold for it"); return false; }
 	for (i = 0; i < g->count; i++) if (g->songs[i].id == o->song_id) { s = &g->songs[i]; break; }
 	if (!s) { pj_issue(is, PJ_ERROR, "", NAN, "the game has no song %u", (unsigned)o->song_id); return false; }
 	if (!ex_song_replaceable(g, s, why, sizeof why)) { pj_issue(is, PJ_ERROR, "", NAN, "\"%s\" cannot be replaced: %s", s->text[GD_TEXT_TITLE], why); return false; }
@@ -289,8 +290,13 @@ bool ex_export(const Project* p, const GameDir* g, const ExOptions* o, ExResult*
 			for (i = 0; i < charts[d].s9.nA; i++) {
 				char name[64], mrel[100], mpath[1400];
 				u32 nl = charts[d].s9.A[i].n < 63 ? charts[d].s9.A[i].n : 63;
+				u32 m;
 				memcpy(name, charts[d].s9.A[i].b, nl);
 				name[nl] = '\0';
+				for (m = 0; m < p->nmodels && strcmp(p->models[m].game_name, name); m++) {}
+				if (m < p->nmodels) continue;                   /* the stage's own: written below */
+				for (m = 0; m < SB_FAKE_MODELS && strcmp(sb_fake_names[m], name); m++) {}
+				if (m < SB_FAKE_MODELS) continue;               /* the fake notes': written below */
 				snprintf(mrel, sizeof mrel, "model/%s.tumo", name);
 				if (!gamedir_find(g, mrel, mpath, sizeof mpath)) {
 					pj_issue(is, PJ_ERROR, "stage.json", NAN, "the model \"%s\" is not in this game's files", name);
@@ -335,6 +341,34 @@ bool ex_export(const Project* p, const GameDir* g, const ExOptions* o, ExResult*
 			e = src_chart_read(path, NULL, &sc, err, sizeof err);
 			if (e) { pj_issue(is, PJ_ERROR, "", NAN, "UGCC cannot read the chart it wrote (%s): %s", rel, err[0] ? err : e); ok = false; }
 			else src_chart_free(&sc);
+		}
+	}
+
+	/* the stage's own models: model/<their game name>.tumo, beside the game's (the names are never the game's) */
+	if (ok && p->nmodels) {
+		SbModel* ms = (SbModel*)calloc(p->nmodels, sizeof *ms);
+		if (!ms || !sb_build_models(p, ms, is)) ok = false;
+		for (k = 0; ms && k < p->nmodels; k++) {
+			if (ok && ms[k].bytes) {
+				snprintf(rel, sizeof rel, "model/%s.tumo", p->models[k].game_name);
+				if (!o->check_only && !write_rel(r->root, rel, ms[k].bytes, ms[k].n)) { pj_issue(is, PJ_ERROR, "", NAN, "cannot write %s/%s", r->root, rel); ok = false; }
+				else add_file(r, rel, EX_MODEL, -1, -1, !o->check_only);
+			}
+			sb_model_free(&ms[k]);
+		}
+		free(ms);
+	}
+
+	if (ok && sb_uses_fakes(p)) {
+		SbModel fk[SB_FAKE_MODELS];
+		if (!sb_fake_models(fk)) ok = false;
+		for (k = 0; k < SB_FAKE_MODELS; k++) {
+			snprintf(rel, sizeof rel, "model/%s.tumo", sb_fake_names[k]);
+			if (ok && fk[k].bytes) {
+				if (!o->check_only && !write_rel(r->root, rel, fk[k].bytes, fk[k].n)) { pj_issue(is, PJ_ERROR, "", NAN, "cannot write %s/%s", r->root, rel); ok = false; }
+				else add_file(r, rel, EX_MODEL, -1, -1, !o->check_only);
+			}
+			sb_model_free(&fk[k]);
 		}
 	}
 

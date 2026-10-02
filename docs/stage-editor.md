@@ -24,6 +24,13 @@ The editor reopens the last project next time.
   each one's level.
 - **Preview in the song list**: the stretch, in beats (*From cursor* takes
   the cursor's bar).
+- **Made for**: *The games too* keeps the stage within the real games'
+  limits (Wai Wai Party and the arcade: their budgets, their model sizes):
+  going past one is an error, so the stage stays one the games could play.
+  *UGCC only* lifts them -- bigger models, more objects -- and the checks
+  only note what the games would refuse; such a stage plays in UGCC and is
+  never exported to the games. Under it, whether the stage fits the games
+  as it stands; the status bar says the same.
 - **The beat**: the tempo (a whole BPM, the games' format) and where the
   first beat is in the music (ms). *Find it in the music* works it out;
   press **Space** to play with the metronome and listen. If the clicks run
@@ -65,6 +72,12 @@ the checks; the timeline is along the bottom.
 
 A slide's arrow is the direction **on screen**: whatever the course and the
 camera do, the build solves it so the game shows it pointing that way.
+
+**Fake notes**: *FAKE* on a selected note (or on a selection) makes it a
+fake: shown faded with an F on the timeline, not judged, and drawn in the
+game as scenery that looks like the note -- the note's shape and colour where
+it would be, facing the camera, with its approach ring -- until its beat.
+The 3D preview shows them.
 
 **Recording**: RECORD (or Tab) plays the song from a bar before the cursor;
 play the notes with the game's controls and they land on the grid. A press
@@ -124,6 +137,9 @@ every turn.
   distance, elevation, yaw, roll, spin); drag a segment's end to lengthen it;
   drag a shot's start to move it; right click a shot to delete it.
 - SPEED: units a beat (the games use 5 to 9, mostly 6 or 7).
+- **Camera stop** (with nothing selected): the camera holds where it is at
+  the cursor for so many beats while the course runs on away from it, then
+  follows again -- a FIXED shot, then the shot before it blended back in.
 
 ## STAGE
 
@@ -134,6 +150,13 @@ chart's camera.
 - **+ Object** opens the **library**: every model of the game data, filtered by
   name, turning in a preview with its size and counts. Pick one and it stands
   on the course at the cursor's beat.
+- **Your own models**: in the library, *Import a model...* takes an `.obj`,
+  a glTF (`.gltf`, `.glb`) or a `.tumo` into the project's `models` folder
+  (the stage carries it). The YOUR OWN side lists them, turning, with their
+  vertices, triangles and lines, their size as the games' `.tumo`, and the
+  verdict: within the real games' limits, or past them (a stage with it is
+  then UGCC only). Its scale, *Z up* and *Mirror* are set there; *Use it*
+  places it like any model.
 - **Kits** place a pattern of the model you pick over the cursor's section:
   PILLARS either side on every other beat, RINGS round the course, a FLOOR
   under it, ARCHES over it, FLOATERS bobbing by, STARS scattered in the sky.
@@ -142,19 +165,27 @@ chart's camera.
   beats to a beat; mirrored; or a place in the world, scattered), its size,
   turn and colour, and its **behaviours**: pulse on the beat, spin, bob, show
   only near its beat, fade out, colour cycle, wireframe.
-- **+ Background**, **+ Effect**, **+ Particles**: cues on the timeline's lanes
-  (the background's colours, the screen effects -- spokes, bands, spectrum,
-  rings, rays, wheel, arcs --, particle spawners). Click a cue to change it,
-  right click to delete. The fog and the way's colours are on the right when
-  nothing is selected.
+- **+ Back**, **+ Effect**, **+ Particles**, **+ Way**, **+ Fog**: cues on the
+  timeline's lanes (the background's colours; the screen effects -- spokes,
+  bands, spectrum, rings, rays, wheel, arcs; particle spawners; how far ahead
+  the way is drawn -- *Hidden* takes the path away, so the notes come out of
+  nowhere; the fog, faded into the next one or not). Click a cue to change
+  it, right click to delete. The stage's fog and the way's colours are on the
+  right when nothing is selected.
 - The **budget** says what the scene asks of the games: models, objects, keys,
   and the most drawn at once in the 9:16 frame over the whole song (the
   shipped stages' envelope; amber past it, red past their ceiling).
 
 ## EXPORT
 
-- **UGCC-PC**: *Install* makes the stage a custom song in UGCC-PC's Songs
-  folder, listed under CUSTOM when you leave the editor.
+*Install* makes the stage a custom song in UGCC-PC's Songs folder (its own
+models with it), listed under CUSTOM when you leave the editor.
+
+The exports to the real games are **off for now**, until they have been
+confirmed on a Switch and a cabinet. To try them anyway, start UGCC-PC with
+`-realexport`; a stage made for UGCC only is never exported to them. With
+the switch:
+
 - **Wai Wai Party (Switch)** and **Arcade**: the stage **in place of** one of
   the game's songs. Pick the game's folder (the open game when it is that
   kind), the song (the search box filters; Wai Wai Party marks songs whose
@@ -197,5 +228,7 @@ To put the stage in the song list without the editor: `build/ugcc_build.exe "<pr
 - The music is WAV (or Wai Wai Party's .wav.opus): what UGCC decodes.
 - The preview is a sketch of the course and the notes over the 3D scene; the
   playtest is the real picture.
-- An export replaces a song; adding a song of its own to a game's list is not
-  done yet, and neither has been tried on a Switch or a cabinet.
+- The exports to the real games are off until confirmed on the hardware;
+  they replace a song (adding one to a game's list is not done yet).
+- Your own models are flat-coloured, as the games' are: textures are left
+  out.

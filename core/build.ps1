@@ -45,7 +45,7 @@ if ($Opus -or -not (Test-Path $opusLib)) {
 $src = Join-Path $PSScriptRoot 'src'
 $files = 'chart.c', 'judge.c', 'score.c', 'render_project.c', 'config.c', 'input_sides.c',
 	'gz.c', 'ufile.c', 'src_chart.c', 'gamedir.c', 'texdec.c', 'media.c', 'mediaw.c', 'stage.c', 'items.c', 'rules.c', 'datfile.c',
-	'json.c', 'project.c', 'stagebuild.c', 'export.c', 'difficulty.c', 'ugcc_api.c' |
+	'json.c', 'project.c', 'stagebuild.c', 'export.c', 'difficulty.c', 'tumo.c', 'mesh.c', 'ugcc_api.c' |
 	ForEach-Object { Join-Path $src $_ }
 # the programs below take the modules as sources (their functions are not the DLL's exports)
 [string[]]$mods = $files | Where-Object { $_ -notlike '*ugcc_api.c' }
@@ -68,6 +68,12 @@ if ($LASTEXITCODE) { throw 'media_write.exe failed' }
 # the level model fitted on a game's charts (tests/level_fit.c)
 & $clang -std=c11 @opt @warn "-I$src" ('-I' + (Join-Path $opusSrc 'include')) (Join-Path $PSScriptRoot 'tests\level_fit.c') @mods $opusLib -o (Join-Path $out 'level_fit.exe')
 if ($LASTEXITCODE) { throw 'level_fit.exe failed' }
+# the model writer's round trip over a game's models (tests/tumo_roundtrip.c)
+& $clang -std=c11 @opt @warn "-I$src" (Join-Path $PSScriptRoot 'tests\tumo_roundtrip.c') (Join-Path $src 'tumo.c') (Join-Path $src 'ufile.c') -o (Join-Path $out 'tumo_roundtrip.exe')
+if ($LASTEXITCODE) { throw 'tumo_roundtrip.exe failed' }
+# the model import (tests/model_import.c)
+& $clang -std=c11 @opt @warn "-I$src" ('-I' + (Join-Path $opusSrc 'include')) (Join-Path $PSScriptRoot 'tests\model_import.c') @mods $opusLib -o (Join-Path $out 'model_import.exe')
+if ($LASTEXITCODE) { throw 'model_import.exe failed' }
 $plug = Join-Path $root 'unity\Assets\Plugins\x86_64'
 if (Test-Path (Join-Path $root 'unity\Assets')) {
 	New-Item -ItemType Directory -Force $plug | Out-Null

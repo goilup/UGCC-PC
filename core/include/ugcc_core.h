@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define UGCC_API_VERSION 12
+#define UGCC_API_VERSION 13
 
 /* -------------------------------------------------------------------------
  * general
@@ -46,7 +46,7 @@ enum {
 	UGCC_STRUCT_PLAY_STATE, UGCC_STRUCT_RESULT, UGCC_STRUCT_GAME_INFO, UGCC_STRUCT_SONG,
 	UGCC_STRUCT_AUDIO_INFO, UGCC_STRUCT_IMAGE_INFO, UGCC_STRUCT_STAGE_INFO, UGCC_STRUCT_MODEL_INFO,
 	UGCC_STRUCT_STAGE_ITEM, UGCC_STRUCT_STAGE_ENV, UGCC_STRUCT_SPAWNER, UGCC_STRUCT_BUILD_OPTIONS,
-	UGCC_STRUCT_BUILD_RESULT, UGCC_STRUCT_ISSUE, UGCC_STRUCT_EXPORT_RESULT, UGCC_STRUCT_EXPORT_FILE, UGCC_STRUCT_COUNT
+	UGCC_STRUCT_BUILD_RESULT, UGCC_STRUCT_ISSUE, UGCC_STRUCT_EXPORT_RESULT, UGCC_STRUCT_EXPORT_FILE, UGCC_STRUCT_MODEL_REPORT, UGCC_STRUCT_COUNT
 };
 UGCC_API int32_t     ugcc_struct_size(int32_t which);
 
@@ -457,7 +457,8 @@ UGCC_API int32_t    ugcc_stage_model_data(const UgccStage* s, int32_t model, flo
 /* The objects to draw at t, in the game's order; returns the count (<= max). */
 UGCC_API int32_t    ugcc_stage_eval(UgccStage* s, int32_t t_ms, UgccStageItem* out, int32_t max);
 UGCC_API void       ugcc_stage_env(const UgccStage* s, int32_t t_ms, UgccStageEnv* out);
-/* A model of the game by its name (model/<name>.tumo, the stage editor's library):
+/* A model of the game by its name (model/<name>.tumo, the stage editor's library), or a .tumo by its path
+ * (g may then be NULL):
  * its counts and bounds; then its vertices and index lists (any may be NULL). 1 if it read. */
 UGCC_API int32_t    ugcc_game_model_info(const UgccGame* g, const char* name, UgccModelInfo* out);
 UGCC_API int32_t    ugcc_game_model_data(const UgccGame* g, const char* name, float* verts, int32_t* tris, int32_t* lines, int32_t* edges);
@@ -480,6 +481,8 @@ typedef struct {
 	int32_t ok;              /* built (warnings allowed) */
 	int32_t errors, warnings;
 	int32_t issues;          /* ugcc_project_issue's count */
+	int32_t game_limits;     /* the real games' limits the project breaks (0: they would take it; project.h pj_game_limit) */
+	int32_t reserved;
 	char    folder[1024];    /* the song folder written (UTF-8), "" when none */
 } UgccBuildResult;
 
@@ -510,7 +513,7 @@ typedef struct {
 	char    root[1100];      /* the folder the files are under (UTF-8) */
 } UgccExportResult;
 
-enum { UGCC_EXPORT_CHART = 0, UGCC_EXPORT_SIDECAR, UGCC_EXPORT_CLIP, UGCC_EXPORT_MUSIC, UGCC_EXPORT_JACKET, UGCC_EXPORT_HIT_TRACK };
+enum { UGCC_EXPORT_CHART = 0, UGCC_EXPORT_SIDECAR, UGCC_EXPORT_CLIP, UGCC_EXPORT_MUSIC, UGCC_EXPORT_JACKET, UGCC_EXPORT_HIT_TRACK, UGCC_EXPORT_MODEL };
 
 typedef struct {
 	char    rel[400];        /* under the result's root, "/" separators (UTF-8) */
@@ -529,6 +532,23 @@ UGCC_API int32_t ugcc_project_export(const char* project, const UgccGame* g, int
 UGCC_API int32_t ugcc_project_export_file(int32_t index, UgccExportFile* out);
 /* Whether the song (by index) can be replaced; why not into why (UTF-8, why_n bytes). */
 UGCC_API int32_t ugcc_game_song_replaceable(const UgccGame* g, int32_t index, char* why, int32_t why_n);
+/* ---- the author's own models (stage.json "models"; mesh.h, tumo.h) ---- */
+
+typedef struct {
+	int32_t ok;
+	int32_t vertices;        /* after welding: one per distinct position */
+	int32_t triangles, segments, edges;
+	int32_t bytes;           /* as the games' .tumo */
+	int32_t game_limits;     /* the real games' limits it breaks (0: they would take it) */
+	int32_t issues;          /* ugcc_project_issue's count: what the checks said */
+	float   bbox_min[3], bbox_max[3];
+	char    error[200];      /* why it did not read (UTF-8) */
+} UgccModelReport;
+
+/* A model file (.obj .gltf .glb .tumo) made into the games' .tumo at dst (NULL: not written):
+ * scaled, a Z-up source turned Y-up, mirrored; checked against the games' limits.  Returns out->ok. */
+UGCC_API int32_t ugcc_model_convert(const char* src, float scale, int32_t z_up, int32_t mirror, const char* dst, UgccModelReport* out);
+
 /* How hard a chart file plays (difficulty.h): out[0..2] the level Wai Wai Party, GC1EX and GC4MAX would
  * list for it as a chart of slot diff (0 EASY .. 3 EXTRA), out[3] its notes a second, out[4] over the
  * densest 5 s.  1 if it read. */

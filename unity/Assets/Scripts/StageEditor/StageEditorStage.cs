@@ -19,7 +19,7 @@ namespace Ugcc
 	public sealed partial class StageEditor
 	{
 		int selObj = -1, selCue = -1;
-		enum CueLane { None, Back, Fx, Particles }
+		enum CueLane { None, Back, Fx, Particles, Way, Fog }
 		CueLane selLane = CueLane.None;
 		// the model library
 		bool libOpen;
@@ -72,7 +72,7 @@ namespace Ugcc
 		void StageToolbar(Rect r)
 		{
 			float x = r.x;
-			if (Button(new Rect(x, r.y, 190 * u, r.height), "+ Object", false, game() != null)) {
+			if (Button(new Rect(x, r.y, 190 * u, r.height), "+ Object")) {
 				OpenLibrary(m => {
 					Changing();
 					StageD.Objects.Add(new StageObject { Model = m, At = Math.Round(cursorBeat), Offset = new double[] { 10, 0, 0 } });
@@ -86,15 +86,16 @@ namespace Ugcc
 			x += 64 * u;
 			for (int i = 0; i < Kits.Length; i++) {
 				int k = i;
-				if (Button(new Rect(x, r.y, 140 * u, r.height), Kits[i], false, game() != null)) OpenLibrary(m => AddKit(k, m));
-				x += 146 * u;
+				if (Button(new Rect(x, r.y, 120 * u, r.height), Kits[i])) OpenLibrary(m => AddKit(k, m));
+				x += 126 * u;
 			}
 			x += 14 * u;
-			if (x + 3 * 196 * u <= r.xMax + 1) {
-				if (Button(new Rect(x, r.y, 190 * u, r.height), "+ Background")) AddCue(CueLane.Back);
-				if (Button(new Rect(x + 196 * u, r.y, 190 * u, r.height), "+ Effect")) AddCue(CueLane.Fx);
-				if (Button(new Rect(x + 392 * u, r.y, 190 * u, r.height), "+ Particles")) AddCue(CueLane.Particles);
-			}
+			string[] cues = { "+ Back", "+ Effect", "+ Particles", "+ Way", "+ Fog" };
+			CueLane[] lanes = { CueLane.Back, CueLane.Fx, CueLane.Particles, CueLane.Way, CueLane.Fog };
+			float cw = Mathf.Min(150 * u, (r.xMax - x - 4 * 6 * u) / 5);
+			if (cw >= 90 * u)
+				for (int i = 0; i < 5; i++)
+					if (Button(new Rect(x + i * (cw + 6 * u), r.y, cw, r.height), cues[i])) AddCue(lanes[i]);
 		}
 
 		/// <summary>The current section's stretch (or 32 beats from the cursor's bar).</summary>
@@ -169,6 +170,20 @@ namespace Ugcc
 				selCue = StageD.Effects.IndexOf(k);
 				break;
 			}
+			case CueLane.Way: {
+				WayKey k = new WayKey { Beat = b, Beats = 0 };
+				StageD.WayKeys.Add(k);
+				StageD.WayKeys.Sort((x, y) => x.Beat.CompareTo(y.Beat));
+				selCue = StageD.WayKeys.IndexOf(k);
+				break;
+			}
+			case CueLane.Fog: {
+				FogKey k = new FogKey { Beat = b, Density = 0.03, Color = StageD.FogColor, Blend = true };
+				StageD.FogKeys.Add(k);
+				StageD.FogKeys.Sort((x, y) => x.Beat.CompareTo(y.Beat));
+				selCue = StageD.FogKeys.IndexOf(k);
+				break;
+			}
 			default: {
 				ParticleCue k = new ParticleCue { Beat = b };
 				StageD.Particles.Add(k);
@@ -196,7 +211,7 @@ namespace Ugcc
 			Ui.Fit(new Rect(x + w * 0.4f, y, w * 0.6f, 30 * u), StageD.Objects.Count + " entries, " + total + " objects in the scene", 16 * u, Theme.PanelLabel, TextAnchor.MiddleRight);
 			y += 38 * u;
 			if (StageD.Objects.Count == 0) {
-				Ui.Fit(new Rect(x, y, w, 60 * u), game() == null ? "Open the game data first: the scenery is the game's own models." : "None yet: + Object, or a kit (it asks for a model).", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
+				Ui.Fit(new Rect(x, y, w, 60 * u), "None yet: + Object, or a kit (it asks for a model: one of the game's, or one of your own).", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
 				return;
 			}
 			Rect view = new Rect(r.x + 6 * u, y, r.width - 12 * u, r.yMax - y - 10 * u);
@@ -258,6 +273,8 @@ namespace Ugcc
 			else if (selLane == CueLane.Back && selCue >= 0 && selCue < StageD.Background.Count) BackPanel(StageD.Background[selCue], x, y, w);
 			else if (selLane == CueLane.Fx && selCue >= 0 && selCue < StageD.Effects.Count) FxPanel(StageD.Effects[selCue], x, y, w);
 			else if (selLane == CueLane.Particles && selCue >= 0 && selCue < StageD.Particles.Count) ParticlePanel(StageD.Particles[selCue], x, y, w);
+			else if (selLane == CueLane.Way && selCue >= 0 && selCue < StageD.WayKeys.Count) WayPanel(StageD.WayKeys[selCue], x, y, w);
+			else if (selLane == CueLane.Fog && selCue >= 0 && selCue < StageD.FogKeys.Count) FogPanel(StageD.FogKeys[selCue], x, y, w);
 			else StageOverview(x, y, w, r);
 		}
 
@@ -483,6 +500,51 @@ namespace Ugcc
 			if (Button(new Rect(x, y, 160 * u, rh), "Delete")) { Changing(); StageD.Particles.Remove(k); selCue = -1; StageChanged(); }
 		}
 
+		/// <summary>A way key: how far ahead the way is drawn from its beat on -- 0 hides it, the games' "where does it go?"
+		/// gimmick (55 of Wai Wai Party's way keys).</summary>
+		void WayPanel(WayKey k, float x, float y, float w)
+		{
+			float rh = 36 * u, gap = 6 * u;
+			double v;
+			Ui.Text(new Rect(x, y, w, 30 * u), "The way ahead", 22 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
+			y += 40 * u;
+			if (Num(new Rect(x, y, w, rh), "Beat", "wkb", k.Beat, 1, -1000, 100000, out v)) { Changing(); k.Beat = v; StageD.WayKeys.Sort((a, b) => a.Beat.CompareTo(b.Beat)); selCue = StageD.WayKeys.IndexOf(k); StageChanged(); }
+			y += rh + gap;
+			if (Num(new Rect(x, y, w, rh), "Beats ahead", "wkn", k.Beats, 1, 0, 32, out v)) { Changing(); k.Beats = v; StageChanged(); }
+			y += rh + gap;
+			double[] presets = { 0, 1, 2, 4, 8, 16 };
+			string[] names = { "Hidden", "1", "2", "4", "8 (usual)", "16" };
+			float bw = (w - 5 * gap) / 6;
+			for (int i = 0; i < presets.Length; i++)
+				if (Button(new Rect(x + i * (bw + gap), y, bw, rh), names[i], Math.Abs(k.Beats - presets[i]) < 1e-6)) { Changing(); k.Beats = presets[i]; StageChanged(); }
+			y += rh + gap;
+			Ui.Fit(new Rect(x, y, w, 60 * u), "From this beat on, the way is drawn this many beats ahead of the rider until the next key: 0 hides the path, so the notes come out of nowhere.", 15 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
+			y += 70 * u;
+			if (Button(new Rect(x, y, 160 * u, rh), "Delete")) { Changing(); StageD.WayKeys.Remove(k); selCue = -1; StageChanged(); }
+		}
+
+		/// <summary>A fog key: the fog from its beat on (Wai Wai Party's fog track; the arcade keeps the stage's fog).</summary>
+		void FogPanel(FogKey k, float x, float y, float w)
+		{
+			float rh = 36 * u, gap = 6 * u;
+			double v;
+			Ui.Text(new Rect(x, y, w, 30 * u), "Fog", 22 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
+			y += 40 * u;
+			if (Num(new Rect(x, y, w, rh), "Beat", "fkb", k.Beat, 1, -1000, 100000, out v)) { Changing(); k.Beat = v; StageD.FogKeys.Sort((a, b) => a.Beat.CompareTo(b.Beat)); selCue = StageD.FogKeys.IndexOf(k); StageChanged(); }
+			y += rh + gap;
+			if (Toggle(new Rect(x, y, w * 0.5f - gap, rh), k.On ? "Fog on" : "Fog off", k.On)) { Changing(); k.On = !k.On; StageChanged(); }
+			if (Toggle(new Rect(x + w * 0.5f, y, w * 0.5f, rh), "Fade into the next", k.Blend)) { Changing(); k.Blend = !k.Blend; StageChanged(); }
+			y += rh + gap;
+			if (Num(new Rect(x, y, w, rh), "Density", "fkd", k.Density, 0.005, 0, 1, out v)) { Changing(); k.Density = v; StageChanged(); }
+			y += rh + gap;
+			string c = ColorField(new Rect(x, y, w, rh), "Colour", "fkc", k.Color);
+			if (c != k.Color) { Changing(); k.Color = c; StageChanged(); }
+			y += rh + gap;
+			Ui.Fit(new Rect(x, y, w, 60 * u), "The fog from this beat on (0.01 is the games' usual; 0.05 is thick). Fade into the next: it changes gradually to the next key's fog.", 15 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
+			y += 70 * u;
+			if (Button(new Rect(x, y, 160 * u, rh), "Delete")) { Changing(); StageD.FogKeys.Remove(k); selCue = -1; StageChanged(); }
+		}
+
 		void StageOverview(float x, float y, float w, Rect r)
 		{
 			float rh = 36 * u, gap = 6 * u;
@@ -532,10 +594,12 @@ namespace Ugcc
 
 		// ---- the timeline's lanes ---------------------------------------------------------------------------
 
-		float ObjLaneY { get { return tlRect.y + tlRect.height * 0.5f; } }
-		float BackLaneY { get { return tlRect.y + tlRect.height * 0.66f; } }
-		float FxLaneY { get { return tlRect.y + tlRect.height * 0.78f; } }
-		float PtLaneY { get { return tlRect.y + tlRect.height * 0.9f; } }
+		float ObjLaneY { get { return tlRect.y + tlRect.height * 0.42f; } }
+		float BackLaneY { get { return tlRect.y + tlRect.height * 0.53f; } }
+		float FxLaneY { get { return tlRect.y + tlRect.height * 0.64f; } }
+		float PtLaneY { get { return tlRect.y + tlRect.height * 0.75f; } }
+		float WayLaneY { get { return tlRect.y + tlRect.height * 0.86f; } }
+		float FogLaneY { get { return tlRect.y + tlRect.height * 0.96f; } }
 
 		void StageTimeline(Rect r)
 		{
@@ -545,9 +609,9 @@ namespace Ugcc
 			StageLaneMouse(Ev.current);
 			Timeline(r, viewStart, viewBeats, false);
 			float lh = 18 * u;
-			string[] names = { "OBJECTS", "BACKGROUND", "EFFECTS", "PARTICLES" };
-			float[] ys = { ObjLaneY, BackLaneY, FxLaneY, PtLaneY };
-			for (int i = 0; i < 4; i++) Ui.Text(new Rect(r.x + 6 * u, ys[i] - lh * 0.5f - 13 * u, 160 * u, 12 * u), names[i], 10 * u, Theme.A(Color.white, 0.5f), TextAnchor.MiddleLeft, true);
+			string[] names = { "OBJECTS", "BACKGROUND", "EFFECTS", "PARTICLES", "WAY", "FOG" };
+			float[] ys = { ObjLaneY, BackLaneY, FxLaneY, PtLaneY, WayLaneY, FogLaneY };
+			for (int i = 0; i < 6; i++) Ui.Text(new Rect(r.x + 6 * u, ys[i] - lh * 0.5f - 13 * u, 160 * u, 12 * u), names[i], 10 * u, Theme.A(Color.white, 0.5f), TextAnchor.MiddleLeft, true);
 			// objects: a bar from its beat to its last, the selected one bright
 			for (int i = 0; i < StageD.Objects.Count; i++) {
 				StageObject o = StageD.Objects[i];
@@ -570,6 +634,8 @@ namespace Ugcc
 			}
 			for (int i = 0; i < StageD.Effects.Count; i++) CueMark(StageD.Effects[i].Beat, FxLaneY, StageD.Effects[i].Effect, selLane == CueLane.Fx && selCue == i, new Color(1f, 0.7f, 0.3f));
 			for (int i = 0; i < StageD.Particles.Count; i++) CueMark(StageD.Particles[i].Beat, PtLaneY, StageD.Particles[i].Mode == "off" ? "off" : "* " + StageD.Particles[i].Sprite, selLane == CueLane.Particles && selCue == i, new Color(0.7f, 1f, 0.8f));
+			for (int i = 0; i < StageD.WayKeys.Count; i++) CueMark(StageD.WayKeys[i].Beat, WayLaneY, StageD.WayKeys[i].Beats <= 0 ? "hidden" : StageProject.Fmt(StageD.WayKeys[i].Beats) + " beats", selLane == CueLane.Way && selCue == i, new Color(0.4f, 0.95f, 1f));
+			for (int i = 0; i < StageD.FogKeys.Count; i++) CueMark(StageD.FogKeys[i].Beat, FogLaneY, StageD.FogKeys[i].On ? StageD.FogKeys[i].Density.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + (StageD.FogKeys[i].Blend ? " >" : "") : "off", selLane == CueLane.Fog && selCue == i, new Color(0.8f, 0.8f, 0.95f));
 		}
 
 		void CueMark(double beat, float y, string label, bool sel, Color col)
@@ -594,6 +660,8 @@ namespace Ugcc
 			} else if (Mathf.Abs(m.y - BackLaneY) < lh * 0.6f) PickCue(StageD.Background.ConvertAll(k => k.Beat), CueLane.Back, dx, e.button == 1);
 			else if (Mathf.Abs(m.y - FxLaneY) < lh * 0.6f) PickCue(StageD.Effects.ConvertAll(k => k.Beat), CueLane.Fx, dx, e.button == 1);
 			else if (Mathf.Abs(m.y - PtLaneY) < lh * 0.6f) PickCue(StageD.Particles.ConvertAll(k => k.Beat), CueLane.Particles, dx, e.button == 1);
+			else if (Mathf.Abs(m.y - WayLaneY) < lh * 0.6f) PickCue(StageD.WayKeys.ConvertAll(k => k.Beat), CueLane.Way, dx, e.button == 1);
+			else if (Mathf.Abs(m.y - FogLaneY) < lh * 0.6f) PickCue(StageD.FogKeys.ConvertAll(k => k.Beat), CueLane.Fog, dx, e.button == 1);
 			else return;
 			GUIUtility.keyboardControl = 0;
 			e.Use();
@@ -609,6 +677,8 @@ namespace Ugcc
 				Changing();
 				if (lane == CueLane.Back) StageD.Background.RemoveAt(best);
 				else if (lane == CueLane.Fx) StageD.Effects.RemoveAt(best);
+				else if (lane == CueLane.Way) StageD.WayKeys.RemoveAt(best);
+				else if (lane == CueLane.Fog) StageD.FogKeys.RemoveAt(best);
 				else StageD.Particles.RemoveAt(best);
 				selCue = -1;
 				StageChanged();
@@ -624,8 +694,8 @@ namespace Ugcc
 		void OpenLibrary(Action<string> done)
 		{
 			Game g = game();
-			if (g == null) { Say("Open the game data first: the scenery is the game's own models.", true); return; }
-			if (libNames == null) libNames = g.ModelNames();
+			if (libNames == null && g != null) libNames = g.ModelNames();
+			if (libNames == null) libOwn = true;                  // no game data: only the author's own models
 			libDone = done;
 			libOpen = true;
 			libPick = null;
@@ -637,9 +707,12 @@ namespace Ugcc
 			Rect r = new Rect(area.x + area.width * 0.12f, area.y + 20 * u, area.width * 0.76f, area.height - 40 * u);
 			Panel(r);
 			float x = r.x + 20 * u, y = r.y + 16 * u, w = r.width - 40 * u;
-			Ui.Text(new Rect(x, y, w, 34 * u), "The game's models", 26 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
-			Ui.Fit(new Rect(x + w * 0.4f, y, w * 0.6f, 34 * u), (libNames != null ? libNames.Length : 0) + " in your game data. A stage names them; nothing is copied.", 16 * u, Theme.PanelLabel, TextAnchor.MiddleRight);
-			y += 44 * u;
+			if (Tab(new Rect(x, y, 300 * u, 42 * u), "THE GAME'S MODELS", !libOwn) && libNames != null) { libOwn = false; libPick = null; }
+			if (Tab(new Rect(x + 310 * u, y, 300 * u, 42 * u), "YOUR OWN (" + StageD.Models.Count + ")", libOwn)) { libOwn = true; libPick = null; }
+			if (Button(new Rect(x + w - 280 * u, y, 280 * u, 42 * u), "Import a model...")) ImportModel();
+			y += 56 * u;
+			if (libOwn || libNames == null) { OwnLibrary(r, x, y, w); return; }
+			Ui.Fit(new Rect(x + w * 0.58f, y, w * 0.42f, 40 * u), libNames.Length + " in your game data. A stage names them; nothing is copied.", 16 * u, Theme.PanelLabel, TextAnchor.MiddleRight);
 			libFilter = Field(new Rect(x, y, w * 0.55f, 40 * u), libFilter, "libfilter");
 			y += 52 * u;
 			Rect listR = new Rect(x, y, w * 0.55f, r.yMax - y - 70 * u);

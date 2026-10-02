@@ -110,6 +110,18 @@ namespace Ugcc
 			Label(new Rect(x + 268 * u, y, 36 * u, rh), "to", true);
 			if (Number(new Rect(x + 304 * u, y, 180 * u, rh), "pvto", pt, 4, -1000, 100000, "0.##", out nv)) { Changing(); p.PreviewTo = nv; if (double.IsNaN(p.PreviewFrom)) p.PreviewFrom = Math.Max(0, nv - 32); Changed(); }
 			if (Button(new Rect(x + w - 150 * u, y, 150 * u, rh), "From cursor")) { Changing(); p.PreviewFrom = Math.Floor(cursorBeat); p.PreviewTo = p.PreviewFrom + 32; Changed(); }
+			y += rh + 22 * u;
+
+			// what it is made for: the real games' limits hold, or UGCC only
+			Ui.Text(new Rect(x, y, w, 34 * u), "Made for", 22 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
+			y += 42 * u;
+			if (Button(new Rect(x, y, 220 * u, rh), "The games too", !p.UgccOnly) && p.UgccOnly) { Changing(); p.UgccOnly = false; Changed(); }
+			if (Button(new Rect(x + 230 * u, y, 220 * u, rh), "UGCC only", p.UgccOnly) && !p.UgccOnly) { Changing(); p.UgccOnly = true; Changed(); }
+			y += rh + 8 * u;
+			string verdict = report == null ? "" : p.UgccOnly
+				? (report.GameLimits > 0 ? "Past the real games' limits (see the checks): it plays in UGCC only." : "Bigger models and scenes are allowed; for now it would fit the real games too.")
+				: (report.GameLimits > 0 ? "Past the real games' limits: fix the errors, or make it UGCC only." : "Within the real games' limits (Wai Wai Party and the arcade).");
+			Ui.Fit(new Rect(x, y, w, 30 * u), verdict, 17 * u, report != null && report.GameLimits > 0 && !p.UgccOnly ? Theme.Error : Theme.PanelLabel, TextAnchor.MiddleLeft);
 		}
 
 		static string DiffName(int d) { return new[] { "EASY", "NORMAL", "HARD", "EXTRA" }[d]; }
