@@ -583,6 +583,16 @@ UgccGame* ugcc_game_open(const char* folder)
 	return g;
 }
 
+UgccGame* ugcc_game_open_none(void)
+{
+	UgccGame* g;
+	g_err[0] = '\0';
+	g = (UgccGame*)calloc(1, sizeof *g);
+	if (!g) { set_err("game", "out of memory"); return NULL; }
+	gamedir_open_none(&g->d);
+	return g;
+}
+
 void ugcc_game_close(UgccGame* g)
 {
 	if (!g) return;

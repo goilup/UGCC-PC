@@ -603,6 +603,7 @@ namespace Ugcc
 				Fill(new Rect(0, topH * (0.58f + 0.11f * i), W, (1f + 0.8f * i) * u), Theme.A(Theme.TopBarLines, 0.45f + 0.18f * i));
 			if (!string.IsNullOrEmpty(pill))
 				Text(new Rect(24 * u, 0, W - 48 * u, topH * 0.58f), pill, (Tall ? 22f : 17f) * u, Theme.TopBarText, TextAnchor.MiddleLeft, true);
+			Text(new Rect(24 * u, 0, W - 48 * u, topH * 0.58f), BuildInfo.Short, (Tall ? 18f : 14f) * u, Theme.A(Theme.TopBarText, 0.7f), TextAnchor.MiddleRight);   // which build (bug reports)
 			// the dark band, wiping in from the right
 			float by = topH + 2 * u, bh = (Tall ? 70f : 60f) * u, band = Motion.Band(k);
 			if (band > 0.002f) {
@@ -627,6 +628,7 @@ namespace Ugcc
 		static float HeaderGc3(string title, string pill, float u, float k, int tune)
 		{
 			float W = Screen.width, y = 44 * u, h = 72 * u, band = Motion.Band(k);
+			Text(new Rect(0, 8 * u, W - 30 * u, 28 * u), BuildInfo.Short, 16 * u, Theme.A(Theme.HeaderText, 0.6f), TextAnchor.MiddleRight);   // which build (bug reports)
 			// the band wipes in from the left
 			using (Layer(1f, new Vector2(-(1f - band) * W, 0f))) {
 				HGrad(new Rect(0, y, W * 0.62f, h), Theme.HeaderLeft, Theme.HeaderMiddle);

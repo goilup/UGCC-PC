@@ -211,7 +211,7 @@ namespace Ugcc
 			Ui.Fit(new Rect(x + w * 0.4f, y, w * 0.6f, 30 * u), StageD.Objects.Count + " entries, " + total + " objects in the scene", 16 * u, Theme.PanelLabel, TextAnchor.MiddleRight);
 			y += 38 * u;
 			if (StageD.Objects.Count == 0) {
-				Ui.Fit(new Rect(x, y, w, 60 * u), "None yet: + Object, or a kit (it asks for a model: one of the game's, or one of your own).", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
+				Ui.Fit(new Rect(x, y, w, 60 * u), "None yet: + Object, or a kit (it asks for a model: one of the game's, one of your own, or one of UGCC's shapes).", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
 				return;
 			}
 			Rect view = new Rect(r.x + 6 * u, y, r.width - 12 * u, r.yMax - y - 10 * u);
@@ -694,7 +694,7 @@ namespace Ugcc
 		void OpenLibrary(Action<string> done)
 		{
 			Game g = game();
-			if (libNames == null && g != null) libNames = g.ModelNames();
+			if (libNames == null && g != null && g.HasData) libNames = g.ModelNames();
 			if (libNames == null) libOwn = true;                  // no game data: only the author's own models
 			libDone = done;
 			libOpen = true;

@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define UGCC_API_VERSION 13
+#define UGCC_API_VERSION 14
 
 /* -------------------------------------------------------------------------
  * general
@@ -266,7 +266,8 @@ UGCC_API void    ugcc_play_end(void);
 
 typedef struct UgccGame UgccGame;
 
-enum { UGCC_GAME_NONE = 0, UGCC_GAME_ARCADE = 1, UGCC_GAME_WWP = 2 };
+/* UGCC_GAME_UGCC: no game's data, only custom songs (ugcc_game_open_none) */
+enum { UGCC_GAME_NONE = 0, UGCC_GAME_ARCADE = 1, UGCC_GAME_WWP = 2, UGCC_GAME_UGCC = 3 };
 
 typedef struct {
 	int32_t kind;            /* UGCC_GAME_* */
@@ -317,6 +318,10 @@ enum {
 
 /* `folder` in UTF-8.  NULL on failure (ugcc_last_error says why). */
 UGCC_API UgccGame*   ugcc_game_open(const char* folder);
+/* No game's data at all: an empty song list for ugcc_game_add_songs to fill,
+ * UGCC's default rules, no data roots (ugcc_game_find finds nothing).  Never NULL
+ * but for want of memory. */
+UGCC_API UgccGame*   ugcc_game_open_none(void);
 UGCC_API void        ugcc_game_close(UgccGame* g);
 UGCC_API void        ugcc_game_info(const UgccGame* g, UgccGameInfo* out);
 /* Custom songs (the stage editor's, docs/stage-project.md): each folder under

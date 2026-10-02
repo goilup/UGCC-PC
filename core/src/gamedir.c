@@ -806,6 +806,13 @@ const char* gamedir_open(const char* folder, GameDir* g)
 	return why;
 }
 
+void gamedir_open_none(GameDir* g)
+{
+	memset(g, 0, sizeof *g);
+	g->kind = GD_UGCC;
+	rules_defaults(&g->rules);
+}
+
 void gamedir_close(GameDir* g)
 {
 	u32 i;

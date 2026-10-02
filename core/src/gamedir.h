@@ -23,7 +23,7 @@
 #include "porttypes.h"
 #include "rules.h"
 
-enum { GD_NONE = 0, GD_ARCADE = 1, GD_WWP = 2 };
+enum { GD_NONE = 0, GD_ARCADE = 1, GD_WWP = 2, GD_UGCC = 3 };    /* GD_UGCC: no game's data (gamedir_open_none) */
 
 /* chart slots: style * 4 + difficulty (EASY NORMAL HARD EXTRA / MASTER);
  * style 0 Standard (the arcade has only this), 1 Active (Wai Wai Party) */
@@ -75,6 +75,9 @@ typedef struct {
 
 /* Detect and read.  NULL on success, else a reason; `g` is then empty. */
 const char* gamedir_open(const char* folder, GameDir* g);
+/* No game's data: no roots, no songs (gamedir_add_custom adds UGCC's), the
+ * default rules (rules_defaults). */
+void        gamedir_open_none(GameDir* g);
 void        gamedir_close(GameDir* g);
 
 /* UGCC-PC's custom songs (stagebuild.h builds them): each folder under

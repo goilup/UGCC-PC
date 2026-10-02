@@ -96,13 +96,34 @@ namespace Ugcc
 			}
 		}
 
+		/// <summary>One of UGCC's own shapes (UgccShapes) into the project, as a model of the author's; its name, or null.</summary>
+		string AddShape(string shape)
+		{
+			OwnModel had = StageD.Own(shape);
+			if (had != null && had.File == "models/" + shape + ".obj") { libOwn = true; libPick = shape; return shape; }
+			try {
+				string tmp = Path.Combine(DataDir, "shapes", shape + ".obj");
+				Directory.CreateDirectory(Path.GetDirectoryName(tmp));
+				File.WriteAllText(tmp, UgccShapes.Obj(shape));
+				return ImportModelFile(tmp);
+			} catch (Exception e) {
+				Say("Could not add the " + shape + ": " + e.Message, true);
+				return null;
+			}
+		}
+
 		/// <summary>The library's own side: the list, the picked one turning with its numbers, options and checks.</summary>
 		void OwnLibrary(Rect r, float x, float y, float w)
 		{
-			Rect listR = new Rect(x, y, w * 0.4f, r.yMax - y - 70 * u);
+			Rect listR = new Rect(x, y, w * 0.4f, r.yMax - y - 70 * u - 120 * u);
 			float rh = 34 * u;
 			if (StageD.Models.Count == 0)
-				Ui.Text(new Rect(listR.x, listR.y, listR.width, 160 * u), "None yet. Import a model: an .obj, a glTF (.gltf, .glb) or a .tumo. It goes into the project's models folder, and the stage carries it.", 18 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
+				Ui.Text(new Rect(listR.x, listR.y, listR.width, 160 * u), "None yet. Import a model: an .obj, a glTF (.gltf, .glb) or a .tumo, or add one of UGCC's shapes below. It goes into the project's models folder, and the stage carries it.", 18 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
+			// UGCC's shapes: a stage without any game data or 3D files of one's own
+			float sy = listR.yMax + 10 * u, bw = (listR.width - 3 * 8 * u) / 4f;
+			Ui.Fit(new Rect(listR.x, sy, listR.width, 26 * u), "UGCC'S SHAPES", 15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft, true);
+			for (int i = 0; i < UgccShapes.Names.Length; i++)
+				if (Button(new Rect(listR.x + (i % 4) * (bw + 8 * u), sy + 30 * u + (i / 4) * 42 * u, bw, 36 * u), UgccShapes.Names[i].ToUpperInvariant())) AddShape(UgccShapes.Names[i]);
 			libScroll = GUI.BeginScrollView(listR, libScroll, new Rect(0, 0, listR.width - 20 * u, StageD.Models.Count * rh), GUIStyle.none, GUI.skin.verticalScrollbar);
 			for (int i = 0; i < StageD.Models.Count; i++) {
 				OwnModel m = StageD.Models[i];

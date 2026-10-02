@@ -29,11 +29,13 @@ namespace Ugcc
 			}
 		}
 
-		/// <summary>Whose levels the suggestion speaks in: the open game's (an arcade list past level 10 is GC4MAX's).</summary>
+		/// <summary>Whose levels the suggestion speaks in: the open game's (an arcade list past level 10 is GC4MAX's;
+		/// no game's data: GC4MAX's, the latest arcade's).</summary>
 		int SuggestScale()
 		{
 			Game g = game();
 			if (g == null || g.Info.Kind == GameKind.WaiWaiParty) return 0;
+			if (!g.HasData) return 2;
 			if (scaleFor != g) {
 				scaleFor = g;
 				scaleOf = 1;

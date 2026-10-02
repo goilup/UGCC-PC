@@ -481,6 +481,7 @@ namespace Ugcc
 			Ui.VGrad(new Rect(0, 0, W, h), Theme.TopBarTop, Theme.TopBarBottom);
 			Ui.Fill(new Rect(0, h - 2 * u, W, 2 * u), Theme.TopBarLines);
 			Ui.Text(new Rect(20 * u, 0, 400 * u, h), "STAGE EDITOR", 30 * u, Theme.TopBarText, TextAnchor.MiddleLeft, true);
+			Ui.Text(new Rect(20 * u, h - 20 * u, 240 * u, 18 * u), BuildInfo.Short, 13 * u, Theme.A(Theme.TopBarText, 0.6f), TextAnchor.MiddleLeft);   // which build (bug reports)
 			float x = 260 * u;
 			if (p != null) {
 				Ui.Fit(new Rect(x, 0, 300 * u, h), p.Name + (dirty ? "  *" : ""), 22 * u, Theme.TopBarText, TextAnchor.MiddleLeft);
@@ -515,7 +516,7 @@ namespace Ugcc
 			double age = Time.realtimeSinceStartupAsDouble - statusAt;
 			string legend = page == Page.Chart ? ChartLegend() : page == Page.Song ? "Space play / stop    T tap the beat    Ctrl+S save    Ctrl+Z undo"
 			              : page == Page.Course ? "Click a segment or a shot to change it; drag a segment's end or a shot's start    right click: delete a shot    Space play    F5 playtest"
-			              : page == Page.Stage ? "+ Object or a kit asks for one of the game's models    click a lane's mark to change it, right click to delete    Space play    F5 playtest"
+			              : page == Page.Stage ? "+ Object or a kit asks for a model: the game's, your own or one of UGCC's shapes    click a lane's mark to change it, right click to delete    Space play    F5 playtest"
 			              : page == Page.Export ? "Pick the game and the song to replace, then Export    the files are checked first: nothing is written on an error" : "";
 			if (age < 12 && status.Length > 0) Ui.Fit(new Rect(16 * u, r.y, W * 0.62f, h), status, 19 * u, statusBad ? Theme.Error : Theme.HelpText, TextAnchor.MiddleLeft, true);
 			else Ui.Fit(new Rect(16 * u, r.y, W * 0.62f, h), legend, 17 * u, Theme.HelpTextDim, TextAnchor.MiddleLeft);

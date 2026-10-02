@@ -397,14 +397,20 @@ namespace Ugcc
 				page = Page.Stage;
 				Game g = game();
 				if (g == null) { tLog("no game: the stage steps are skipped"); tStep = 24; break; }
-				string[] names = g.ModelNames();
 				List<string> small = new List<string>();
-				foreach (string m in names) {
-					ModelInfo mi;
-					if (small.Count < 3 && g.ModelInfo(m, out mi) && mi.VertexCount >= 8 && mi.VertexCount <= 400 && mi.TriIndexCount > 0) small.Add(m);
-					if (small.Count == 3) break;
+				if (!g.HasData) {
+					// no game data: UGCC's own shapes, taken in as the author's models
+					foreach (string s in new[] { "pillar", "ring", "star" }) { string n = AddShape(s); if (n != null) small.Add(n); }
+					tLog("no game data: UGCC's shapes for the kits: " + string.Join(", ", small.ToArray()) + "; " + StageD.Models.Count + " models of the project's own");
+				} else {
+					string[] names = g.ModelNames();
+					foreach (string m in names) {
+						ModelInfo mi;
+						if (small.Count < 3 && g.ModelInfo(m, out mi) && mi.VertexCount >= 8 && mi.VertexCount <= 400 && mi.TriIndexCount > 0) small.Add(m);
+						if (small.Count == 3) break;
+					}
+					tLog(names.Length + " models in the game; " + small.Count + " small ones picked for the kits");
 				}
-				tLog(names.Length + " models in the game; " + small.Count + " small ones picked for the kits");
 				if (small.Count < 3) { tStep = 24; break; }
 				cursorBeat = 0;
 				AddKit(0, small[0]);
@@ -442,7 +448,7 @@ namespace Ugcc
 				Next(0.8);
 				break;
 			case 22:
-				tShot("e16_library.png");
+				if (!tShotDone) { tShot("e16_library.png"); tShotDone = true; tAt += 0.2; break; }   // the library shot, then on
 				libOpen = false;
 				Save();
 				tLog("stage.json written: " + System.IO.File.Exists(System.IO.Path.Combine(p.Folder, "stage.json")));
@@ -689,7 +695,7 @@ namespace Ugcc
 				                   exInstall != null ? exInstall.Warnings : -1, File.Exists(ini) ? Path.GetFileName(exInstall.Folder) + "/song.ini written, " + Directory.GetFiles(exInstall.Folder).Length + " files" : "NO song.ini"));
 				Game g = game();
 				if (g != null && File.Exists(ini)) {
-					using (Game again = Game.Open(g.Root, Path.GetDirectoryName(exInstall.Folder))) {
+					using (Game again = g.HasData ? Game.Open(g.Root, Path.GetDirectoryName(exInstall.Folder)) : Game.OpenNone(Path.GetDirectoryName(exInstall.Folder))) {
 						Song c = Array.Find(again.Songs, x => x.IsCustom && x.CustomDir.TrimEnd('/', '\\').EndsWith(p.Name, StringComparison.OrdinalIgnoreCase));
 						tLog("the game lists it: " + (c != null ? "\"" + c.Title + "\" under CUSTOM, " + (c.Info.HasChart(2) ? "HARD " + c.Info.Level(2) : "no HARD") : "NO"));
 					}

@@ -123,7 +123,7 @@ namespace Ugcc.Core
 
 	public static class GameKind
 	{
-		public const int None = 0, Arcade = 1, WaiWaiParty = 2;
+		public const int None = 0, Arcade = 1, WaiWaiParty = 2, Ugcc = 3;    // Ugcc: no game's data, UGCC's own songs only (Game.OpenNone)
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
@@ -356,6 +356,7 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_play_end();
 
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_open(byte[] utf8Folder);
+		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_open_none();
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_game_close(IntPtr g);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_game_info(IntPtr g, out GameInfo info);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_add_songs(IntPtr g, byte[] utf8Folder);
@@ -400,7 +401,7 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_model_info(IntPtr g, byte[] utf8Name, out ModelInfo info);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_model_data(IntPtr g, byte[] utf8Name, [Out] float[] verts, [Out] int[] tris, [Out] int[] lines, [Out] int[] edges);
 
-		public const int ApiVersion = 13;
+		public const int ApiVersion = 14;
 
 		public static string LastError { get { return Utf8(ugcc_last_error()); } }
 
@@ -590,15 +591,35 @@ namespace Ugcc.Core
 		{
 			IntPtr p = Native.ugcc_game_open(Native.Utf8Z(folder));
 			if (p == IntPtr.Zero) throw new InvalidOperationException(Native.LastError);
+			return WithSongs(p, songFolders);
+		}
+
+		/// <summary>No game's data: only the custom songs of `songFolders` (UGCC's own and the player's),
+		/// under UGCC's default rules.</summary>
+		public static Game OpenNone(params string[] songFolders)
+		{
+			IntPtr p = Native.ugcc_game_open_none();
+			if (p == IntPtr.Zero) throw new InvalidOperationException(Native.LastError);
+			return WithSongs(p, songFolders);
+		}
+
+		static Game WithSongs(IntPtr p, string[] songFolders)
+		{
 			if (songFolders != null)
 				foreach (string f in songFolders)
 					if (!string.IsNullOrEmpty(f)) Native.ugcc_game_add_songs(p, Native.Utf8Z(f));
 			return new Game(p);
 		}
 
+		/// <summary>A real game's data is open (false: UGCC's own songs only, Game.OpenNone).</summary>
+		public bool HasData { get { return Info.Kind != GameKind.Ugcc; } }
+
 		public string KindName
 		{
-			get { return Info.Kind == GameKind.Arcade ? "GROOVE COASTER (arcade)" : Info.Kind == GameKind.WaiWaiParty ? "Groove Coaster Wai Wai Party" : "?"; }
+			get {
+				return Info.Kind == GameKind.Arcade ? "GROOVE COASTER (arcade)" : Info.Kind == GameKind.WaiWaiParty ? "Groove Coaster Wai Wai Party" :
+				       Info.Kind == GameKind.Ugcc ? "No game data (UGCC's songs)" : "?";
+			}
 		}
 
 		/// <summary>A file of the game by its path under a data root, or "".</summary>

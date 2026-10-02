@@ -157,6 +157,12 @@ chart's camera.
   verdict: within the real games' limits, or past them (a stage with it is
   then UGCC only). Its scale, *Z up* and *Mirror* are set there; *Use it*
   places it like any model.
+- **UGCC's shapes** (under the YOUR OWN list): CUBE, PILLAR, RING, SPHERE,
+  STAR, PYRAMID, FRAME -- simple models of UGCC's own, sized for the kits,
+  added to the project as an `.obj` like an imported model. With **no game
+  data** open (the game playing UGCC's own songs only) the library has no game
+  side: a stage is made of these and the author's own models, and the playtest
+  uses UGCC's hit sounds, hit effects and particle sprites.
 - **Kits** place a pattern of the model you pick over the cursor's section:
   PILLARS either side on every other beat, RINGS round the course, a FLOOR
   under it, ARCHES over it, FLOATERS bobbing by, STARS scattered in the sky.

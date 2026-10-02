@@ -20,8 +20,15 @@ content from a folder you point it at, reading the files as they are:
   game, its update and the DLC packs (each a romfs), which are read as one
   game. Songs with both chart sets offer Standard and Active (F2).
 
-Nothing is copied or converted. Choose the folder on the first start, or pass
-`-game "C:/path/to/GC1EX"` on the command line.
+Nothing is copied or converted. Choose the folder in Options -> Gameplay ->
+Game folder, or pass `-game "C:/path/to/GC1EX"` on the command line.
+
+**No game data** is needed to start: with no folder chosen (or `-nodata`) the
+game plays UGCC's own songs and the ones made in the stage editor (the
+`Songs` folders: beside the game and in its data), with UGCC's own hit
+sounds, hit effects and stage particles; the stage editor builds and
+playtests them, and offers UGCC's own shapes (cube, pillar, ring ...) as models.
+A release ships the example song, First Stage.
 
 ## Playing
 
@@ -140,11 +147,15 @@ The Linux player: build the core on Linux (or WSL) first, then
 `-executeMethod Ugcc.EditorTools.BuildTools.BuildLinux` (**UGCC > Build Linux
 (x64)**) -> `unity/Builds/Linux/UGCC-PC.x86_64`.
 
-A release zip (the player only, never any game data):
+A release zip (the player and UGCC's example song, never any game data),
+numbered from `VERSION` -- see [docs/releasing.md](docs/releasing.md):
 
 ```
-powershell -File tools/package.ps1 [-Version 0.1.0]   # -> dist/UGCC-PC-win64-<version>.zip
+powershell -File tools/package.ps1 [-AllowDirty]   # -> dist/UGCC-PC-<version>-win64.zip
 ```
+
+Every build carries its version, commit and day (the title screen's bottom
+left, every menu's top, the first line of `Player.log`).
 
 ## Checks
 

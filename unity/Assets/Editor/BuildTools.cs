@@ -55,9 +55,50 @@ namespace Ugcc.EditorTools
 				target = target,
 				options = BuildOptions.None
 			};
+			// the version goes in the stamp, not PlayerSettings (setting those re-saves ProjectSettings.asset)
+			string version = ReadVersion();
 			BuildReport r = BuildPipeline.BuildPlayer(o);
-			Debug.Log("UGCC build: " + r.summary.result + ", " + r.summary.totalErrors + " error(s), " + exe);
+			if (r.summary.result == BuildResult.Succeeded) Stamp(exe, version);
+			Debug.Log("UGCC build: " + r.summary.result + ", " + r.summary.totalErrors + " error(s), " + exe + ", v" + version);
 			if (Application.isBatchMode && r.summary.result != BuildResult.Succeeded) EditorApplication.Exit(1);
+		}
+
+		static string RepoRoot { get { return Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..")); } }
+
+		/// <summary>VERSION at the repository's root (docs/releasing.md), "0.0.0" when it is not there.</summary>
+		static string ReadVersion()
+		{
+			string p = Path.Combine(RepoRoot, "VERSION");
+			return File.Exists(p) ? File.ReadAllText(p).Trim() : "0.0.0";
+		}
+
+		/// <summary>Which build this is, beside the player's data (StreamingAssets/build.txt, read by
+		/// BuildInfo.cs): the version, the commit, whether the tree had changes, the day.</summary>
+		static void Stamp(string exe, string version)
+		{
+			string commit = Git("rev-parse --short HEAD").Trim(), changes = Git("status --porcelain").Trim();
+			string dir = Path.Combine(Path.GetDirectoryName(exe), Path.GetFileNameWithoutExtension(exe) + "_Data", "StreamingAssets");
+			Directory.CreateDirectory(dir);
+			File.WriteAllText(Path.Combine(dir, "build.txt"),
+				"version=" + version + "\ncommit=" + commit + "\ndirty=" + (changes.Length > 0 ? "1" : "0") +
+				"\nbuilt=" + System.DateTime.Now.ToString("yyyy-MM-dd") + "\n");
+			Debug.Log("UGCC build: stamped v" + version + " (" + (commit.Length > 0 ? commit : "no git") + (changes.Length > 0 ? " + changes" : "") + ")");
+		}
+
+		static string Git(string args)
+		{
+			try {
+				System.Diagnostics.ProcessStartInfo si = new System.Diagnostics.ProcessStartInfo("git", "-C \"" + RepoRoot + "\" " + args) {
+					UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
+				};
+				using (System.Diagnostics.Process p = System.Diagnostics.Process.Start(si)) {
+					string s = p.StandardOutput.ReadToEnd();
+					p.WaitForExit();
+					return p.ExitCode == 0 ? s : "";
+				}
+			} catch (System.Exception) {
+				return "";
+			}
 		}
 
 		[MenuItem("UGCC/Create Boot Scene")]

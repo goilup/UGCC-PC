@@ -136,6 +136,8 @@ namespace Ugcc
 				Ui.Fill(new Rect(area.x, by + bh + 2 * u, area.width, 2 * u), Theme.A(Theme.HeaderLines, 0.75f));
 				Ui.Shadowed(new Rect(area.x + 28 * u, by, area.width - 56 * u, bh), Title, 44 * u, Theme.HeaderText, TextAnchor.MiddleLeft, false, false, 2f * u);
 			}
+			// which build (bug reports): across from the title
+			Ui.Text(new Rect(area.x + 28 * u, by, area.width - 56 * u, bh), BuildInfo.Full, 15 * u, Theme.A(Theme.HeaderText, 0.6f), Ui.Gc4 ? TextAnchor.MiddleLeft : TextAnchor.MiddleRight);
 			float x = area.x + 30 * u, w = area.width - 60 * u, y = by + bh + 20 * u;
 			if (Tabs != null && Tabs.Length > 1) {
 				float tw = w / Tabs.Length;

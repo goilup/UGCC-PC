@@ -103,7 +103,53 @@ namespace Ugcc
 					Debug.LogWarning("particles: " + path + ": " + e.Message);
 				}
 			}
-			return null;
+			return OwnSheet();                                     // no game's sheet (no game data): UGCC's
+		}
+
+		/// <summary>UGCC's own sprites where the game's sheet has its lists (the same places, so the same
+		/// uv): a soft dot, a four-point star, a ring, a streak, an eight-point sparkle; white, each of the
+		/// four frames a little smaller.</summary>
+		static Texture2D OwnSheet()
+		{
+			const int S = 512;
+			Color32[] px = new Color32[S * S];
+			for (int res = 0; res < RectX.Length; res++)
+				for (int f = 0; f < 4; f++) {
+					int w = RectW[res], h = RectH[res];
+					float size = 1f - 0.12f * f;
+					for (int y = 0; y < h; y++)
+						for (int x = 0; x < w; x++) {
+							float dx = ((x + 0.5f) / w * 2f - 1f) / size, dy = ((y + 0.5f) / h * 2f - 1f) / size;
+							byte a = (byte)(Mathf.Clamp01(OwnShape(res, dx, dy)) * 255f);
+							px[(S - 1 - (RectY[res] + y)) * S + RectX[res][f] + x] = new Color32(255, 255, 255, a);
+						}
+				}
+			Texture2D t = new Texture2D(S, S, TextureFormat.RGBA32, true) { name = "UGCC particles", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear };
+			t.SetPixels32(px);
+			t.Apply(true, true);
+			return t;
+		}
+
+		/// <summary>0 below e0, 1 above e1, smooth between (GLSL's smoothstep).</summary>
+		static float Edge(float e0, float e1, float x) { float t = Mathf.Clamp01((x - e0) / (e1 - e0)); return t * t * (3f - 2f * t); }
+
+		/// <summary>A sprite's opacity at (x, y) in -1..1.</summary>
+		static float OwnShape(int res, float x, float y)
+		{
+			float r = Mathf.Sqrt(x * x + y * y);
+			switch (res) {
+			case 0: return 1f - Edge(0.2f, 1f, r);
+			case 1: {
+				float arms = 1f - Edge(0f, 1f, Mathf.Min(Mathf.Abs(x), Mathf.Abs(y)) * 6f);
+				return arms * (1f - Edge(0.5f, 1f, r)) + 1f - Edge(0f, 0.35f, r);
+			}
+			case 2: return 1f - Edge(0f, 0.25f, Mathf.Abs(r - 0.65f));
+			case 3: return (1f - Edge(0.15f, 0.6f, Mathf.Abs(x))) * (1f - Edge(0.5f, 1f, Mathf.Abs(y)));
+			default: {
+				float spike = Mathf.Pow(Mathf.Abs(Mathf.Cos(Mathf.Atan2(y, x) * 4f)), 8f);
+				return 1f - Edge(0f, 1f, r / (0.35f + 0.65f * spike));
+			}
+			}
 		}
 
 		// ---- the spawns, in time order ----------------------------------------------------------

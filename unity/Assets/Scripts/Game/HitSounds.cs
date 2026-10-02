@@ -92,6 +92,7 @@ namespace Ugcc
 				if (trackClip != null) { track.clip = trackClip; track.volume = volume; parts.Add("the hit track"); }
 			}
 			if (mode == Mode.Pack && pack == null) mode = Mode.Skin;          // the pack is gone: UGCC's own
+			if (mode == Mode.Game && game != null && !game.HasData) mode = Mode.Skin;   // no game's data: no game sounds, UGCC's own
 			if (mode == Mode.Skin || mode == Mode.Pack) {
 				int rate = AudioSettings.outputSampleRate > 0 ? AudioSettings.outputSampleRate : 48000;
 				SoundPack p = mode == Mode.Pack ? pack : null;

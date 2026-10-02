@@ -135,6 +135,7 @@ namespace Ugcc
 		void Awake()
 		{
 			Application.runInBackground = true;
+			Debug.Log("[ugcc] " + BuildInfo.Full + ", unity " + Application.unityVersion + ", " + SystemInfo.operatingSystem);   // Player.log's first line: which build
 			st = Settings.Load();
 			Skin.Use(st.skin);                              // the look: the skin's colours, pictures, fonts and sounds
 			rec = Records.Load();
@@ -142,6 +143,7 @@ namespace Ugcc
 			for (int i = 0; i < args.Length; i++) {
 				string a = args[i], next = i + 1 < args.Length ? args[i + 1] : "";
 				if (a == "-game") st.gameFolder = next;
+				else if (a == "-nodata") st.gameFolder = "";            // no game's data: UGCC's own songs only
 				else if (a == "-autotest") { autotest = true; persist = false; }
 				else if (a == "-editortest") { editorTest = next; persist = false; }
 				else if (a == "-editormusic") editorTestMusic = next;
@@ -241,6 +243,8 @@ namespace Ugcc
 				state = State.Folder;
 			} else if (!string.IsNullOrEmpty(st.gameFolder)) {
 				OpenGame(st.gameFolder);
+			} else {
+				OpenNoData();                                  // no game folder chosen: UGCC's own songs
 			}
 			if (string.IsNullOrEmpty(folderText)) folderText = st.gameFolder ?? "";
 			st.fullscreen = Screen.fullScreen;
@@ -254,7 +258,7 @@ namespace Ugcc
 				atShots = editorTest;
 				Directory.CreateDirectory(atShots);
 				AudioListener.volume = 0f;
-				Log("UGCC-PC stage editor test " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + (game != null ? ", " + game.KindName + " at " + game.Root : ", no game"));
+				Log(BuildInfo.Full + " stage editor test " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + (game == null ? ", no game" : game.HasData ? ", " + game.KindName + " at " + game.Root : ", no game data"));
 				editor.TestArcade = editorTestArcade;
 				editor.TestBegin(editorTest, editorTestMusic, Log, Shot, AutotestEnd);
 				SetState(State.Editor);
@@ -301,9 +305,9 @@ namespace Ugcc
 		/// <summary>The game's folder read again where the play is (the stage editor installed a custom song).</summary>
 		void ReloadSongs()
 		{
-			if (game == null || string.IsNullOrEmpty(st.gameFolder)) return;
+			if (game == null) return;
 			try {
-				Game g = Game.Open(st.gameFolder, SongRoots);
+				Game g = game.HasData ? Game.Open(st.gameFolder, SongRoots) : Game.OpenNone(SongRoots);
 				game.Dispose();
 				game = g;
 				sel = Mathf.Clamp(sel, 0, Math.Max(0, game.Songs.Length - 1));
@@ -315,18 +319,31 @@ namespace Ugcc
 
 		bool OpenGame(string folder)
 		{
+			string f = folder.Trim().Trim('"');
+			return UseGame(() => Game.Open(f, SongRoots), f);
+		}
+
+		/// <summary>No game's data: UGCC's own songs and the player's (SongRoots) only.</summary>
+		bool OpenNoData()
+		{
+			return UseGame(() => Game.OpenNone(SongRoots), "");
+		}
+
+		bool UseGame(Func<Game> open, string folder)
+		{
 			try {
-				Game g = Game.Open(folder.Trim().Trim('"'), SongRoots);
+				Game g = open();
 				if (game != null) game.Dispose();
 				game = g;
 				folderError = "";
-				st.gameFolder = folder.Trim().Trim('"');
+				st.gameFolder = folder;
 				sel = Mathf.Clamp(st.lastSong, 0, Math.Max(0, game.Songs.Length - 1));
 				diff = Mathf.Clamp(st.lastDifficulty, 0, 3);
 				style = Mathf.Clamp(st.lastStyle, 0, 1);
 				FixDifficulty(1);
 				Jackets.Reset(game.Info.Kind);
 				if (game.Songs.Length > 0) GoSelect();
+				else if (!game.HasData) SetState(State.Title);            // nothing to play yet: the stage editor makes songs
 				else { state = State.Folder; folderError = "No playable songs in " + game.Root; }
 				SaveSettings();
 				return true;
@@ -489,8 +506,8 @@ namespace Ugcc
 		string HitSoundsLabel()
 		{
 			if (st.hitSounds == 3) return SoundPack.Find(st.soundPack) != null ? "Pack: " + st.soundPack : "Skin (pack " + st.soundPack + " not found)";
-			if (st.hitSounds == 1) return "Skin";
-			if (st.hitSounds == 2) return game != null && game.Info.Kind != GameKind.WaiWaiParty ? "Off (hit track only)" : "Off";
+			if (st.hitSounds == 1 || (st.hitSounds == 0 && game != null && !game.HasData)) return "Skin";     // no game's sounds: the skin's
+			if (st.hitSounds == 2) return game != null && game.Info.Kind == GameKind.Arcade ? "Off (hit track only)" : "Off";
 			List<ArcadeSets.Set> sets = ArcadeSets.Of(game);
 			if (sets.Count > 0) return sets[Mathf.Clamp(st.seSet, 0, sets.Count - 1)].Name;
 			return st.seSet >= 1 && st.seSet <= HitSounds.SetNames.Length ? HitSounds.SetNames[st.seSet - 1] : "Song default";
@@ -567,7 +584,7 @@ namespace Ugcc
 					ApplyFrameRate();
 				}));
 				m.Items.Add(MenuRow.Toggle("3D stage", () => st.showStage, v => st.showStage = v));
-				m.Items.Add(MenuRow.Choice("Hit effects", () => st.hitEffects == 0 ? "Game" : st.hitEffects == 1 ? "Skin" : "Off",
+				m.Items.Add(MenuRow.Choice("Hit effects", () => st.hitEffects == 0 ? (game != null && !game.HasData ? "Skin" : "Game") : st.hitEffects == 1 ? "Skin" : "Off",
 					d => st.hitEffects = (st.hitEffects + d + 3) % 3));
 				m.Items.Add(MenuRow.Choice("Effect skin", FxSkinLabel, d => {
 					int n = game != null ? Math.Max(1, game.Info.FxSkinCount) : 1;
@@ -589,7 +606,7 @@ namespace Ugcc
 					nameText = rec.playerName == "PLAYER" ? "" : rec.playerName;
 					options.Overlay = NameOverlay();
 				} });
-				m.Items.Add(new MenuRow { Label = "Game folder", Value = () => st.gameFolder, Activate = () => {
+				m.Items.Add(new MenuRow { Label = "Game folder", Value = () => string.IsNullOrEmpty(st.gameFolder) ? "None (UGCC's songs only)" : st.gameFolder, Activate = () => {
 					optionsOpen = false;
 					if (play != null) StopPlay(false);
 					folderText = st.gameFolder;
@@ -864,7 +881,7 @@ namespace Ugcc
 				string fxSource = "";
 				double fxT0 = Time.realtimeSinceStartupAsDouble;
 				if (st.hitEffects != 2)
-					fxArt = FxArt.Build(game, st.fxSkin > 0 && st.fxSkin < game.Info.FxSkinCount ? st.fxSkin : s.Info.FxSkin, st.hitEffects == 0, out fxSource);
+					fxArt = FxArt.Build(game, st.fxSkin > 0 && st.fxSkin < game.Info.FxSkinCount ? st.fxSkin : s.Info.FxSkin, st.hitEffects == 0 && game.HasData, out fxSource);
 				fxBuildMs = (Time.realtimeSinceStartupAsDouble - fxT0) * 1000.0;
 				try {
 					play = new PlaySession(game, s, slot, auto, music, input, st, gameObject, fromSeconds);
@@ -1064,7 +1081,12 @@ namespace Ugcc
 			y += 80 * u;
 			if (!string.IsNullOrEmpty(folderError))
 				Ui.Text(new Rect(x, y, w, 40 * u), folderError, 24 * u, Theme.Error, TextAnchor.MiddleLeft, true);
-			if (game != null && MenuButton(new Rect(x, H - 150 * u, 300 * u, 54 * u), "Back to song select", u)) GoSelect();
+			y += 70 * u;
+			// or none at all: UGCC's own songs and the ones made in the stage editor
+			Ui.Fit(new Rect(x, y, w, 34 * u), "No game data? Play UGCC's own songs and the ones you make in the stage editor.", 24 * u, Ui.Ink, TextAnchor.MiddleLeft);
+			y += 44 * u;
+			if (MenuButton(new Rect(x, y, 420 * u, 54 * u), "Play without game data", u)) OpenNoData();
+			if (game != null && game.Songs.Length > 0 && MenuButton(new Rect(x, H - 150 * u, 300 * u, 54 * u), "Back to song select", u)) GoSelect();
 		}
 
 		/// <summary>A button in the menus' look (a tab, lit under the mouse); true when clicked.</summary>
@@ -1110,8 +1132,11 @@ namespace Ugcc
 			Ui.Text(new Rect(0, cy + 90 * u, W, 50 * u), "UNTITLED  GROOVE  COASTER  CLONE", 30 * u, Theme.TitleSubtitle, TextAnchor.MiddleCenter, true);
 			float blink = 0.55f + 0.45f * Mathf.Sin(t * 4f);
 			Prompts.Draw(new Rect(0, H * 0.78f, W, 60 * u), "PRESS  [Enter|Menu]", 40 * u, Theme.A(Theme.TitlePress, blink), TextAnchor.MiddleCenter, true);
-			string data = game != null ? game.KindName + "   ·   " + game.Songs.Length + " songs   ·   " + game.Root : "No game data picked yet";
+			string data = game == null ? "No game data picked yet" :
+			              !game.HasData ? "No game data   ·   " + game.Songs.Length + (game.Songs.Length == 1 ? " song" : " songs") + " of UGCC's and yours" :
+			              game.KindName + "   ·   " + game.Songs.Length + " songs   ·   " + game.Root;
 			Ui.Text(new Rect(0, H - 80 * u, W, 34 * u), data, 20 * u, Theme.TextDim, TextAnchor.MiddleCenter);
+			Ui.Text(new Rect(20 * u, H - 40 * u, W - 40 * u, 30 * u), BuildInfo.Full, 18 * u, Theme.TextDim, TextAnchor.MiddleLeft);   // which build (bug reports)
 			// the stage editor: its own way in
 			Rect ed = new Rect(W * 0.5f - 170 * u, H * 0.86f, 340 * u, 54 * u);
 			bool overEd = ed.Contains(UnityEngine.Event.current.mousePosition);
@@ -1216,11 +1241,11 @@ namespace Ugcc
 			AudioListener.volume = 0f;
 			if (string.IsNullOrEmpty(atShots)) atShots = Path.Combine(Application.persistentDataPath, "autotest");
 			Directory.CreateDirectory(atShots);
-			Log("UGCC-PC autotest " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  unity " + Application.unityVersion);
+			Log(BuildInfo.Full + " autotest " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  unity " + Application.unityVersion);
 			Log(string.Format("audio: {0} Hz, buffer {1}, device latency {2:F1} ms", AudioSettings.outputSampleRate,
 				AudioSettings.GetConfiguration().dspBufferSize, SongClock.DeviceLatency() * 1000.0));
 			if (game == null) { Log("no game: " + folderError); AutotestEnd(); return; }
-			Log(game.KindName + " at " + game.Root + ": " + game.Songs.Length + " songs");
+			Log(game.HasData ? game.KindName + " at " + game.Root + ": " + game.Songs.Length + " songs" : "no game data: " + game.Songs.Length + " songs of UGCC's and the player's");
 			int idx = 0;
 			for (int i = 0; i < game.Songs.Length; i++) if (game.Songs[i].Short == atSong) idx = i;
 			sel = idx;
