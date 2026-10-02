@@ -88,6 +88,14 @@ based on GC4 or GC3) and any pictures and sounds to replace. Options ->
 Display -> "Make a new skin from this one" gives one to start from; see
 [docs/skins.md](docs/skins.md).
 
+**Custom songs**: a stage project -- a folder of JSON files with the notes in
+beats, the course as turns and climbs, the camera, the colours -- is built by
+`build/ugcc_build.exe` into the games' own chart format and listed under
+CUSTOM beside the game folder's songs, playing under that game's rules; see
+[docs/stage-project.md](docs/stage-project.md) and the example in
+`examples/`. The stage editor that will make these projects is planned in
+[docs/chart-editor.md](docs/chart-editor.md).
+
 Options -> Audio -> "Calibrate the judge offset" plays a click at 120 BPM through
 the same clock and input path as a song; tap a hit button on each click and
 the mean of the taps becomes the judge offset.

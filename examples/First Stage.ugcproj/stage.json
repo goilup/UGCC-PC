@@ -1,0 +1,10 @@
+// Background (top-left, top-right, bottom-left, bottom-right), fog and the way's colours.
+{
+	"background": [
+		{ "beat": 0, "colors": ["#050510", "#050510", "#102040", "#102040"] },
+		{ "beat": 32, "colors": ["#200830", "#200830", "#401060", "#401060"], "pulse": true },
+		{ "beat": 64, "colors": ["#050510", "#050510", "#102040", "#102040"] }
+	],
+	"fog": { "on": true, "density": 0.01, "color": "#000000" },
+	"way": { "beats": 8, "ahead": "#00ffff", "passed": "#ffffff" }
+}

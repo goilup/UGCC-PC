@@ -36,8 +36,11 @@ enum {
 	GD_TEXT_CHART_STEM = 16,    /* + slot */
 	GD_TEXT_HIT_TRACK = 24,     /* + slot: the arcade's hit-sound track (<bgm>[suffix]_SHOT.wav), "" in Wai Wai Party */
 	GD_TEXT_START_PATH = 32,    /* the title card shown as a play starts (<short>_start.dds, <asset>_start.bntx) */
-	GD_TEXT_COUNT = 33
+	GD_TEXT_CUSTOM_DIR = 33,    /* a custom song's folder (gamedir_add_custom), "" for the game's own */
+	GD_TEXT_COUNT = 34
 };
+
+#define GD_GENRE_CUSTOM 99          /* a custom song's genre unless its song.ini names one */
 
 typedef struct {
 	u32   id;
@@ -73,6 +76,21 @@ typedef struct {
 /* Detect and read.  NULL on success, else a reason; `g` is then empty. */
 const char* gamedir_open(const char* folder, GameDir* g);
 void        gamedir_close(GameDir* g);
+
+/* UGCC-PC's custom songs (stagebuild.h builds them): each folder under
+ * `folder` with a song.ini joins the list after the game's own songs --
+ *
+ *   [Song]
+ *   Title = ...   Artist = ...   Sort = ...   Genre = 99   Bpm = 128   Duration = 0:47
+ *   Music = music.wav            (anything media.h plays)
+ *   Jacket = jacket.png          (optional)
+ *   PreviewStart = 15000         PreviewEnd = 30000  (ms)
+ *   CameraScale = 1.000   SeSet = 1   FxSkin = 0
+ *   Easy = 2   Normal = 5   Hard = 7   Extra = 11   (levels; the charts are easy.dat ...)
+ *
+ * -- and plays under the game's rules.  A folder without its music or any
+ * chart counts as skipped.  Returns how many were added. */
+u32 gamedir_add_custom(GameDir* g, const char* folder);
 
 /* `rel` (a path under a data root, "/" separators) in the first root that has
  * it, in lookup priority; into out (n bytes).  False if none has it. */

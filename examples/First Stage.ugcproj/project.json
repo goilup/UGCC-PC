@@ -1,0 +1,15 @@
+// The example stage project (docs/stage-project.md).  Build it with
+//   build\ugcc_build.exe "examples\First Stage.ugcproj"
+// after making its music: python tools\make_test_song.py "examples\First Stage.ugcproj"
+{
+	"format": "ugcproj 1",
+	"title": "First Stage",
+	"artist": "UGCC-PC",
+	"sort": "FIRST STAGE",
+	"music": "audio/song.wav",
+	"jacket": "art/jacket.png",
+	"offset": 0,
+	"bpm": 128,
+	"preview": { "from": 32, "to": 64 },
+	"levels": { "easy": 2, "hard": 7 }
+}

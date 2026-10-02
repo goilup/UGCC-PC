@@ -44,6 +44,11 @@
 /unity/Assets/Plugins/x86_64/libugcc_core.so.meta
 # skins written from the editor (Options -> Display -> write the built-in skin out)
 /unity/Skins/
+# custom songs built into the editor's Songs folder (build/ugcc_build.exe -o unity/Songs)
+/unity/Songs/
+# the example projects' music and jacket: made by tools/make_test_song.py
+/examples/*/audio/
+/examples/*/art/
 
 # python
 __pycache__/

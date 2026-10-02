@@ -1,7 +1,8 @@
 # The stage editor: research and design
 
-Status: design, 2026-10-01, branch `chart-editor`. Nothing here is built yet.
-This is the plan to agree on before building it.
+Status: branch `chart-editor`, 2026-10-01. Steps E0 (the writer) and E1
+(the project format and the build) are built (section 13); the rest is the
+plan.
 
 A "stage" in Groove Coaster is the whole thing a song plays as: the notes,
 the course the avatar rides, the camera, the 3D scenery, the colours and
@@ -319,7 +320,7 @@ keeps a **project folder** in plain JSON and builds the game files from it.
 My Song.ugcproj/
   project.json     title, artist, genre, BPM map, offset, preview, levels,
                    targets, effect skin, sound set
-  audio/song.ogg   the author's music (any format UGCC decodes)
+  audio/song.wav   the author's music (WAV for now: what UGCC decodes)
   charts/hard.json notes, in beats
   course.json      the rail, as segments
   camera.json      shots
@@ -327,8 +328,10 @@ My Song.ugcproj/
   art/jacket.png   jacket and title card
 ```
 
-Everything is in **beats** (bar:beat:tick on a 1/24 grid, triplets
-included); the build turns beats into ms through the BPM map. A note is
+Everything is in **beats** (beat numbers in the files; the editor shows
+bar:beat:tick on a 1/24 grid, triplets included); the build turns beats
+into ms through the BPM map. The format as built in E1:
+[stage-project.md](stage-project.md). A note is
 `{beat, type, dir?, length?, adlib?, flyin?}`, where `dir` is the screen
 direction the author chose for a slide (0, 45, ... 315). Sections 0 to 9,
 the partner lane, the defaults and the chain numbers are all generated.
@@ -413,7 +416,9 @@ nothing forces the order.
   makes its arrow ambiguous (pointing into the screen) or when a later
   change moves it.
 - Checks: notes and course behind the camera or inside the near plane;
-  notes outside the 1:1 square in their last 0.75 s (the reference crop);
+  notes outside the 1:1 square at their own time (the reference crop: the
+  shipped charts keep 99.95 % of notes inside it then, but only 85 % over
+  the 0.75 s before, so earlier is the games' style, not a mistake);
   the picture flipping when elevation crosses straight down.
 
 ### 11.5 Stage (scenery)
@@ -471,9 +476,10 @@ nothing forces the order.
 | camera key at t = 0 | every shipped chart | error |
 | no note starts inside a HOLD / DUAL HOLD / BEAT / SLIDE HOLD | shipped charts | warning |
 | no two-hand note during a one-hand hold | judging | warning |
+| no note within 1/8 beat after a sustain ends | shipped charts (none of 403) | warning |
 | hold crossing a tempo change | game vs UGCC disagree | warning |
 | slide arrow ambiguous or moved by a camera edit | judging | warning |
-| notes behind the camera / in the near plane / out of the 1:1 crop late | camera | warning |
+| notes behind the camera / in the near plane / out of the 1:1 crop at their time | camera | warning |
 | model names exist in the target game, <= 31 bytes; DLC-only noted | game | error / note |
 | scene budgets (section 5) | shipped envelope | warning / error at the ceiling |
 | keys sorted; scale (0,0,0) means unscaled | game | error / note |
@@ -506,6 +512,18 @@ tag), and every tag 3 block states its size as 4 n + 1 for its 4 + n bytes; one 
 chart's own name ends in `_ext` (`SW_marianne_hard_ext`), so a file is a sidecar only
 when its chart is beside it. Our gzip is one fixed-code block, about 130 % of the
 shipped size; a dynamic-code block would close that if it ever matters.
+
+**E1 is done** ([stage-project.md](stage-project.md)): the project format
+(`core/src/project.c`, JSON read by `json.c`), the build (`stagebuild.c`:
+beats to ms, the course from segments, the camera keys, every field from the
+corpus, the checks), `build/ugcc_build.exe`, and custom songs in UGCC-PC
+(`gamedir_add_custom`: `Songs` folders listed under CUSTOM, PNG / JPEG
+jackets). The example project builds with no warnings and autoplays PERFECT
+in the game. Slide solving reproduces all 510,969 shipped arrows of the three
+games within 0.031 degree (`build/slide_solve.exe`). Corrections it made to
+this plan: the view check holds a note at its own time only (above), and a
+new check, no note within 1/8 beat after a sustain ends, comes from the
+corpus too.
 
 ## 14. Open questions
 

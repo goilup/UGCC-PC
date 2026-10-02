@@ -1,0 +1,16 @@
+// The course from the music's start: segments in beats, at 7 units a beat.
+// turn: degrees to the right as the rider sees it (negative: left); climb: degrees up.
+{
+	"speed": 7,
+	"segments": [
+		{ "beats": 16 },
+		{ "beats": 8, "turn": 90 },
+		{ "beats": 8 },
+		{ "beats": 4, "climb": 25 },
+		{ "beats": 4, "climb": -25 },
+		{ "beats": 8, "turn": -60 },
+		{ "beats": 8, "turn": 60 },
+		{ "beats": 16, "turn": -360, "climb": 10 },
+		{ "beats": 8, "climb": -10 }
+	]
+}

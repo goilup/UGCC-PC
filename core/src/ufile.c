@@ -200,6 +200,64 @@ u8* u_read_all(const char* path, size_t* size, size_t max)
 	return p;
 }
 
+bool u_write_all(const char* path, const void* data, size_t n)
+{
+	char tmp[1100];
+	FILE* f;
+	bool ok;
+	if (strlen(path) + 5 > sizeof tmp) return false;
+	strcpy(tmp, path);
+	strcat(tmp, ".tmp");
+	f = u_fopen(tmp, "wb");
+	if (!f) return false;
+	ok = fwrite(data, 1, n, f) == n;
+	ok = fclose(f) == 0 && ok;
+	if (ok) {
+#ifdef _WIN32
+		wchar_t *wa = widen(tmp), *wb = widen(path);
+		ok = wa && wb && MoveFileExW(wa, wb, MOVEFILE_REPLACE_EXISTING);
+		free(wa);
+		free(wb);
+#else
+		ok = rename(tmp, path) == 0;
+#endif
+	}
+	if (!ok) {
+#ifdef _WIN32
+		wchar_t* w = widen(tmp);
+		if (w) { DeleteFileW(w); free(w); }
+#else
+		remove(tmp);
+#endif
+	}
+	return ok;
+}
+
+bool u_mkdirs(const char* path)
+{
+	char p[1100];
+	size_t i, l = strlen(path);
+	if (l + 1 > sizeof p) return false;
+	strcpy(p, path);
+	for (i = 0; i < l; i++) if (p[i] == '\\') p[i] = '/';
+	while (l > 1 && p[l - 1] == '/') p[--l] = '\0';
+	for (i = 1; i <= l; i++) {
+		if (p[i] != '/' && p[i] != '\0') continue;
+		if (i == 2 && p[1] == ':') continue;                   /* "C:" */
+		p[i] = '\0';
+		if (!u_is_dir(p)) {
+#ifdef _WIN32
+			wchar_t* w = widen(p);
+			if (w) { CreateDirectoryW(w, NULL); free(w); }
+#else
+			mkdir(p, 0777);
+#endif
+		}
+		if (i < l) p[i] = '/';
+	}
+	return u_is_dir(path);
+}
+
 bool u_join(char* dst, size_t n, const char* a, const char* b)
 {
 	size_t la = strlen(a), lb = strlen(b), i;

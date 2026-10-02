@@ -37,11 +37,16 @@ fi
 # ---- the core -------------------------------------------------------------------
 src="$here/src"
 files=""
-for f in chart judge score render_project config input_sides gz ufile src_chart gamedir texdec media stage items rules ugcc_api; do
-	files="$files $src/$f.c"
+mods=""
+for f in chart judge score render_project config input_sides gz ufile src_chart gamedir texdec media stage items rules datfile json project stagebuild; do
+	mods="$mods $src/$f.c"
 done
+files="$mods $src/ugcc_api.c"
 warn="-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-sign-compare"
-$cc -std=c11 $opt -fPIC $warn -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -I"$src" -I"$opus/include" $shared \
+defs="-D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE"
+$cc -std=c11 $opt -fPIC $warn $defs -I"$src" -I"$opus/include" $shared \
 	-o "$out/$lib" $files "$out/libopus.a" -lm
 $cc -std=c11 $opt $warn "$here/tests/core_test.c" -L"$out" -lugcc_core -Wl,-rpath,'$ORIGIN' -o "$out/core_test"
-echo "built $out/$lib, $out/core_test"
+# the stage build (docs/stage-project.md): the modules as sources
+$cc -std=c11 $opt $warn $defs -I"$src" -I"$opus/include" "$here/tools/ugcc_build.c" $mods "$out/libopus.a" -lm -o "$out/ugcc_build"
+echo "built $out/$lib, $out/core_test, $out/ugcc_build"

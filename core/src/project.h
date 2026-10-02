@@ -1,0 +1,158 @@
+/*
+ * project.h -- a stage project (docs/stage-project.md): what the author
+ * edits, in beats, read from its folder of JSON files.  stagebuild.h turns
+ * it into the games' chart files.
+ *
+ *   <name>.ugcproj/project.json      the song: title, music, tempo, levels ...
+ *                  charts/<diff>.json the notes of each difficulty (easy normal hard extra)
+ *                  course.json        the rail, as segments (optional: a straight course)
+ *                  camera.json        the camera keys (optional: the follow camera)
+ *                  stage.json         background, fog, the way's colours (optional)
+ *
+ * Reading never stops at the first problem: every one goes to the issue list
+ * (an error, a warning or a note, with the file and the beat), and what can
+ * be read is read.
+ */
+#ifndef UGCC_PROJECT_H
+#define UGCC_PROJECT_H
+
+#include "porttypes.h"
+
+/* ---- issues ---------------------------------------------------------------------- */
+
+enum { PJ_NOTE = 0, PJ_WARN = 1, PJ_ERROR = 2 };
+
+typedef struct {
+	u8     severity;
+	char   file[48];          /* "charts/hard.json", "camera.json" ... ("" for the project as a whole) */
+	double beat;              /* NAN when the issue has no time */
+	char   text[240];
+} PjIssue;
+
+typedef struct {
+	PjIssue* v;
+	u32      n, cap;
+	u32      errors, warnings;
+} PjIssues;
+
+void pj_issue(PjIssues* is, u8 severity, const char* file, double beat, const char* fmt, ...);
+void pj_issues_free(PjIssues* is);
+
+/* ---- the model ------------------------------------------------------------------------ */
+
+enum { PJ_EASY = 0, PJ_NORMAL, PJ_HARD, PJ_EXTRA, PJ_DIFFS };
+extern const char* const pj_diff_names[PJ_DIFFS];    /* "easy" "normal" "hard" "extra" */
+
+/* note types: the file's type ids */
+enum { PJ_HIT = 1, PJ_SLIDE = 2, PJ_HOLD = 3, PJ_SCRATCH = 4, PJ_BEAT = 5, PJ_MULTI = 6,
+       PJ_CRITICAL = 9, PJ_SLIDE_HOLD = 10, PJ_DUAL_HOLD = 15 };
+
+typedef struct {
+	double beat;
+	u8     type;
+	bool   adlib;
+	float  dir;               /* SLIDE / SLIDE HOLD: the screen direction (0 up, 90 right, clockwise) */
+	bool   dual;              /* a DUAL SLIDE: a second arrow at dir2 */
+	float  dir2;
+	double length;            /* sustained types: beats */
+	u32    hits;              /* MULTI: the presses */
+	float  spacing;           /* MULTI: beats between them */
+	bool   flyin;             /* flies in onto the rail */
+	float  fly_dist, fly_yaw, fly_elev;   /* from where (world units, degrees) */
+	float  fly_end;           /* it lands this many beats before its time */
+	bool   fly_line;          /* the guide line from the arrow head to the rail */
+	float  appear;            /* beats on screen before its time (0 = the default, 8) */
+	bool   has_color;
+	u32    color;             /* 0xRRGGBBAA */
+} PjNote;
+
+typedef struct {
+	bool    present;
+	u32     level;
+	PjNote* notes;
+	u32     n;
+} PjChart;
+
+/* the course: segments from the music's start, or the points as they are */
+typedef struct {
+	double beats;
+	float  turn;              /* degrees to the right as the rider sees it (negative: left) */
+	float  climb;             /* degrees up (negative: down) */
+	float  speed;             /* units per beat; 0 = the course's */
+} PjSegment;
+
+typedef struct { double beat; float x, y, z; } PjPoint;
+
+typedef struct {
+	float      speed;         /* units per beat (the games: 5 to 9, mostly 6 or 7) */
+	float      start[3];
+	float      heading;       /* degrees about +Y; 0 = along +z */
+	float      pitch;         /* degrees up */
+	PjSegment* seg;
+	u32        nseg;
+	PjPoint*   pts;           /* when given, the course is these points */
+	u32        npts;
+} PjCourse;
+
+/* a camera key: the game's own record (camera.md), in beats */
+typedef struct {
+	double beat;
+	u8     place;             /* 0 follow, 1 fixed, 2 hold, 3 tripod, 4 free, 5 free eye, 6 free target */
+	u8     blend;             /* to the next key: 0 cut, 1 the two poses, 2 the parameters */
+	float  dist, yaw, elev;
+	float  off[3];
+	float  roll;
+	bool   ortho;
+	float  target[3], eye[3]; /* the free modes */
+} PjCamKey;
+
+typedef struct {
+	double beat;
+	u32    c[4];              /* 0xRRGGBBAA: the gradient's corners */
+	bool   lerp, pulse;
+} PjBack;
+
+typedef struct {
+	char      folder[1024];
+	char*     title, *artist, *sort, *music, *jacket;
+	u32       genre;
+	double    offset_ms;      /* the music's time of beat 0 */
+	u32       ntempo;
+	double*   tempo_beat;     /* the tempo map: from tempo_beat[i] on, tempo_bpm[i] */
+	u32*      tempo_bpm;
+	bool      has_preview;
+	double    preview[2];     /* beats */
+	double    end_beat;       /* where the stage ends; NAN = the music's end */
+	float     cam_scale;      /* Wai Wai Party's camera distance multiplier (1) */
+	u32       se_set, fx_skin;
+	PjChart   charts[PJ_DIFFS];
+	PjCourse  course;
+	PjCamKey* cam;
+	u32       ncam;
+	PjBack*   back;
+	u32       nback;
+	float     way_beats;      /* how far the way is drawn ahead (beats) */
+	u32       way_ahead, way_passed;   /* its colours */
+	bool      fog;
+	float     fog_density;
+	u32       fog_color;
+	float     particle_spread;
+} Project;
+
+/* Read the project in `folder` (the .ugcproj folder or its project.json).
+ * False when it cannot be read at all (no project.json, not JSON); the
+ * reasons are in `is`.  Free with pj_free in every case. */
+bool pj_load(const char* folder, Project* p, PjIssues* is);
+void pj_free(Project* p);
+
+/* The tempo map: beat <-> the music's time in ms (offset_ms + the beats
+ * integrated over the map; before the first entry, its tempo). */
+double pj_ms_at(const Project* p, double beat);
+double pj_beat_at(const Project* p, double ms);
+/* the tempo in force at a beat */
+u32 pj_bpm_at(const Project* p, double beat);
+
+/* "#rrggbb" / "#rrggbbaa" / "rrggbb" -> 0xRRGGBBAA; false if it is not one. */
+bool pj_parse_color(const char* s, u32* out);
+
+#endif /* UGCC_PROJECT_H */

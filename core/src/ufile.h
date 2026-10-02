@@ -17,6 +17,13 @@ bool  u_is_dir(const char* utf8_path);
  * counted), at most `max` bytes.  NULL on failure. */
 u8*   u_read_all(const char* utf8_path, size_t* size, size_t max);
 
+/* Write `n` bytes as the whole file (replacing it): to <path>.tmp first, then
+ * renamed over it, so a failed write leaves the old file.  False on failure. */
+bool  u_write_all(const char* utf8_path, const void* data, size_t n);
+
+/* Make a folder and any missing folders above it.  True if it exists after. */
+bool  u_mkdirs(const char* utf8_path);
+
 /* dst = a "/" b (either separator accepted in a; the result uses "/").
  * False if it does not fit. */
 bool  u_join(char* dst, size_t n, const char* a, const char* b);

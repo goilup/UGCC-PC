@@ -31,7 +31,17 @@ static int play(UgccChart* c, int diff, int fps, Run* out)
 	if (!ugcc_play_begin(c, diff, 1)) return 0;
 	for (t = -2000.0; t < (double)info.end_ms + 2000.0;) {
 		ugcc_play_update((int32_t)t, NULL);
-		while ((n = ugcc_play_events(ev, 256)) > 0) out->events += n;
+		while ((n = ugcc_play_events(ev, 256)) > 0) {
+			int k;
+			out->events += n;
+			/* a MISS under autoplay (the first run): which note */
+			for (k = 0; k < n && fps == 30; k++)
+				if (ev[k].result == 0 && !ev[k].adlib) {
+					UgccNote nt;
+					if (ugcc_chart_notes(c, ev[k].note, 1, &nt) == 1)
+						printf("    MISS note %d: type %d at %d ms (kind %d)\n", ev[k].note, nt.type, nt.time_ms, ev[k].kind);
+				}
+		}
 		t += fps > 0 ? 1000.0 / fps : (double)rnd(1, 40);
 	}
 	ugcc_play_state(&st);

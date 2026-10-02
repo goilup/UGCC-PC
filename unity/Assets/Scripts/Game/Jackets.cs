@@ -76,9 +76,54 @@ namespace Ugcc
 			}
 		}
 
+		/// <summary>A picture of the player's own (a custom song's jacket): PNG or JPEG.</summary>
+		static bool IsPicture(string path)
+		{
+			string e = System.IO.Path.GetExtension(path).ToLowerInvariant();
+			return e == ".png" || e == ".jpg" || e == ".jpeg";
+		}
+
+		/// <summary>A PNG / JPEG as a texture, cut to its central square when `square`; null if it does not decode.</summary>
+		static Texture2D LoadPicture(string path, bool square)
+		{
+			Texture2D t = new Texture2D(2, 2, TextureFormat.RGBA32, true);
+			if (!t.LoadImage(System.IO.File.ReadAllBytes(path))) { Object.Destroy(t); return null; }
+			if (square && t.width != t.height) {
+				int n = Mathf.Min(t.width, t.height);
+				Texture2D q = new Texture2D(n, n, TextureFormat.RGBA32, true);
+				q.SetPixels(t.GetPixels((t.width - n) / 2, (t.height - n) / 2, n, n));
+				Object.Destroy(t);
+				t = q;
+			}
+			t.wrapMode = TextureWrapMode.Clamp;
+			t.filterMode = FilterMode.Trilinear;
+			t.anisoLevel = 2;
+			t.Apply(true, true);
+			return t;
+		}
+
+		static void Store(string path, Texture2D t)
+		{
+			cache[path] = t;
+			order.AddFirst(path);
+			while (order.Count > Keep) {
+				string old = order.Last.Value;
+				order.RemoveLast();
+				Texture2D o;
+				if (cache.TryGetValue(old, out o)) { Object.Destroy(o); cache.Remove(old); }
+			}
+		}
+
 		static void Decode(string path)
 		{
 			int w, h;
+			if (IsPicture(path)) {
+				// a custom song's jacket: the whole picture is the jacket
+				Texture2D pic = LoadPicture(path, true);
+				if (pic == null) { failed.Add(path); return; }
+				Store(path, pic);
+				return;
+			}
 			byte[] px = ImageDecoder.Load(path, true, out w, out h);
 			if (px == null) { failed.Add(path); return; }
 			int x0 = 0, size = 160;
@@ -92,14 +137,7 @@ namespace Ugcc
 			Texture2D t = new Texture2D(size, size, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, anisoLevel = 2 };
 			t.SetPixelData(sq, 0);                                  // the top level; Apply makes the rest
 			t.Apply(true, true);
-			cache[path] = t;
-			order.AddFirst(path);
-			while (order.Count > Keep) {
-				string old = order.Last.Value;
-				order.RemoveLast();
-				Texture2D o;
-				if (cache.TryGetValue(old, out o)) { Object.Destroy(o); cache.Remove(old); }
-			}
+			Store(path, t);
 		}
 
 		/// <summary>A whole image of the game (e.g. a song's title card) as a texture, or null.</summary>
@@ -108,6 +146,7 @@ namespace Ugcc
 			if (string.IsNullOrEmpty(path)) return null;
 			try {
 				int w, h;
+				if (IsPicture(path)) return LoadPicture(path, false);
 				byte[] px = ImageDecoder.Load(path, true, out w, out h);
 				if (px == null) return null;
 				Texture2D t = new Texture2D(w, h, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear };

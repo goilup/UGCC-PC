@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define UGCC_API_VERSION 8
+#define UGCC_API_VERSION 9
 
 /* -------------------------------------------------------------------------
  * general
@@ -308,13 +308,21 @@ enum {
 	UGCC_TEXT_HIT_TRACK = 24,    /* + slot: the arcade's hit-sound track, played with the music and
 	                                muted after a miss until the next hit; "" when none */
 	UGCC_TEXT_START_PATH = 32,   /* the title card the game shows as a play starts (white on clear, 1024 x 256); "" when none */
-	UGCC_TEXT_COUNT = 33
+	UGCC_TEXT_CUSTOM_DIR = 33,   /* a custom song's folder (ugcc_game_add_songs); "" for the game's own */
+	UGCC_TEXT_COUNT = 34
 };
+
+#define UGCC_GENRE_CUSTOM 99     /* a custom song's genre unless its song.ini names one */
 
 /* `folder` in UTF-8.  NULL on failure (ugcc_last_error says why). */
 UGCC_API UgccGame*   ugcc_game_open(const char* folder);
 UGCC_API void        ugcc_game_close(UgccGame* g);
 UGCC_API void        ugcc_game_info(const UgccGame* g, UgccGameInfo* out);
+/* Custom songs (the stage editor's, docs/stage-project.md): each folder under
+ * `folder` with a song.ini joins the song list after the game's own, and
+ * plays under the game's rules with the game's models.  Returns how many
+ * were added (call it before reading the songs). */
+UGCC_API int32_t     ugcc_game_add_songs(UgccGame* g, const char* folder);
 /* The folder given, and each data root found in it (UTF-8, "/" separators). */
 UGCC_API const char* ugcc_game_root(const UgccGame* g);
 UGCC_API const char* ugcc_game_layer(const UgccGame* g, int32_t index);

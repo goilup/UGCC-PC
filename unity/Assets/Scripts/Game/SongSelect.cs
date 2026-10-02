@@ -111,6 +111,7 @@ namespace Ugcc
 
 		string GenreName(int g)
 		{
+			if (g == SongText.GenreCustom) return "CUSTOM";                // the stage editor's songs
 			string[] n = game.Info.Kind == GameKind.WaiWaiParty ? GenresWwp : ArcadeGenres();
 			return g > 0 && g < n.Length ? n[g] : "OTHER";
 		}
@@ -122,7 +123,7 @@ namespace Ugcc
 		{
 			if (arcadeGenres == null) {
 				int max = 0;
-				foreach (Song s in game.Songs) max = Math.Max(max, s.Info.Genre);
+				foreach (Song s in game.Songs) if (!s.IsCustom) max = Math.Max(max, s.Info.Genre);
 				arcadeGenres = max > 5 ? GenresArcadeLater : GenresArcade;
 			}
 			return arcadeGenres;

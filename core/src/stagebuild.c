@@ -1,0 +1,863 @@
+/*
+ * stagebuild.c -- implements stagebuild.h.
+ *
+ * The values the author never types are the shipped charts' own, counted
+ * over Wai Wai Party's 403 base charts and GC1EX's (docs/stage-project.md
+ * "What the build fills in"): each type's sprite and effect ids and colour,
+ * the tail constants, section 0's way and fog, the timing lists the arcade's
+ * judge reads, one black background key, an empty scene.
+ */
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
+#include "media.h"
+#include "src_chart.h"
+#include "stagebuild.h"
+#include "ufile.h"
+
+#define D2R (3.14159265358979323846 / 180.0)
+#define R2D (180.0 / 3.14159265358979323846)
+#define SB_MAX_COPY (1024u << 20)
+#define SB_WAY_POINTS 4096u           /* the game draws at most this many points of the way */
+
+/* ---- what each type looks like (the corpus mode of every field, by type) ------------------ */
+
+typedef struct { u8 type; s16 s[9]; u32 color; } NoteLook;
+
+static const NoteLook k_looks[] = {
+	{ PJ_HIT,        { 1, 14, 4, -1, -1, -1, -1, 0, -1 },   0xffffffffu },   /* white ring */
+	{ PJ_SLIDE,      { 10, 14, 4, 22, -1, 19, 17, 0, -1 },  0xff26f2ffu },   /* magenta */
+	{ PJ_HOLD,       { 9, 21, 4, 25, -1, 18, 16, 2, -1 },   0xffff00ffu },   /* yellow */
+	{ PJ_SCRATCH,    { 11, 20, 4, 24, -1, 20, 18, 0, -1 },  0x93ff7bffu },   /* green */
+	{ PJ_BEAT,       { 12, 21, 10, 22, -1, 21, 19, 1, -1 }, 0x96ffebffu },   /* cyan */
+	{ PJ_MULTI,      { 1, 17, 19, -1, -1, -1, -1, 0, -1 },  0xffffffffu },   /* GC1EX's */
+	{ PJ_CRITICAL,   { 32, 15, 4, -1, -1, -1, -1, 0, -1 },  0x46a0ffffu },   /* blue */
+	{ PJ_SLIDE_HOLD, { 35, 21, 4, 26, -1, 18, 16, 2, -1 },  0xb450ffffu },   /* purple */
+	{ PJ_DUAL_HOLD,  { 37, 21, 10, 24, -1, 18, 16, 2, -1 }, 0xff9620ffu },   /* orange */
+};
+static const s16 k_fly_hit_s[9] = { 3, 16, 4, 26, -1, -1, -1, 1, -1 };      /* the HIT that flies in: cyan star */
+#define FLY_HIT_COLOR 0x5eecffffu
+
+/* the arcade's timing lists by difficulty (GC1EX's mode): Miss, Unmute, Limit in beats, Mute the gap
+ * to the next note -- its judge's windows (rules.h); Wai Wai Party judges by its own fixed times */
+static const float k_unmute[PJ_DIFFS] = { 0.4f, 0.35f, 0.3f, 0.3f };
+
+static bool sustained(u8 t) { return t == PJ_HOLD || t == PJ_SCRATCH || t == PJ_BEAT || t == PJ_SLIDE_HOLD || t == PJ_DUAL_HOLD; }
+static bool slide_type(u8 t) { return t == PJ_SLIDE || t == PJ_SLIDE_HOLD; }
+
+static const char* type_name(const PjNote* n)
+{
+	if (n->adlib) return "AD-LIB";
+	switch (n->type) {
+	case PJ_HIT: return "HIT";
+	case PJ_SLIDE: return n->dual ? "DUAL SLIDE" : "SLIDE";
+	case PJ_HOLD: return "HOLD";
+	case PJ_SCRATCH: return "SCRATCH";
+	case PJ_BEAT: return "BEAT";
+	case PJ_MULTI: return "MULTI";
+	case PJ_CRITICAL: return "CRITICAL";
+	case PJ_SLIDE_HOLD: return "SLIDE HOLD";
+	case PJ_DUAL_HOLD: return "DUAL HOLD";
+	default: return "?";
+	}
+}
+
+static const NoteLook* look_of(u8 type)
+{
+	u32 i;
+	for (i = 0; i < sizeof k_looks / sizeof k_looks[0]; i++) if (k_looks[i].type == type) return &k_looks[i];
+	return &k_looks[0];
+}
+
+/* ---- time ------------------------------------------------------------------------------------ */
+
+static s64 ms_of(const Project* p, double beat)
+{
+	return (s64)floor(pj_ms_at(p, beat) + 0.5);
+}
+
+static float beat_ms(const Project* p, double beat)
+{
+	return 60000.0f / (float)pj_bpm_at(p, beat);
+}
+
+/* ---- the rail -------------------------------------------------------------------------------- */
+
+typedef struct { DatRailPt* v; u32 n, cap; bool oom; } Rail;
+
+static void rail_add(Rail* r, s64 t, const double pos[3])
+{
+	if (t < 0) t = 0;
+	if (r->n && (u32)t <= r->v[r->n - 1].time) return;        /* the same ms: the first point stands */
+	if (r->n == r->cap) {
+		u32 cap = r->cap ? r->cap * 2 : 1024;
+		DatRailPt* nv = (DatRailPt*)realloc(r->v, cap * sizeof *nv);
+		if (!nv) { r->oom = true; return; }
+		r->v = nv;
+		r->cap = cap;
+	}
+	r->v[r->n].time = (u32)t;
+	r->v[r->n].x = (float)pos[0];
+	r->v[r->n].y = (float)pos[1];
+	r->v[r->n].z = (float)pos[2];
+	r->n++;
+}
+
+static void heading_dir(double yaw_deg, double pitch_deg, double d[3])
+{
+	d[0] = cos(pitch_deg * D2R) * sin(yaw_deg * D2R);
+	d[1] = sin(pitch_deg * D2R);
+	d[2] = cos(pitch_deg * D2R) * cos(yaw_deg * D2R);
+}
+
+/* The course from the music's start (time 0) to end_ms: segments sampled every
+ * beat and every 3 degrees of turn or climb (the shipped polylines turn under 5
+ * degrees a point), each step along the direction at its middle; then straight
+ * on to the end.  Or the points as given, held at the first before it and
+ * carried straight on past the last. */
+static bool build_rail(const Project* p, u32 end_ms, Rail* r, PjIssues* is)
+{
+	const PjCourse* c = &p->course;
+	double pos[3], dir[3];
+	double b, yaw = c->heading, pitch = c->pitch;
+	u32 i, k;
+	memset(r, 0, sizeof *r);
+	if (c->npts >= 2) {
+		double last[3], prev[3], db;
+		for (i = 0; i < c->npts; i++) {
+			pos[0] = c->pts[i].x; pos[1] = c->pts[i].y; pos[2] = c->pts[i].z;
+			if (i == 0 && ms_of(p, c->pts[0].beat) > 0) rail_add(r, 0, pos);
+			rail_add(r, ms_of(p, c->pts[i].beat), pos);
+		}
+		if (r->n >= 2 && r->v[r->n - 1].time < end_ms) {
+			/* on past the last point, as it was going */
+			const DatRailPt *a = &r->v[r->n - 2], *z = &r->v[r->n - 1];
+			double dt = (double)z->time - (double)a->time;
+			prev[0] = a->x; prev[1] = a->y; prev[2] = a->z;
+			last[0] = z->x; last[1] = z->y; last[2] = z->z;
+			db = dt > 0.0 ? ((double)end_ms - (double)z->time) / dt : 0.0;
+			for (k = 0; k < 3; k++) pos[k] = last[k] + (last[k] - prev[k]) * db;
+			rail_add(r, end_ms, pos);
+		}
+	} else {
+		pos[0] = c->start[0]; pos[1] = c->start[1]; pos[2] = c->start[2];
+		b = pj_beat_at(p, 0.0);
+		rail_add(r, 0, pos);
+		for (i = 0; i < c->nseg; i++) {
+			const PjSegment* s = &c->seg[i];
+			double steps = ceil(s->beats), sp = s->speed > 0.0f ? s->speed : c->speed;
+			if (steps < ceil(fabs(s->turn) / 3.0)) steps = ceil(fabs(s->turn) / 3.0);
+			if (steps < ceil(fabs(s->climb) / 3.0)) steps = ceil(fabs(s->climb) / 3.0);
+			if (steps < 1.0) steps = 1.0;
+			for (k = 0; k < (u32)steps; k++) {
+				double f = (k + 0.5) / steps, db = s->beats / steps;
+				heading_dir(yaw - s->turn * f, pitch + s->climb * f, dir);
+				pos[0] += dir[0] * sp * db; pos[1] += dir[1] * sp * db; pos[2] += dir[2] * sp * db;
+				b += db;
+				rail_add(r, ms_of(p, b), pos);
+			}
+			yaw -= s->turn;
+			pitch += s->climb;
+		}
+		heading_dir(yaw, pitch, dir);
+		while (ms_of(p, b) < (s64)end_ms && !r->oom) {
+			b += 1.0;
+			pos[0] += dir[0] * c->speed; pos[1] += dir[1] * c->speed; pos[2] += dir[2] * c->speed;
+			rail_add(r, ms_of(p, b), pos);
+		}
+	}
+	if (r->oom) { pj_issue(is, PJ_ERROR, "course.json", NAN, "out of memory"); return false; }
+	if (r->n < 2) { pj_issue(is, PJ_ERROR, "course.json", NAN, "the course has fewer than two points"); return false; }
+	return true;
+}
+
+/* ---- the camera -------------------------------------------------------------------------------- */
+
+static void cam_key(const Project* p, const PjCamKey* k, DatCamKey* o)
+{
+	s64 t = ms_of(p, k->beat);
+	memset(o, 0, sizeof *o);
+	o->time_ms = t < 0 ? 0 : (u32)t;
+	o->place = k->place;
+	o->interp = k->blend;
+	o->dist = k->dist;
+	o->yaw = k->yaw;
+	o->elev = k->elev;
+	memcpy(o->off, k->off, sizeof o->off);
+	o->persp = k->ortho ? 0 : 1;
+	o->e[0] = k->target[0]; o->e[1] = k->target[1]; o->e[2] = k->target[2];
+	o->e[3] = k->eye[0]; o->e[4] = k->eye[1]; o->e[5] = k->eye[2];
+	o->e[6] = k->roll;
+}
+
+/* section 4: the project's keys, or the follow camera; always one at t = 0 (every shipped chart has it) */
+static DatCamKey* build_camera(const Project* p, u32* n)
+{
+	DatCamKey* v = (DatCamKey*)calloc(p->ncam + 1, sizeof *v);
+	u32 i, k = 0;
+	if (!v) return NULL;
+	if (!p->ncam) {
+		const RenderCamKey* d = render_cam_default_key();
+		v[0].dist = d->dist; v[0].yaw = d->yaw_deg; v[0].elev = d->elev_deg;
+		memcpy(v[0].off, d->off, sizeof v[0].off);
+		v[0].persp = 1;
+		*n = 1;
+		return v;
+	}
+	cam_key(p, &p->cam[0], &v[0]);
+	if (v[0].time_ms > 0) { v[1] = v[0]; v[0].time_ms = 0; v[0].interp = 0; k = 1; }
+	for (i = 0; i < p->ncam; i++) cam_key(p, &p->cam[i], &v[k++]);
+	*n = k;
+	return v;
+}
+
+static void to_render_keys(const DatCamKey* s4, u32 n, RenderCamKey* out)
+{
+	u32 i;
+	for (i = 0; i < n; i++) {
+		memset(&out[i], 0, sizeof out[i]);
+		out[i].time_ms = (s32)s4[i].time_ms;
+		out[i].place = s4[i].place;
+		out[i].interp = s4[i].interp;
+		out[i].persp = s4[i].persp;
+		out[i].dist = s4[i].dist;
+		out[i].yaw_deg = s4[i].yaw;
+		out[i].elev_deg = s4[i].elev;
+		memcpy(out[i].off, s4[i].off, sizeof out[i].off);
+		memcpy(out[i].e, s4[i].e, sizeof out[i].e);
+	}
+}
+
+static void to_wch_rail(const DatRailPt* r, u32 n, WchRail* out)
+{
+	u32 i;
+	float cum = 0.0f;
+	for (i = 0; i < n; i++) {
+		float dx = 0, dy = 0, dz = 0;
+		out[i].time_ms = r[i].time;
+		out[i].x = r[i].x; out[i].y = r[i].y; out[i].z = r[i].z;
+		if (i + 1 < n) { dx = r[i + 1].x - r[i].x; dy = r[i + 1].y - r[i].y; dz = r[i + 1].z - r[i].z; }
+		out[i].seg_len = sqrtf(dx * dx + dy * dy + dz * dz);
+		out[i].cum_len = cum;
+		cum += out[i].seg_len;
+	}
+}
+
+/* ---- the slide arrow ---------------------------------------------------------------------------- */
+
+static float wrap180(float a)
+{
+	while (a > 180.0f) a -= 360.0f;
+	while (a <= -180.0f) a += 360.0f;
+	return a;
+}
+
+/* the note's (fB, fC) for the vector fA (right sin a + up cos a) */
+static void arrow_vec(const float r[3], const float u[3], float fA, float a_deg, float* fB, float* fC)
+{
+	double s = sin(a_deg * D2R), c = cos(a_deg * D2R), d[3], y;
+	int k;
+	for (k = 0; k < 3; k++) d[k] = (double)fA * (r[k] * s + u[k] * c);
+	y = d[1] / (double)fA;
+	if (y > 1.0) y = 1.0;
+	if (y < -1.0) y = -1.0;
+	*fB = (float)(atan2(d[0], d[2]) * R2D);
+	*fC = (float)(asin(y) * R2D);
+}
+
+bool sb_solve_arrow(const RenderCamKey* keys, u32 nkeys, const WchRail* rail, u32 nrail, u32 t_ms,
+                    float theta_deg, float fA, float* fB, float* fC, float* err_deg)
+{
+	RenderCamPose pose;
+	WchNote n;
+	float f[3], r[3], u[3], len, a = theta_deg, best = 1e9f, best_b = 0, best_c = 0;
+	int k, it;
+	render_cam_pose_at(keys, nkeys, rail, nrail, (s32)t_ms, true, &pose);
+	/* the look-at's basis (render_project.c mat_look_at): right = forward x up, up' = right x forward */
+	for (k = 0; k < 3; k++) f[k] = pose.target[k] - pose.eye[k];
+	len = sqrtf(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+	if (!(len > 1e-6f)) return false;
+	for (k = 0; k < 3; k++) f[k] /= len;
+	r[0] = f[1] * pose.up[2] - f[2] * pose.up[1];
+	r[1] = f[2] * pose.up[0] - f[0] * pose.up[2];
+	r[2] = f[0] * pose.up[1] - f[1] * pose.up[0];
+	len = sqrtf(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+	if (!(len > 1e-6f)) return false;
+	for (k = 0; k < 3; k++) r[k] /= len;
+	u[0] = r[1] * f[2] - r[2] * f[1];
+	u[1] = r[2] * f[0] - r[0] * f[2];
+	u[2] = r[0] * f[1] - r[1] * f[0];
+	memset(&n, 0, sizeof n);
+	n.time_ms = t_ms;
+	n.type = WCH_TYPE_SLIDE;
+	n.fA = fA;
+	/* a vector in the image plane projects along its own angle; the game's float
+	 * arithmetic (and a blended projection) is corrected by iterating on its result */
+	for (it = 0; it < 16; it++) {
+		float got, e, b, c;
+		arrow_vec(r, u, fA, a, &b, &c);
+		n.fB_deg = b;                                           /* (WchNote is packed: no pointers into it) */
+		n.fC_deg = c;
+		got = render_project_arrow_theta(keys, nkeys, rail, nrail, &n);
+		e = wrap180(theta_deg - got);
+		if (fabsf(e) < best) { best = fabsf(e); best_b = n.fB_deg; best_c = n.fC_deg; }
+		if (fabsf(e) < 0.001f) break;
+		a += e;
+	}
+	*fB = best_b;
+	*fC = best_c;
+	if (err_deg) *err_deg = best;
+	return best < 0.5f;
+}
+
+/* ---- the notes ---------------------------------------------------------------------------------- */
+
+static void make_note(const Project* p, const PjNote* pn, u32 t, DatNote* n)
+{
+	const NoteLook* L = look_of(pn->type);
+	memset(n, 0, sizeof *n);
+	n->time_ms = t;
+	n->type = pn->type;
+	n->flags = pn->adlib ? 2 : 0;
+	memcpy(n->s, L->s, sizeof n->s);
+	n->color = L->color;
+	n->color2 = 0xffffffffu;
+	if (pn->adlib) {
+		/* the AD-LIB's ids, the type's sparks */
+		n->s[0] = 1; n->s[1] = 17; n->s[2] = 4; n->s[3] = 25; n->s[4] = -1; n->s[7] = 1; n->s[8] = -1;
+		n->color = 0xffffffffu;
+	} else if (pn->flyin && pn->type == PJ_HIT) {
+		memcpy(n->s, k_fly_hit_s, sizeof n->s);
+		n->color = FLY_HIT_COLOR;
+	}
+	n->fD = pn->appear > 0.0f ? pn->appear : p->way_beats;      /* on screen as the way reaches it */
+	n->length = sustained(pn->type) ? (float)pn->length : 0.0f;
+	n->g43 = 1.4f;
+	n->g47 = 4;
+	n->g4b = 1.0f;
+	n->g4f = 45.0f;
+	n->g57 = 1.0f;
+	if (slide_type(pn->type)) n->fA = 1.0f;                     /* fB / fC: solved from the camera */
+	if (pn->type == PJ_MULTI) {
+		n->fA = 2.1f; n->fB = 270.0f; n->flag_26 = 1;
+		n->g47 = pn->hits;
+		n->g4b = pn->spacing;
+		n->g4f = 112.5f;
+	}
+	if (pn->flyin && !slide_type(pn->type)) {
+		n->flag_25 = 1;
+		n->fA = pn->fly_dist;
+		n->fB = pn->fly_yaw;
+		n->fC = pn->fly_elev;
+		n->fF = pn->fly_end;
+		n->flag_26 = pn->fly_line ? 1 : 0;
+	}
+	if (pn->has_color) n->color = pn->color;
+}
+
+typedef struct { const PjNote* n; u32 idx; } Ord;
+
+static int cmp_ord(const void* a, const void* b)
+{
+	const Ord *x = (const Ord*)a, *y = (const Ord*)b;
+	if (x->n->beat < y->n->beat) return -1;
+	if (x->n->beat > y->n->beat) return 1;
+	return x->idx < y->idx ? -1 : x->idx > y->idx ? 1 : 0;
+}
+
+/* ---- checks ------------------------------------------------------------------------------------- */
+
+static bool two_hand(const PjNote* n) { return !n->adlib && (n->type == PJ_CRITICAL || n->type == PJ_DUAL_HOLD || (n->type == PJ_SLIDE && n->dual)); }
+
+static void check_notes(const Project* p, const Ord* ord, u32 n, const char* F, PjIssues* is)
+{
+	u32 i, k, adlibs = 0;
+	const PjNote *hold = NULL, *one_hand = NULL, *last = NULL;     /* the sustains in force; the one that ended last */
+	for (i = 0; i < n; i++) {
+		const PjNote* a = ord[i].n;
+		if (a->adlib) adlibs++;
+		if (hold && a->beat < hold->beat + hold->length - 1e-6)
+			pj_issue(is, PJ_WARN, F, a->beat, "%s starts inside the %s at beat %g (no shipped chart does this)", type_name(a), type_name(hold), hold->beat);
+		else if (one_hand && two_hand(a) && a->beat < one_hand->beat + one_hand->length - 1e-6)
+			pj_issue(is, PJ_WARN, F, a->beat, "%s needs both hands during the %s at beat %g: a sure MISS", type_name(a), type_name(one_hand), one_hand->beat);
+		else if (last && !a->adlib && a->beat < last->beat + last->length + 0.125 - 1e-6 && a->beat >= last->beat + last->length - 1e-6)
+			/* none of the 403 base charts has a note less than 1/8 beat after a sustain ends:
+			 * the hand is still on the button */
+			pj_issue(is, PJ_WARN, F, a->beat, "%s comes less than 1/8 beat after the %s at beat %g ends: the hand is still holding (no shipped chart does this)",
+			         type_name(a), type_name(last), last->beat);
+		if (sustained(a->type) && !a->adlib) {
+			if (!last || a->beat + a->length > last->beat + last->length) last = a;
+			if (a->type == PJ_HOLD || a->type == PJ_DUAL_HOLD || a->type == PJ_BEAT || a->type == PJ_SLIDE_HOLD) {
+				if (!hold || a->beat + a->length > hold->beat + hold->length) hold = a;
+			}
+			if (a->type == PJ_HOLD || a->type == PJ_SLIDE_HOLD || a->type == PJ_SCRATCH) {
+				if (!one_hand || a->beat + a->length > one_hand->beat + one_hand->length) one_hand = a;
+			}
+			for (k = 1; k < p->ntempo; k++)
+				if (p->tempo_beat[k] > a->beat + 1e-6 && p->tempo_beat[k] < a->beat + a->length - 1e-6) {
+					pj_issue(is, PJ_WARN, F, a->beat, "%s crosses the tempo change at beat %g: the game counts its length at the tempo where it starts",
+					         type_name(a), p->tempo_beat[k]);
+					break;
+				}
+		}
+	}
+	if (n && !adlibs) pj_issue(is, PJ_NOTE, F, NAN, "no AD-LIB: the game awards FULL CHAIN only with at least one AD-LIB hit");
+}
+
+/* the way: at most SB_WAY_POINTS points within its window (ahead and behind) at the slowest tempo */
+static void check_way(const Project* p, const DatRailPt* r, u32 n, PjIssues* is)
+{
+	u32 i, j = 0, minbpm = 0xffffffffu, worst = 0, at = 0;
+	double win;
+	for (i = 0; i < p->ntempo; i++) if (p->tempo_bpm[i] < minbpm) minbpm = p->tempo_bpm[i];
+	win = 2.0 * p->way_beats * 60000.0 / (double)minbpm;
+	for (i = 0; i < n; i++) {
+		while (j < n && (double)r[j].time - (double)r[i].time <= win) j++;
+		if (j - i > worst) { worst = j - i; at = r[i].time; }
+	}
+	if (worst > SB_WAY_POINTS)
+		pj_issue(is, PJ_ERROR, "course.json", pj_beat_at(p, at), "%u course points in the way's window: the games draw at most %u", worst, SB_WAY_POINTS);
+}
+
+int sb_note_view(const RenderCamKey* keys, u32 nk, const WchRail* rail, u32 nr, u32 t_ms, s32 at_ms, float dist_scale)
+{
+	RenderCamPose pose;
+	float P[3], m[16], c[4], fw[3], d, len;
+	int k;
+	render_cam_rail_at(rail, nr, (s32)t_ms, P);
+	render_cam_pose_at(keys, nk, rail, nr, at_ms, true, &pose);
+	for (k = 0; k < 3; k++) pose.eye[k] = pose.target[k] + (pose.eye[k] - pose.target[k]) * dist_scale;
+	for (k = 0; k < 3; k++) fw[k] = pose.target[k] - pose.eye[k];
+	len = sqrtf(fw[0] * fw[0] + fw[1] * fw[1] + fw[2] * fw[2]);
+	if (!(len > 1e-6f)) return 0;
+	d = ((P[0] - pose.eye[0]) * fw[0] + (P[1] - pose.eye[1]) * fw[1] + (P[2] - pose.eye[2]) * fw[2]) / len;
+	if (d < RENDER_CAM_NEAR) return 2;
+	render_cam_mvp(&pose, 1.0f, dist_scale, m);
+	render_cam_transform(m, P[0], P[1], P[2], c);
+	if (!(fabsf(c[3]) > 1e-9f)) return 0;
+	if (fabsf(c[0] / c[3]) > 1.0f || fabsf(c[1] / c[3]) > 1.0f) return 3;
+	return fabsf(c[1] / c[3]) > 9.0f / 16.0f ? 1 : 0;
+}
+
+/* Notes off screen at their own time -- runs of them as one warning.  The
+ * shipped charts keep 99.95 % (Wai Wai Party) and 99.45 % (GC1EX) of their
+ * notes inside the 1:1 view at that moment, while over the 0.75 s before it a
+ * sixth of them are outside it (the camera turns onto them): only the moment
+ * of the hit is held to the view.  beats[i] is notes[i]'s beat as written. */
+static void check_view(const Project* p, const DatNote* notes, const double* beats, u32 n, const RenderCamKey* keys, u32 nk,
+                       const WchRail* rail, u32 nr, const char* F, PjIssues* is)
+{
+	static const char* const why_text[4] = { "", "outside the 1:1 view", "behind the camera", "off the screen" };
+	u32 i, run = 0;
+	double run_from = 0, run_to = 0;
+	int why = 0;
+	for (i = 0; i <= n; i++) {
+		int bad = (i < n && !notes[i].flags) ? sb_note_view(keys, nk, rail, nr, notes[i].time_ms, (s32)notes[i].time_ms, p->cam_scale) : 0;
+		if (bad && run && why == bad) { run++; run_to = beats[i]; continue; }
+		if (run) {
+			if (run == 1) pj_issue(is, PJ_WARN, F, run_from, "a note is %s when it is to be hit", why_text[why]);
+			else pj_issue(is, PJ_WARN, F, run_from, "%u notes (to beat %g) are %s when they are to be hit", run, run_to, why_text[why]);
+			run = 0;
+		}
+		if (bad) { run = 1; why = bad; run_from = run_to = beats[i]; }
+	}
+}
+
+/* ---- one chart ------------------------------------------------------------------------------------ */
+
+static void set_bytes(DatBytes* b, const char* s)
+{
+	b->n = (u32)strlen(s);
+	b->b = (u8*)malloc(b->n ? b->n : 1);
+	if (b->b) memcpy(b->b, s, b->n);
+	else b->n = 0;
+}
+
+static void timing_lists(DatTimingList lists[4], int diff)
+{
+	static const u32 kind[4] = { 0, 0, 0, 3 };
+	float v[4];
+	int k;
+	v[0] = 0.5f; v[1] = k_unmute[diff]; v[2] = k_unmute[diff]; v[3] = 1.5f;
+	for (k = 0; k < 4; k++) {
+		lists[k].n = 1;
+		lists[k].e = (DatTiming*)calloc(1, sizeof *lists[k].e);
+		if (!lists[k].e) { lists[k].n = 0; continue; }
+		lists[k].e[0].kind = kind[k];
+		lists[k].e[0].value = v[k];
+	}
+}
+
+/* the song's name as the chart names it (section 0): ASCII, at most 31 bytes */
+static void ascii_name(const Project* p, char out[32])
+{
+	const char* b = u_basename(p->folder);
+	size_t i, k = 0;
+	for (i = 0; b[i] && k < 31; i++) {
+		unsigned char c = (unsigned char)b[i];
+		if (b[i] == '.' && !strcmp(b + i, ".ugcproj")) break;
+		out[k++] = (c > ' ' && c < 0x7f) ? (char)c : '_';
+	}
+	out[k] = '\0';
+}
+
+bool sb_build_chart(const Project* p, int diff, u32 music_ms, DatChart* c, DatSidecar* s, PjIssues* is)
+{
+	const PjChart* ch;
+	char F[48], name[32];
+	Ord* ord = NULL;
+	double* nbeats = NULL;
+	Rail rail;
+	RenderCamKey* rk = NULL;
+	WchRail* wr = NULL;
+	u32 i, k, end_ms, last_end = 0, npart = 0, errors0 = is ? is->errors : 0;
+	DatSideBlock* blk;
+	memset(c, 0, sizeof *c);
+	memset(s, 0, sizeof *s);
+	if (diff < 0 || diff >= PJ_DIFFS || !p->charts[diff].present) return false;
+	ch = &p->charts[diff];
+	snprintf(F, sizeof F, "charts/%s.json", pj_diff_names[diff]);
+	ascii_name(p, name);
+	if (!ch->n) { pj_issue(is, PJ_ERROR, F, NAN, "no notes"); return false; }
+
+	/* the notes in time order; their ms */
+	ord = (Ord*)malloc(ch->n * sizeof *ord);
+	nbeats = (double*)malloc(ch->n * sizeof *nbeats);
+	c->notes = (DatNote*)calloc(ch->n, sizeof *c->notes);
+	if (!ord || !nbeats || !c->notes) { free(ord); free(nbeats); pj_issue(is, PJ_ERROR, F, NAN, "out of memory"); return false; }
+	for (i = 0; i < ch->n; i++) { ord[i].n = &ch->notes[i]; ord[i].idx = i; }
+	qsort(ord, ch->n, sizeof *ord, cmp_ord);
+	for (i = 0; i < ch->n; i++) {
+		const PjNote* pn = ord[i].n;
+		s64 t = ms_of(p, pn->beat), e = t;
+		if (t < 0) { pj_issue(is, PJ_ERROR, F, pn->beat, "%s before the music starts (%lld ms)", type_name(pn), (long long)t); continue; }
+		if (c->nnotes && (u32)t <= c->notes[c->nnotes - 1].time_ms) {
+			pj_issue(is, PJ_ERROR, F, pn->beat, "%s at the same millisecond as the note before it (%lld ms): the games take one note per time; a chord is a CRITICAL, DUAL HOLD or a slide's dir2",
+			         type_name(pn), (long long)t);
+			continue;
+		}
+		make_note(p, pn, (u32)t, &c->notes[c->nnotes]);
+		c->notes[c->nnotes].chain = c->nnotes + 1;              /* the running number of chainable notes */
+		nbeats[c->nnotes] = pn->beat;
+		c->nnotes++;
+		if (pn->dual) npart++;
+		if (sustained(pn->type)) e = ms_of(p, pn->beat + pn->length);
+		if (pn->type == PJ_MULTI) e = ms_of(p, pn->beat + pn->hits * (double)pn->spacing);
+		if ((u32)e > last_end) last_end = (u32)e;
+	}
+	check_notes(p, ord, ch->n, F, is);
+
+	/* where the stage ends: the project's end, else the music's, never before the last note is done */
+	if (!isnan(p->end_beat)) end_ms = (u32)(ms_of(p, p->end_beat) > 0 ? ms_of(p, p->end_beat) : 0);
+	else if (music_ms) end_ms = music_ms;
+	else end_ms = last_end + (u32)(8.0f * beat_ms(p, pj_beat_at(p, last_end)));
+	if (end_ms < last_end + 500) {
+		if (!isnan(p->end_beat)) pj_issue(is, PJ_ERROR, "project.json", p->end_beat, "\"end\" is before the last note is done (beat %.2f)", pj_beat_at(p, last_end));
+		else pj_issue(is, PJ_WARN, "project.json", NAN, "the music ends before the last note is done: the stage runs on past it, silent");
+		end_ms = last_end + (u32)(4.0f * beat_ms(p, pj_beat_at(p, last_end)));
+	}
+
+	/* the course and the camera */
+	if (!build_rail(p, end_ms, &rail, is)) { free(ord); free(nbeats); free(rail.v); return false; }
+	c->s2 = rail.v;
+	c->n2 = rail.n;
+	check_way(p, c->s2, c->n2, is);
+	c->s4 = build_camera(p, &c->n4);
+	rk = (RenderCamKey*)calloc(c->n4 ? c->n4 : 1, sizeof *rk);
+	wr = (WchRail*)calloc(c->n2, sizeof *wr);
+	if (!c->s4 || !rk || !wr) { free(ord); free(nbeats); free(rk); free(wr); pj_issue(is, PJ_ERROR, F, NAN, "out of memory"); return false; }
+	to_render_keys(c->s4, c->n4, rk);
+	to_wch_rail(c->s2, c->n2, wr);
+
+	/* every slide's arrow from the camera at its time; the DUAL SLIDE partners */
+	s->n = 2;
+	s->b = (DatSideBlock*)calloc(2, sizeof *s->b);
+	if (!s->b) { s->n = 0; free(ord); free(nbeats); free(rk); free(wr); pj_issue(is, PJ_ERROR, F, NAN, "out of memory"); return false; }
+	blk = &s->b[0];
+	blk->tag = 2;
+	blk->parsed = true;
+	blk->lane.slot = 1;
+	timing_lists(blk->lane.lists, diff);
+	blk->lane.notes = (DatNote*)calloc(npart ? npart : 1, sizeof *blk->lane.notes);
+	for (i = 0, k = 0; i < ch->n && blk->lane.notes; i++) {
+		const PjNote* pn = ord[i].n;
+		DatNote* dn = NULL;
+		float err = 0;
+		u32 j;
+		if (!slide_type(pn->type)) continue;
+		for (j = 0; j < c->nnotes; j++) if (c->notes[j].time_ms == (u32)ms_of(p, pn->beat)) { dn = &c->notes[j]; break; }
+		if (!dn) continue;                                      /* dropped above */
+		if (!sb_solve_arrow(rk, c->n4, wr, c->n2, dn->time_ms, pn->dir, dn->fA, &dn->fB, &dn->fC, &err))
+			pj_issue(is, PJ_WARN, F, pn->beat, "the camera looks along the course here: this slide's arrow has no clear direction");
+		if (pn->dual) {
+			DatNote* q = &blk->lane.notes[k];
+			*q = *dn;
+			q->chain = k + 1;
+			if (!sb_solve_arrow(rk, c->n4, wr, c->n2, q->time_ms, pn->dir2, q->fA, &q->fB, &q->fC, &err))
+				pj_issue(is, PJ_WARN, F, pn->beat, "the camera looks along the course here: this slide's second arrow has no clear direction");
+			if (fabsf(wrap180(pn->dir2 - pn->dir)) < 45.0f)
+				pj_issue(is, PJ_WARN, F, pn->beat, "a DUAL SLIDE's two arrows are within 45 degrees: the judge cannot tell the hands apart");
+			k++;
+		}
+	}
+	blk->lane.nnotes = k;
+	blk = &s->b[1];
+	blk->tag = 3;                                              /* a byte per scene object: none */
+	blk->parsed = true;
+	blk->size_kept = true;
+	blk->size = 4 * 0 + 1;                                     /* every shipped tag 3 states 4 n + 1 */
+	s->tail.n = 1;                                             /* and every sidecar ends with a 0 */
+	s->tail.b = (u8*)calloc(1, 1);
+	if (!s->tail.b) s->tail.n = 0;
+	check_view(p, c->notes, nbeats, c->nnotes, rk, c->n4, wr, c->n2, F, is);
+	free(rk);
+	free(wr);
+	free(ord);
+	free(nbeats);
+
+	/* section 0 */
+	c->header = 52;
+	c->ver_ptr = 48;
+	c->version = 10705;
+	c->s0.p0 = c->s0.p1 = c->s0.p2 = (float)end_ms / 1000.0f;
+	c->s0.bpm = (DatBpm*)calloc(p->ntempo, sizeof *c->s0.bpm);
+	if (c->s0.bpm) {
+		/* the first tempo from the first beat at or after the music's start, so the
+		 * game's beat pulse (counted from a BPM record's time) falls on the beat */
+		double b0 = ceil(pj_beat_at(p, 0.0) - 1e-6);
+		for (i = 0; i < p->ntempo; i++) {
+			s64 t = i ? ms_of(p, p->tempo_beat[i]) : ms_of(p, b0);
+			if (t < 0) t = 0;
+			if (c->s0.bpm_n && (u32)t <= c->s0.bpm[c->s0.bpm_n - 1].time_ms) {
+				c->s0.bpm[c->s0.bpm_n - 1].bpm = p->tempo_bpm[i];
+				continue;
+			}
+			c->s0.bpm[c->s0.bpm_n].time_ms = (u32)t;
+			c->s0.bpm[c->s0.bpm_n].bpm = p->tempo_bpm[i];
+			c->s0.bpm_n++;
+		}
+	}
+	c->s0.nlists = 4;
+	timing_lists(c->s0.lists, diff);
+	c->s0.nnames = 4;
+	for (k = 0; k < 4; k++) set_bytes(&c->s0.names[k], name);
+	c->s0.has_t = true;
+	c->s0.t0 = p->particle_spread;
+	c->s0.t1 = p->way_beats;
+	c->s0.t2 = p->way_ahead;
+	c->s0.t3 = p->way_passed;
+	c->s0.t4 = p->fog ? 1 : 0;
+	c->s0.t5 = p->fog_density;
+	c->s0.t6 = p->fog_color;
+
+	/* section 7: never read, 8 zero bytes in every chart */
+	c->s7.n = 8;
+	c->s7.b = (u8*)calloc(8, 1);
+	if (!c->s7.b) c->s7.n = 0;
+
+	/* section 8: the background */
+	c->n8 = p->nback ? p->nback : 1;
+	c->s8 = (DatS8*)calloc(c->n8, sizeof *c->s8);
+	if (c->s8) {
+		if (!p->nback) for (k = 0; k < 4; k++) c->s8[0].c[k] = 0x000000ffu;
+		for (i = 0; i < p->nback; i++) {
+			s64 t = ms_of(p, p->back[i].beat);
+			c->s8[i].time = t < 0 ? 0 : (u32)t;
+			memcpy(c->s8[i].c, p->back[i].c, sizeof c->s8[i].c);
+			c->s8[i].lerp = p->back[i].lerp ? 1 : 0;
+			c->s8[i].pulse = p->back[i].pulse ? 1 : 0;
+		}
+	} else c->n8 = 0;
+
+	/* the extension area, Wai Wai Party's four blocks: no section-1 records (no avatar
+	 * tint, no fog track), the 3x3 background off for each section-8 key, no objects */
+	c->ext.present = true;
+	c->ext.blocks = true;
+	c->ext.nrel = 5;
+	c->ext.n1 = c->n8;
+	c->ext.x1 = (DatX1*)calloc(c->n8 ? c->n8 : 1, sizeof *c->ext.x1);
+	if (!c->ext.x1) c->ext.n1 = 0;
+
+	return is ? is->errors == errors0 : true;
+}
+
+/* ---- the song folder --------------------------------------------------------------------------------- */
+
+static bool copy_file(const char* from, const char* to)
+{
+	size_t n = 0;
+	u8* b = u_read_all(from, &n, SB_MAX_COPY);
+	bool ok;
+	if (!b) return false;
+	ok = u_write_all(to, b, n);
+	free(b);
+	return ok;
+}
+
+/* ".wav" of "audio/song.WAV", lowercased ("" when none) */
+static void ext_of(const char* path, char out[16])
+{
+	const char* b = u_basename(path);
+	const char* d = strrchr(b, '.');
+	size_t i;
+	out[0] = '\0';
+	if (!d || strlen(d) >= 16) return;
+	for (i = 0; d[i]; i++) out[i] = (char)tolower((unsigned char)d[i]);
+	out[i] = '\0';
+}
+
+typedef struct { char* b; size_t n, cap; } Txt;
+
+static void txt(Txt* t, const char* fmt, ...)
+{
+	char line[1200];
+	va_list ap;
+	size_t l;
+	va_start(ap, fmt);
+	vsnprintf(line, sizeof line, fmt, ap);
+	va_end(ap);
+	l = strlen(line);
+	if (t->n + l + 1 > t->cap) {
+		size_t cap = (t->cap + l + 1) * 2;
+		char* nb = (char*)realloc(t->b, cap);
+		if (!nb) return;
+		t->b = nb;
+		t->cap = cap;
+	}
+	memcpy(t->b + t->n, line, l + 1);
+	t->n += l;
+}
+
+/* one line of the ini: no line breaks inside a value */
+static void ini_value(const char* s, char* out, size_t n)
+{
+	size_t k = 0;
+	for (; s && *s && k + 1 < n; s++) out[k++] = (*s == '\r' || *s == '\n') ? ' ' : *s;
+	out[k] = '\0';
+}
+
+bool sb_write_song(const Project* p, const char* songs_dir, char* out, size_t out_n, PjIssues* is)
+{
+	char dir[1100], path[1400], src[1400], name[256], ext[16], v[1024];
+	const char* base;
+	MediaAudio a;
+	u32 music_ms = 0, d, errors0 = is ? is->errors : 0;
+	u8* files[PJ_DIFFS][2];
+	size_t sizes[PJ_DIFFS][2];
+	bool ok = true;
+	Txt ini = { 0 };
+	memset(files, 0, sizeof files);
+	if (out && out_n) out[0] = '\0';
+
+	/* the name: the project folder's, without .ugcproj */
+	base = u_basename(p->folder);
+	snprintf(name, sizeof name, "%s", base);
+	if (strlen(name) > 8 && !strcmp(name + strlen(name) - 8, ".ugcproj")) name[strlen(name) - 8] = '\0';
+	if (!name[0]) { pj_issue(is, PJ_ERROR, "", NAN, "the project folder has no name"); return false; }
+
+	/* the music: UGCC must be able to play it */
+	if (!p->music || !p->music[0] || !u_join(src, sizeof src, p->folder, p->music) || !u_is_file(src)) {
+		pj_issue(is, PJ_ERROR, "project.json", NAN, "the music \"%s\" is not in the project folder", p->music ? p->music : "");
+		ok = false;
+	} else {
+		const char* e = media_audio_open(src, &a);
+		if (e) {
+			pj_issue(is, PJ_ERROR, "project.json", NAN, "the music \"%s\" cannot be played: %s (UGCC plays WAV and Wai Wai Party's .wav.opus)", p->music, e);
+			ok = false;
+		} else {
+			music_ms = a.rate ? (u32)(a.frames * 1000u / a.rate) : 0;
+			media_audio_close(&a);
+		}
+	}
+	if (p->jacket && p->jacket[0] && !(u_join(src, sizeof src, p->folder, p->jacket) && u_is_file(src)))
+		pj_issue(is, PJ_WARN, "project.json", NAN, "the jacket \"%s\" is not in the project folder", p->jacket);
+
+	/* every chart, built and written to bytes before anything is put on disk */
+	for (d = 0; d < PJ_DIFFS; d++) {
+		DatChart c;
+		DatSidecar s;
+		if (!p->charts[d].present) continue;
+		if (sb_build_chart(p, (int)d, music_ms, &c, &s, is)) {
+			files[d][0] = dat_chart_write(&c, &sizes[d][0]);
+			files[d][1] = dat_sidecar_write(&s, &sizes[d][1]);
+			if (!files[d][0] || !files[d][1]) { pj_issue(is, PJ_ERROR, "", NAN, "out of memory"); ok = false; }
+		} else ok = false;
+		dat_chart_free(&c);
+		dat_sidecar_free(&s);
+	}
+	if (is && is->errors != errors0) ok = false;
+
+	if (ok) {
+		if (!u_join(dir, sizeof dir, songs_dir, name) || !u_mkdirs(dir)) {
+			pj_issue(is, PJ_ERROR, "", NAN, "cannot make the folder %s", dir);
+			ok = false;
+		}
+	}
+	for (d = 0; ok && d < PJ_DIFFS; d++) {
+		char rel[32];
+		SrcChart sc;
+		char why[256];
+		const char* e;
+		if (!files[d][0]) continue;
+		snprintf(rel, sizeof rel, "%s.dat", pj_diff_names[d]);
+		if (!u_join(path, sizeof path, dir, rel) || !u_write_all(path, files[d][0], sizes[d][0])) { pj_issue(is, PJ_ERROR, "", NAN, "cannot write %s", path); ok = false; break; }
+		snprintf(rel, sizeof rel, "%s_ext.dat", pj_diff_names[d]);
+		if (!u_join(path, sizeof path, dir, rel) || !u_write_all(path, files[d][1], sizes[d][1])) { pj_issue(is, PJ_ERROR, "", NAN, "cannot write %s", path); ok = false; break; }
+		/* read back the way UGCC plays it */
+		snprintf(rel, sizeof rel, "%s.dat", pj_diff_names[d]);
+		u_join(path, sizeof path, dir, rel);
+		e = src_chart_read(path, NULL, &sc, why, sizeof why);
+		if (e) { pj_issue(is, PJ_ERROR, "", NAN, "UGCC cannot read the %s chart it was given: %s", pj_diff_names[d], why[0] ? why : e); ok = false; }
+		else src_chart_free(&sc);
+	}
+	for (d = 0; d < PJ_DIFFS; d++) { free(files[d][0]); free(files[d][1]); }
+
+	if (ok) {
+		char music[64] = "", jacket[64] = "";
+		u32 lo = 0xffffffffu, hi = 0, i;
+		ext_of(p->music, ext);
+		snprintf(music, sizeof music, "music%s", ext);
+		u_join(src, sizeof src, p->folder, p->music);
+		if (!u_join(path, sizeof path, dir, music) || !copy_file(src, path)) { pj_issue(is, PJ_ERROR, "", NAN, "cannot copy the music to %s", path); ok = false; }
+		if (ok && p->jacket && p->jacket[0] && u_join(src, sizeof src, p->folder, p->jacket) && u_is_file(src)) {
+			ext_of(p->jacket, ext);
+			snprintf(jacket, sizeof jacket, "jacket%s", ext);
+			if (!u_join(path, sizeof path, dir, jacket) || !copy_file(src, path)) { pj_issue(is, PJ_WARN, "", NAN, "cannot copy the jacket to %s", path); jacket[0] = '\0'; }
+		}
+		for (i = 0; i < p->ntempo; i++) { if (p->tempo_bpm[i] < lo) lo = p->tempo_bpm[i]; if (p->tempo_bpm[i] > hi) hi = p->tempo_bpm[i]; }
+
+		txt(&ini, "; A UGCC-PC custom song, built by ugcc_build from %s\n", base);
+		txt(&ini, "; (docs/stage-project.md).  Rebuilding the project replaces this folder's files.\n\n[Song]\n");
+		ini_value(p->title, v, sizeof v);  txt(&ini, "Title = %s\n", v);
+		ini_value(p->artist, v, sizeof v); txt(&ini, "Artist = %s\n", v);
+		ini_value(p->sort && p->sort[0] ? p->sort : p->title, v, sizeof v); txt(&ini, "Sort = %s\n", v);
+		txt(&ini, "Genre = %u\n", (unsigned)p->genre);
+		if (lo == hi) txt(&ini, "Bpm = %u\n", (unsigned)lo);
+		else txt(&ini, "Bpm = %u-%u\n", (unsigned)lo, (unsigned)hi);
+		txt(&ini, "Duration = %u:%02u\n", (unsigned)(music_ms / 60000), (unsigned)(music_ms / 1000 % 60));
+		txt(&ini, "Music = %s\n", music);
+		if (jacket[0]) txt(&ini, "Jacket = %s\n", jacket);
+		if (p->has_preview) {
+			s64 a0 = ms_of(p, p->preview[0]), a1 = ms_of(p, p->preview[1]);
+			txt(&ini, "PreviewStart = %lld\nPreviewEnd = %lld\n", (long long)(a0 < 0 ? 0 : a0), (long long)(a1 < 0 ? 0 : a1));
+		}
+		{
+			unsigned milli = (unsigned)lroundf(p->cam_scale * 1000.0f);      /* no locale's decimal comma */
+			txt(&ini, "CameraScale = %u.%03u\n", milli / 1000, milli % 1000);
+		}
+		txt(&ini, "SeSet = %u\nFxSkin = %u\n", (unsigned)p->se_set, (unsigned)p->fx_skin);
+		for (d = 0; d < PJ_DIFFS; d++)
+			if (p->charts[d].present) txt(&ini, "%c%s = %u\n", toupper((unsigned char)pj_diff_names[d][0]), pj_diff_names[d] + 1, (unsigned)p->charts[d].level);
+		if (ok && (!ini.b || !u_join(path, sizeof path, dir, "song.ini") || !u_write_all(path, ini.b, ini.n))) {
+			pj_issue(is, PJ_ERROR, "", NAN, "cannot write %s", path);
+			ok = false;
+		}
+		free(ini.b);
+	}
+	if (ok && out && out_n) snprintf(out, out_n, "%s", dir);
+	return ok;
+}

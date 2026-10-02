@@ -177,7 +177,9 @@ namespace Ugcc.Core
 	{
 		public const int Title = 0, Artist = 1, Sort = 2, Short = 3, Bpm = 4, Duration = 5, MusicPath = 6,
 			JacketPath = 7, ChartPath = 8, ChartStem = 16, HitTrack = 24,   // + slot
-			StartPath = 32;
+			StartPath = 32, CustomDir = 33;
+		/// <summary>A custom song's genre (unless its song.ini names one).</summary>
+		public const int GenreCustom = 99;
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
@@ -287,6 +289,7 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_open(byte[] utf8Folder);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_game_close(IntPtr g);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_game_info(IntPtr g, out GameInfo info);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_add_songs(IntPtr g, byte[] utf8Folder);
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_root(IntPtr g);
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_layer(IntPtr g, int index);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_song(IntPtr g, int index, out SongInfo song);
@@ -315,7 +318,7 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_image_pixels(IntPtr im, byte[] outRgba, int cap, int bottomUp);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_image_free(IntPtr im);
 
-		public const int ApiVersion = 8;
+		public const int ApiVersion = 9;
 
 		public static string LastError { get { return Utf8(ugcc_last_error()); } }
 
@@ -430,6 +433,8 @@ namespace Ugcc.Core
 		public SongInfo Info;
 		public string Title, Artist, Sort, Short, Bpm, Duration, MusicPath, JacketPath;
 		public string StartPath;                                   // the title card shown as a play starts, "" when none
+		public string CustomDir;                                   // a custom song's folder (the stage editor's), "" for the game's own
+		public bool IsCustom { get { return !string.IsNullOrEmpty(CustomDir); } }
 		public string[] ChartStem = new string[SongInfo.Slots];
 		public string[] HitTrack = new string[SongInfo.Slots];   // the arcade's _SHOT.wav per chart, "" when none
 	}
@@ -464,6 +469,7 @@ namespace Ugcc.Core
 				s.MusicPath = Text(i, SongText.MusicPath);
 				s.JacketPath = Text(i, SongText.JacketPath);
 				s.StartPath = Text(i, SongText.StartPath);
+				s.CustomDir = Text(i, SongText.CustomDir);
 				for (int k = 0; k < SongInfo.Slots; k++) {
 					s.ChartStem[k] = Text(i, SongText.ChartStem + k);
 					s.HitTrack[k] = Text(i, SongText.HitTrack + k);
@@ -476,10 +482,15 @@ namespace Ugcc.Core
 
 		public IntPtr Handle { get { return h; } }
 
-		public static Game Open(string folder)
+		/// <summary>The game in `folder`, with the custom songs of each of `songFolders` (folders of
+		/// song folders, the stage editor's output) after its own.</summary>
+		public static Game Open(string folder, params string[] songFolders)
 		{
 			IntPtr p = Native.ugcc_game_open(Native.Utf8Z(folder));
 			if (p == IntPtr.Zero) throw new InvalidOperationException(Native.LastError);
+			if (songFolders != null)
+				foreach (string f in songFolders)
+					if (!string.IsNullOrEmpty(f)) Native.ugcc_game_add_songs(p, Native.Utf8Z(f));
 			return new Game(p);
 		}
 

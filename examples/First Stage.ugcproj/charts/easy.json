@@ -1,0 +1,38 @@
+// EASY: beats from the first beat of the music (0); dir: 0 up, 90 right, or a name.
+{
+	"notes": [
+		{ "beat": 4, "type": "hit" },
+		{ "beat": 6, "type": "hit" },
+		{ "beat": 8, "type": "hit" },
+		{ "beat": 10, "type": "hit" },
+		{ "beat": 12, "type": "hit" },
+		{ "beat": 14, "type": "hold", "length": 2 },
+		{ "beat": 18, "type": "slide", "dir": "right" },
+		{ "beat": 20, "type": "slide", "dir": "right" },
+		{ "beat": 22, "type": "hit" },
+		{ "beat": 24, "type": "hit" },
+		{ "beat": 26, "type": "hit" },
+		{ "beat": 28, "type": "critical" },
+		{ "beat": 32, "type": "hit" },
+		{ "beat": 34, "type": "hit" },
+		{ "beat": 36, "type": "slide", "dir": "up" },
+		{ "beat": 38, "type": "slide", "dir": "down" },
+		{ "beat": 40, "type": "hit" },
+		{ "beat": 42, "type": "hit" },
+		{ "beat": 44, "type": "slide", "dir": "left" },
+		{ "beat": 46, "type": "slide", "dir": "right" },
+		{ "beat": 48, "type": "hold", "length": 4 },
+		{ "beat": 56, "type": "hit" },
+		{ "beat": 58, "type": "hit" },
+		{ "beat": 60, "type": "hit" },
+		{ "beat": 62, "type": "adlib" },
+		{ "beat": 64, "type": "critical" },
+		{ "beat": 68, "type": "hit" },
+		{ "beat": 70, "type": "hit" },
+		{ "beat": 72, "type": "slide", "dir": "up" },
+		{ "beat": 76, "type": "hit" },
+		{ "beat": 78, "type": "hit" },
+		{ "beat": 80, "type": "hold", "length": 4 },
+		{ "beat": 88, "type": "critical" }
+	]
+}

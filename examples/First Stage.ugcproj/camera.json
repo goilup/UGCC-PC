@@ -1,0 +1,17 @@
+// Camera keys.  "blend" is how a key moves on to the NEXT one: cut (holds until
+// then), poses or params (turns smoothly into it).  Presets: follow near far high
+// low top behind side_right side_left front; dist, yaw, elev, offset, roll and
+// ortho override the preset.  A follow camera stays behind the rider when its yaw
+// is the course's heading: 0 along +z, -90 after a right turn of 90.
+{
+	"keys": [
+		{ "beat": 0, "preset": "follow" },
+		{ "beat": 16, "preset": "follow", "blend": "params" },
+		{ "beat": 24, "preset": "follow", "yaw": -90, "blend": "params" },
+		{ "beat": 32, "preset": "high", "yaw": -90 },
+		{ "beat": 40, "preset": "side_right", "yaw": -90, "blend": "params" },
+		{ "beat": 56, "preset": "follow", "yaw": -90, "blend": "params" },
+		{ "beat": 72, "preset": "follow", "yaw": 270, "blend": "params" },
+		{ "beat": 80, "preset": "far", "yaw": 270 }
+	]
+}

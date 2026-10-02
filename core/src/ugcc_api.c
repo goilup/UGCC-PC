@@ -593,6 +593,11 @@ void ugcc_game_info(const UgccGame* g, UgccGameInfo* out)
 	out->lever_chattering_ms = g->d.rules.lever_chattering_time_ms;
 }
 
+int32_t ugcc_game_add_songs(UgccGame* g, const char* folder)
+{
+	return g ? (int32_t)gamedir_add_custom(&g->d, folder) : 0;
+}
+
 const char* ugcc_game_root(const UgccGame* g) { return g ? g->d.root : ""; }
 
 const char* ugcc_game_layer(const UgccGame* g, int32_t index)

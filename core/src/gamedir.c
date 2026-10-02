@@ -817,6 +817,147 @@ void gamedir_close(GameDir* g)
 	memset(g, 0, sizeof *g);
 }
 
+/* ---- custom songs (song.ini) ------------------------------------------------------------------ */
+
+typedef struct { char* key[32]; char* val[32]; u32 n; } Ini;
+
+static void ini_free(Ini* in)
+{
+	u32 i;
+	for (i = 0; i < in->n; i++) { free(in->key[i]); free(in->val[i]); }
+	memset(in, 0, sizeof *in);
+}
+
+/* "Key = value" lines; [sections], ; and # comments skipped; blanks trimmed */
+static void ini_parse(const char* t, size_t n, Ini* in)
+{
+	size_t p = 0;
+	memset(in, 0, sizeof *in);
+	if (n >= 3 && (u8)t[0] == 0xef && (u8)t[1] == 0xbb && (u8)t[2] == 0xbf) p = 3;
+	while (p < n) {
+		size_t e = p, a, b, eq;
+		while (e < n && t[e] != '\n') e++;
+		a = p; b = e;
+		while (a < b && (t[a] == ' ' || t[a] == '\t')) a++;
+		while (b > a && (t[b - 1] == ' ' || t[b - 1] == '\t' || t[b - 1] == '\r')) b--;
+		p = e + 1;
+		if (a == b || t[a] == ';' || t[a] == '#' || t[a] == '[') continue;
+		for (eq = a; eq < b && t[eq] != '='; eq++) {}
+		if (eq == b || in->n == 32) continue;
+		{
+			size_t ke = eq, vs = eq + 1;
+			while (ke > a && (t[ke - 1] == ' ' || t[ke - 1] == '\t')) ke--;
+			while (vs < b && (t[vs] == ' ' || t[vs] == '\t')) vs++;
+			in->key[in->n] = dup_n((const u8*)t + a, ke - a);
+			in->val[in->n] = dup_n((const u8*)t + vs, b - vs);
+			if (in->key[in->n] && in->val[in->n]) in->n++;
+			else { free(in->key[in->n]); free(in->val[in->n]); }
+		}
+	}
+}
+
+static const char* ini_get(const Ini* in, const char* key)
+{
+	u32 i;
+	for (i = 0; i < in->n; i++) {
+		const char *a = in->key[i], *b = key;
+		while (*a && *b && (*a | 0x20) == (*b | 0x20)) { a++; b++; }
+		if (!*a && !*b) return in->val[i];
+	}
+	return NULL;
+}
+
+/* a decimal like 1.250 (no locale) */
+static float ini_num(const Ini* in, const char* key, float def)
+{
+	const char* s = ini_get(in, key);
+	float v = 0.0f, scale = 1.0f;
+	bool any = false, neg = false;
+	if (!s) return def;
+	if (*s == '-') { neg = true; s++; }
+	for (; *s >= '0' && *s <= '9'; s++) { v = v * 10.0f + (float)(*s - '0'); any = true; }
+	if (*s == '.') for (s++; *s >= '0' && *s <= '9'; s++) { scale /= 10.0f; v += (float)(*s - '0') * scale; any = true; }
+	return any ? (neg ? -v : v) : def;
+}
+
+typedef struct { GameDir* g; const char* folder; u32 added; } CustomScan;
+
+static void custom_one(const char* name, bool is_dir, void* ctx)
+{
+	static const char* const diffs[4] = { "Easy", "Normal", "Hard", "Extra" };
+	static const char* const files[4] = { "easy.dat", "normal.dat", "hard.dat", "extra.dat" };
+	CustomScan* cs = (CustomScan*)ctx;
+	GameDir* g = cs->g;
+	char dir[1100], path[1400];
+	const char* v;
+	size_t n = 0;
+	u8* b;
+	Ini in;
+	GdSong s;
+	u32 k, id, i;
+	bool any = false;
+	if (!is_dir || !u_join(dir, sizeof dir, cs->folder, name) || !u_join(path, sizeof path, dir, "song.ini")) return;
+	b = u_read_all(path, &n, 1u << 16);
+	if (!b) return;
+	ini_parse((const char*)b, n, &in);
+	free(b);
+	memset(&s, 0, sizeof s);
+	/* an id of its own, from its folder's name, clear of the game's */
+	for (id = 2166136261u, i = 0; name[i]; i++) id = (id ^ (u8)name[i]) * 16777619u;
+	id = 0x40000000u | (id & 0x0fffffffu);
+	for (i = 0; i < g->count; i++) if (g->songs[i].id == id) { id++; i = (u32)-1; }
+	s.id = id;
+	s.genre = (u32)ini_num(&in, "Genre", GD_GENRE_CUSTOM);
+	s.text[GD_TEXT_TITLE] = dup_s((v = ini_get(&in, "Title")) && v[0] ? v : name);
+	s.text[GD_TEXT_ARTIST] = dup_s((v = ini_get(&in, "Artist")) ? v : "");
+	s.text[GD_TEXT_SORT] = dup_s((v = ini_get(&in, "Sort")) && v[0] ? v : s.text[GD_TEXT_TITLE]);
+	s.text[GD_TEXT_SHORT] = dup_s(name);
+	s.text[GD_TEXT_BPM] = dup_s((v = ini_get(&in, "Bpm")) ? v : "");
+	s.text[GD_TEXT_DURATION] = dup_s((v = ini_get(&in, "Duration")) ? v : "");
+	s.text[GD_TEXT_CUSTOM_DIR] = dup_s(dir);
+	if ((v = ini_get(&in, "Music")) && v[0] && u_join(path, sizeof path, dir, v) && u_is_file(path)) s.text[GD_TEXT_MUSIC_PATH] = dup_s(path);
+	if ((v = ini_get(&in, "Jacket")) && v[0] && u_join(path, sizeof path, dir, v) && u_is_file(path)) {
+		s.text[GD_TEXT_JACKET_PATH] = dup_s(path);
+		s.has_jacket = true;
+	}
+	for (k = 0; k < 4; k++) {
+		s.level[k] = (u32)ini_num(&in, diffs[k], 0.0f);
+		if (s.level[k] && u_join(path, sizeof path, dir, files[k]) && u_is_file(path)) {
+			s.text[GD_TEXT_CHART_PATH + k] = dup_s(path);
+			s.text[GD_TEXT_CHART_STEM + k] = dup_n((const u8*)files[k], strlen(files[k]) - 4);
+			s.has_chart[k] = true;
+			any = true;
+		}
+	}
+	s.preview_start_ms = (u32)ini_num(&in, "PreviewStart", 0.0f);
+	s.preview_end_ms = (u32)ini_num(&in, "PreviewEnd", 0.0f);
+	s.cam_dist_scale = ini_num(&in, "CameraScale", 1.0f);
+	if (!(s.cam_dist_scale > 0.0f)) s.cam_dist_scale = 1.0f;
+	s.se_set = (u32)ini_num(&in, "SeSet", 0.0f);
+	s.fx_skin = (u32)ini_num(&in, "FxSkin", 0.0f);
+	ini_free(&in);
+	song_fill_empty(&s);
+	if (!any || !s.text[GD_TEXT_MUSIC_PATH][0]) { g->skipped++; song_free(&s); return; }
+	{
+		GdSong* ns = (GdSong*)realloc(g->songs, (g->count + 1) * sizeof *ns);
+		if (!ns) { song_free(&s); return; }
+		g->songs = ns;
+		g->songs[g->count++] = s;
+		cs->added++;
+	}
+}
+
+u32 gamedir_add_custom(GameDir* g, const char* folder)
+{
+	CustomScan cs;
+	if (!g || !g->kind || !folder || !folder[0] || !u_is_dir(folder)) return 0;
+	cs.g = g;
+	cs.folder = folder;
+	cs.added = 0;
+	u_dir_each(folder, custom_one, &cs);
+	return cs.added;
+}
+
 bool gamedir_find(const GameDir* g, const char* rel, char* out, size_t n)
 {
 	u32 i;

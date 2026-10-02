@@ -264,10 +264,22 @@ namespace Ugcc
 			else Screen.SetResolution(Mathf.Max(960, Display.main.systemWidth * 2 / 3), Mathf.Max(540, Display.main.systemHeight * 2 / 3), FullScreenMode.Windowed);
 		}
 
+		/// <summary>Where custom songs are read from (the stage editor's, docs/stage-project.md): a Songs
+		/// folder beside the game, and one in the player's data (where ugcc_build puts them).</summary>
+		public static string[] SongRoots
+		{
+			get {
+				return new[] {
+					Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Songs")),
+					Path.Combine(Application.persistentDataPath, "Songs")
+				};
+			}
+		}
+
 		bool OpenGame(string folder)
 		{
 			try {
-				Game g = Game.Open(folder.Trim().Trim('"'));
+				Game g = Game.Open(folder.Trim().Trim('"'), SongRoots);
 				if (game != null) game.Dispose();
 				game = g;
 				folderError = "";

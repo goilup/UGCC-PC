@@ -44,8 +44,11 @@ if ($Opus -or -not (Test-Path $opusLib)) {
 # ---- the core -------------------------------------------------------------------
 $src = Join-Path $PSScriptRoot 'src'
 $files = 'chart.c', 'judge.c', 'score.c', 'render_project.c', 'config.c', 'input_sides.c',
-	'gz.c', 'ufile.c', 'src_chart.c', 'gamedir.c', 'texdec.c', 'media.c', 'stage.c', 'items.c', 'rules.c', 'datfile.c', 'ugcc_api.c' |
+	'gz.c', 'ufile.c', 'src_chart.c', 'gamedir.c', 'texdec.c', 'media.c', 'stage.c', 'items.c', 'rules.c', 'datfile.c',
+	'json.c', 'project.c', 'stagebuild.c', 'ugcc_api.c' |
 	ForEach-Object { Join-Path $src $_ }
+# the programs below take the modules as sources (their functions are not the DLL's exports)
+[string[]]$mods = $files | Where-Object { $_ -notlike '*ugcc_api.c' }
 [string[]]$warn = @('-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-missing-field-initializers', '-Wno-sign-compare', '-D_CRT_SECURE_NO_WARNINGS', '-D_CRT_NONSTDC_NO_WARNINGS')
 & $clang -std=c11 @opt @warn "-I$src" ('-I' + (Join-Path $opusSrc 'include')) -shared -o (Join-Path $out 'ugcc_core.dll') @files $opusLib
 if ($LASTEXITCODE) { throw 'ugcc_core.dll failed' }
@@ -54,6 +57,11 @@ if ($LASTEXITCODE) { throw 'core_test.exe failed' }
 # the chart writer's round trip over a game's charts (tests/dat_roundtrip.c)
 & $clang -std=c11 @opt @warn (Join-Path $PSScriptRoot 'tests\dat_roundtrip.c') (Join-Path $src 'datfile.c') (Join-Path $src 'gz.c') (Join-Path $src 'ufile.c') -o (Join-Path $out 'dat_roundtrip.exe')
 if ($LASTEXITCODE) { throw 'dat_roundtrip.exe failed' }
+# the stage build (tools/ugcc_build.c) and the slide solver's proof over a game's charts (tests/slide_solve.c)
+& $clang -std=c11 @opt @warn "-I$src" ('-I' + (Join-Path $opusSrc 'include')) (Join-Path $PSScriptRoot 'tools\ugcc_build.c') @mods $opusLib -o (Join-Path $out 'ugcc_build.exe')
+if ($LASTEXITCODE) { throw 'ugcc_build.exe failed' }
+& $clang -std=c11 @opt @warn "-I$src" ('-I' + (Join-Path $opusSrc 'include')) (Join-Path $PSScriptRoot 'tests\slide_solve.c') @mods $opusLib -o (Join-Path $out 'slide_solve.exe')
+if ($LASTEXITCODE) { throw 'slide_solve.exe failed' }
 $plug = Join-Path $root 'unity\Assets\Plugins\x86_64'
 if (Test-Path (Join-Path $root 'unity\Assets')) {
 	New-Item -ItemType Directory -Force $plug | Out-Null

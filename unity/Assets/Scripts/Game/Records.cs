@@ -72,6 +72,7 @@ namespace Ugcc
 
 		public static string SongKey(Game g, Song s)
 		{
+			if (s.IsCustom) return "custom/" + s.Short;               // the same song whichever game it is played with
 			return (g.Info.Kind == GameKind.WaiWaiParty ? "wwp/" : "arcade/") + s.Short;
 		}
 
