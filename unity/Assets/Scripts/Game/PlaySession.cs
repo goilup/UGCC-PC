@@ -154,6 +154,8 @@ namespace Ugcc
 			Hits.SetVolume(st.hitVolume);
 		}
 
+		int JudgeMsAt(PlayInput.Change ch) { return (int)Math.Floor(Clock.SongSecondsAt(ch.Real) * 1000.0) + JudgeOffsetMs; }
+
 		/// <summary>One frame: input, judge, events.</summary>
 		public void Update()
 		{
@@ -171,7 +173,11 @@ namespace Ugcc
 			if (!Autoplay) {
 				for (int i = 0; i < input.Changes.Count; i++) {
 					PlayInput.Change ch = input.Changes[i];
-					int t = (int)Math.Floor(Clock.SongSecondsAt(ch.Real) * 1000.0) + JudgeOffsetMs;
+					int t = JudgeMsAt(ch);
+					// a button that is a press and a direction at once (the d-pad, the face buttons) comes as two
+					// changes at one time: they are one input, as the game reads one frame -- a HIT that takes the
+					// press takes its direction with it, which must not reach the SLIDE after it (judged early)
+					while (i + 1 < input.Changes.Count && JudgeMsAt(input.Changes[i + 1]) == t) ch = input.Changes[++i];
 					CoreInput ci = Flip(ch.State);
 					bool left = ci.Held0 != 0 && heldWas0 == 0, right = ci.Held1 != 0 && heldWas1 == 0;
 					heldWas0 = ci.Held0;

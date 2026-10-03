@@ -281,7 +281,7 @@ namespace Ugcc
 				if (n.IsAdlib) {                                           // AD-LIB marks are hidden
 					// VISIBLE: an AD-LIB shows the approach ring, whatever else hides the marks (0x75490..0x75604)
 					if (md.Visible && !m.Judged && nowMs < n.TimeMs && nowMs >= n.AppearMs)
-						Quad(new Vector3(n.X, n.Y, n.Z), RingRadius(n, nowMs) / RingThinAt, Art.RingThin, Theme.ApproachRing, 0f, false);
+						Quad(HeadAt(n, nowMs), RingRadius(n, nowMs) / RingThinAt, Art.RingThin, Theme.ApproachRing, 0f, false);
 					continue;
 				}
 				// the items: SUDDEN shows a mark from 0.5 s before it, HIDDEN hides it from 0.2 s before, STEALTH always (0x770c4..)
@@ -297,7 +297,7 @@ namespace Ugcc
 				}
 				if (!shown) continue;
 				if (nowMs < n.AppearMs) continue;                          // not on screen yet (its approach length)
-				Vector3 p = new Vector3(n.X, n.Y, n.Z);
+				Vector3 p = HeadAt(n, nowMs);                              // on the rail, or flying in onto it
 				Color32 c = MarkColor(n);
 				float r = MarkRadius(n.Type);
 				int dt = n.TimeMs - nowMs;
@@ -338,6 +338,14 @@ namespace Ugcc
 		}
 
 		static Color32 Tint(Color32 c, byte a) { c.a = a; return c; }
+
+		/// <summary>Where a mark's head is drawn: its rail point, or on its way there from the arrow
+		/// vector's head while it flies in (flag_25; wwp3ds note-looks.md 2.2) -- its ring and arrows with it.</summary>
+		static Vector3 HeadAt(Note n, int nowMs)
+		{
+			float k = n.FlyLeft(nowMs);
+			return new Vector3(n.X + n.FlyX * k, n.Y + n.FlyY * k, n.Z + n.FlyZ * k);
+		}
 
 		/// <summary>A mark's fade in: a short one as it appears.</summary>
 		static byte Fade(Note n, int nowMs) { return (byte)(255 * Mathf.Clamp01((nowMs - n.AppearMs) / 150f)); }

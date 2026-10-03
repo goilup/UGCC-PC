@@ -21,7 +21,9 @@ namespace Ugcc
 		static readonly int[] ToolOrder = { ToolSelect, EdType.Hit, EdType.Slide, EdType.Hold, EdType.Critical, EdType.Scratch, EdType.Beat, EdType.SlideHold, EdType.DualHold, ToolAdlib, EdType.Multi };
 		static readonly string[] ToolKeys = { "V", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0" };
 
-		int diff = 2;
+		int diffAt = 2;
+		/// <summary>The difficulty shown; the project's course, camera and stage are its (a difficulty can have its own).</summary>
+		int diff { get { return diffAt; } set { diffAt = value; if (p != null) p.ActiveDiff = value; } }
 		double cursorBeat, viewStart = -2, viewBeats = 16;
 		int tool = EdType.Hit;
 		float toolDir = 90f;
@@ -35,8 +37,8 @@ namespace Ugcc
 
 		string ChartLegend()
 		{
-			return recording ? "RECORDING: play the notes with the game's controls.   Esc stops." :
-			       "1-9 0 notes  V select  QWE A D ZXC arrows  Enter place at the cursor  Del delete  [ ] grid  Space play  Tab record  F5 playtest  Ctrl+wheel zoom";
+			return recording ? "RECORDING: play the notes with your game controls. Esc stops." :
+			       "1-9, 0: note type    V: select    QWE AD ZXC: arrow    Enter: place    Del: delete    [ ]: grid    Space: play    Tab: record    F5: playtest    Ctrl+wheel: zoom";
 		}
 
 		// ---- the tab ---------------------------------------------------------------------------------
@@ -55,7 +57,7 @@ namespace Ugcc
 			if (Notes == null) {
 				Panel(new Rect(area.x, midY, area.width, midH + 12 * u + tlH));
 				Ui.Text(new Rect(area.x, midY + 60 * u, area.width, 50 * u), "No " + DiffName(diff) + " chart yet.", 30 * u, Theme.PanelText, TextAnchor.MiddleCenter, true);
-				if (Button(new Rect(area.center.x - 470 * u, midY + 130 * u, 300 * u, 56 * u), "Make it")) {
+				if (Button(new Rect(area.center.x - 470 * u, midY + 130 * u, 300 * u, 56 * u), "Start empty")) {
 					Changing();
 					p.Charts[diff] = new List<EdNote>();
 					if (p.Level[diff] <= 0) p.Level[diff] = new[] { 2, 5, 8, 11 }[diff];
@@ -63,8 +65,8 @@ namespace Ugcc
 				}
 				if (Button(new Rect(area.center.x - 150 * u, midY + 130 * u, 300 * u, 56 * u), "From the music", false, audio.Clip != null)) AutoChart(diff, false);
 				int harder = HarderSource(diff);
-				if (Button(new Rect(area.center.x + 170 * u, midY + 130 * u, 300 * u, 56 * u), harder >= 0 ? "From " + DiffName(harder) : "From a harder one", false, harder >= 0)) DeriveChart(diff);
-				Ui.Fit(new Rect(area.x, midY + 206 * u, area.width, 30 * u), "Empty, a starting chart the editor makes from the music's attacks, or an easier one made from a harder chart: play it, then change what you like.", 18 * u, Theme.PanelLabel, TextAnchor.MiddleCenter);
+				if (Button(new Rect(area.center.x + 170 * u, midY + 130 * u, 300 * u, 56 * u), harder >= 0 ? "From " + DiffName(harder) : "From a harder chart", false, harder >= 0)) DeriveChart(diff);
+				Ui.Para(new Rect(area.x + 40 * u, midY + 206 * u, area.width - 80 * u, 60 * u), "Start with an empty chart, let the editor draft one from the music, or simplify a harder chart. Then play it and change whatever you like.", 18 * u, Theme.PanelLabel, TextAnchor.UpperCenter);
 				return;
 			}
 			Preview(pv);
@@ -231,7 +233,7 @@ namespace Ugcc
 				if (sx < r.x || sx > r.xMax) continue;
 				Ui.Fill(new Rect(sx - 1, r.y, 2, rulerH), Theme.A(Color.white, 0.85f));
 				Ui.Fill(new Rect(sx - 1, r.y + rulerH, 2, 18 * u), Theme.A(Color.white, 0.85f));
-				Ui.Text(new Rect(sx + 4 * u, r.y + rulerH + 1 * u, 160 * u, 16 * u), sec.Name.ToUpperInvariant(), 12 * u, Theme.A(Color.white, 0.85f), TextAnchor.UpperLeft, true);
+				if (r.xMax - sx > 40 * u) Ui.Fit(new Rect(sx + 4 * u, r.y + rulerH + 1 * u, Mathf.Min(160 * u, r.xMax - sx - 8 * u), 16 * u), sec.Name.ToUpperInvariant(), 12 * u, Theme.A(Color.white, 0.85f), TextAnchor.UpperLeft, true);
 			}
 
 			// the waveform
@@ -258,7 +260,7 @@ namespace Ugcc
 				bool isBeat = Math.Abs(b - Math.Round(b)) < 1e-6, isBar = isBeat && Mod(Math.Round(b), 4) == 0;
 				Color c = isBar ? Theme.A(Color.white, 0.55f) : isBeat ? Theme.A(Color.white, 0.25f) : Theme.A(Color.white, 0.1f);
 				Ui.Fill(new Rect(x - (isBar ? 1f : 0.5f), r.y + rulerH, isBar ? 2f : 1f, r.height - rulerH), c);
-				if (isBar && pxPerBeat * 4 > 40 * u)
+				if (isBar && pxPerBeat * 4 > 40 * u && x + 34 * u < r.xMax)
 					Ui.Text(new Rect(x + 4 * u, r.y, 80 * u, rulerH), (Math.Round(b) / 4 + 1).ToString("0"), 15 * u, Theme.A(Color.white, 0.8f), TextAnchor.MiddleLeft, true);
 			}
 			// tempo changes
@@ -266,7 +268,7 @@ namespace Ugcc
 				float x = BeatX(p.TempoBeat[i]);
 				if (x < r.x || x > r.xMax) continue;
 				Ui.Fill(new Rect(x - 1, r.y, 2, r.height), Theme.A(Theme.Accent, 0.8f));
-				Ui.Text(new Rect(x + 3 * u, r.y + rulerH, 120 * u, 18 * u), p.TempoBpm[i] + " BPM", 13 * u, Theme.Accent, TextAnchor.UpperLeft, true);
+				if (r.xMax - x > 70 * u) Ui.Text(new Rect(x + 3 * u, r.y + rulerH, 120 * u, 18 * u), p.TempoBpm[i] + " BPM", 13 * u, Theme.Accent, TextAnchor.UpperLeft, true);
 			}
 
 			if (edit && Notes != null) DrawNotes(r);
@@ -472,7 +474,7 @@ namespace Ugcc
 
 		void FollowPlayhead()
 		{
-			if (page != Page.Chart || drag != Drag.None) return;
+			if ((page != Page.Chart && page != Page.Course) || drag != Drag.None) return;
 			if (playBeat > viewStart + viewBeats * 0.75 || playBeat < viewStart) viewStart = playBeat - viewBeats * 0.25;
 		}
 
@@ -635,6 +637,53 @@ namespace Ugcc
 			return Mathf.Abs(deg - k * 45f) < 0.01f ? n[(k % 8 + 8) % 8] : deg.ToString("0.#") + " degrees";
 		}
 
+		// ---- the fly-in: where from, and when it lands (the note's "flyin", docs/stage-project.md) ---------
+
+		static readonly string[] FlyFrom = { "Right", "Left", "Above", "Below", "Ahead", "Behind" };
+		static readonly double[] FlyYaw = { 90, -90, 0, 0, 0, 180 }, FlyElev = { 0, 0, 90, -90, 0, 0 };
+
+		/// <summary>A fly-in note's settings (the core's defaults when the file just says true); the next y.</summary>
+		float FlyInPanel(EdNote n, float x, float y, float w, float rh)
+		{
+			JObj fo = n.FlyIn as JObj;
+			Func<string, double, double> get = (k, d) => fo != null ? fo.Num(k, d) : d;
+			double v, yaw = get("yaw", 90), elev = get("elev", 0);
+			Label(new Rect(x, y, 100 * u, rh), "From", true);
+			if (Number(new Rect(x + 100 * u, y, 200 * u, rh), "fdist", get("dist", 20), 1, 0.5, 500, "0.#", out v)) SetFly(n, "dist", v);
+			Label(new Rect(x + 320 * u, y, 110 * u, rh), "Lands", true);
+			if (Number(new Rect(x + 430 * u, y, 200 * u, rh), "flands", get("lands", 1), 0.25, 0, 32, "0.##", out v)) SetFly(n, "lands", v);
+			Ui.Fit(new Rect(x + 650 * u, y, w - 650 * u, rh), "From: distance (units)   Lands: beats before the note", 15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+			y += rh + 8 * u;
+			Label(new Rect(x, y, 100 * u, rh), "Yaw", true);
+			if (Number(new Rect(x + 100 * u, y, 200 * u, rh), "fyaw", yaw, 15, -360, 360, "0.#", out v)) SetFly(n, "yaw", v);
+			Label(new Rect(x + 320 * u, y, 110 * u, rh), "Height", true);
+			if (Number(new Rect(x + 430 * u, y, 200 * u, rh), "felev", elev, 15, -90, 90, "0.#", out v)) SetFly(n, "elev", v);
+			Ui.Fit(new Rect(x + 650 * u, y, w - 650 * u, rh), "Angles in degrees, in world space", 15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+			y += rh + 8 * u;
+			float bw = Mathf.Min(110 * u, (w - 5 * 6 * u) / 6);
+			for (int i = 0; i < FlyFrom.Length; i++) {
+				bool on = Math.Abs(yaw - FlyYaw[i]) < 0.01 && Math.Abs(elev - FlyElev[i]) < 0.01;
+				if (Button(new Rect(x + i * (bw + 6 * u), y, bw, 36 * u), FlyFrom[i], on) && !on) {
+					Changing();
+					JObj o = fo ?? new JObj();
+					o["yaw"] = FlyYaw[i];
+					o["elev"] = FlyElev[i];
+					n.FlyIn = o;
+					Changed();
+				}
+			}
+			return y + 48 * u;
+		}
+
+		void SetFly(EdNote n, string key, double v)
+		{
+			Changing();
+			JObj o = n.FlyIn as JObj;
+			if (o == null) { o = new JObj(); n.FlyIn = o; }
+			o[key] = v;
+			Changed();
+		}
+
 		// ---- the inspector and the checks --------------------------------------------------------------
 
 		void Inspector(Rect r)
@@ -674,13 +723,14 @@ namespace Ugcc
 				if (Button(new Rect(x + 360 * u, y, 170 * u, 38 * u), "FAKE", n.Fake)) { Changing(); n.Fake = !n.Fake; Changed(); }
 				if (Button(new Rect(x + w - 150 * u, y, 150 * u, 38 * u), "Delete")) { Changing(); Notes.Remove(n); sel.Clear(); Changed(); return; }
 				y += 52 * u;
+				if (n.FlyIn != null && !EdType.IsSlide(n.Type)) y = FlyInPanel(n, x, y, w, rh);
 				if (EdType.IsSlide(n.Type)) {
 					float wr = Mathf.Min(70 * u, (r.yMax - y - 200 * u) / 2.4f);
 					if (wr > 30 * u) {
 						Wheel(new Vector2(x + wr * 1.3f, y + wr * 1.3f), wr, n.Dir, false);
 						if (n.Dual) Wheel(new Vector2(x + wr * 4f, y + wr * 1.3f), wr, n.Dir2, true);
-						Ui.Fit(new Rect(x + wr * (n.Dual ? 5.6f : 3f), y, w - wr * (n.Dual ? 5.6f : 3f), wr * 2.6f),
-						       "The arrow points this way on screen, whatever the camera does: the build solves it from the camera (keys QWE A D ZXC, Shift for the second).", 17 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+						Ui.Para(new Rect(x + wr * (n.Dual ? 5.6f : 3f), y, w - wr * (n.Dual ? 5.6f : 3f), wr * 2.6f),
+						       "The arrow points this way on screen, whatever the camera does. Set it with QWE / AD / ZXC (hold Shift for the second arrow).", 17 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
 						y += wr * 2.6f + 10 * u;
 					}
 				}
@@ -692,7 +742,7 @@ namespace Ugcc
 				if (Button(new Rect(x + 320 * u, y, 150 * u, 40 * u), "AD-LIB")) { Changing(); bool all = one.TrueForAll(q => q.Adlib); foreach (EdNote n in sel) n.Adlib = !all; Changed(); }
 				if (Button(new Rect(x + 480 * u, y, 150 * u, 40 * u), "FAKE")) { Changing(); bool all = one.TrueForAll(q => q.Fake); foreach (EdNote n in sel) n.Fake = !all; Changed(); }
 				y += 52 * u;
-				Ui.Fit(new Rect(x, y, w, 30 * u), "Shift+Left / Right moves them by the grid; Alt+Left / Right changes the sustains' length; Ctrl+C copies.", 17 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+				Ui.Fit(new Rect(x, y, w, 30 * u), "Shift+← / → moves them one grid step. Alt+← / → changes hold lengths. Ctrl+C copies.", 17 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
 				y += 40 * u;
 			} else {
 				Ui.Text(new Rect(x, y, w, 34 * u), DiffName(diff) + "  level " + p.Level[diff], 26 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
@@ -701,8 +751,9 @@ namespace Ugcc
 				foreach (EdNote n in Notes) { if (EdType.IsSlide(n.Type)) slides++; if (n.Sustained) sus++; if (n.Adlib) adlibs++; if (n.Fake) fakes++; }
 				Ui.Fit(new Rect(x, y, w, 30 * u), string.Format("{0} notes   {1} slides   {2} sustained   {3} AD-LIB{4}", Notes.Count - fakes, slides, sus, adlibs, fakes > 0 ? "   " + fakes + " fake" : ""), 19 * u, Theme.PanelText, TextAnchor.MiddleLeft);
 				y += 36 * u;
+				y = ShotPanel(x, y, w);
 				y += HelpBlock(x, y, w);
-				Ui.Fit(new Rect(x, y, w, 60 * u), "Pick a note kind above and click the timeline, or press Enter to put one at the cursor. RECORD plays the song while you play the notes.", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
+				Ui.Para(new Rect(x, y, w, 60 * u), "Pick a note type above, then click the timeline or press Enter to place one at the cursor. RECORD plays the song while you play the notes in.", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
 				y += 64 * u;
 			}
 			Checks(new Rect(r.x + 12 * u, y + 6 * u, r.width - 24 * u, r.yMax - y - 18 * u));
@@ -752,14 +803,14 @@ namespace Ugcc
 				y += 30 * u;
 				shown++;
 			}
-			if (shown == 0) Ui.Fit(new Rect(r.x + 8 * u, y, r.width, 28 * u), "All clear: the games will take this chart.", 17 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+			if (shown == 0) Ui.Fit(new Rect(r.x + 8 * u, y, r.width, 28 * u), "No problems found.", 17 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
 		}
 
 		// ---- the preview ---------------------------------------------------------------------------------
 
 		Vector3 RailAt(double ms)
 		{
-			RailPoint[] rail = pvRail;
+			RailPoint[] rail = LiveRail;
 			if (rail.Length == 0) return Vector3.zero;
 			int lo = 0, hi = rail.Length;
 			while (lo < hi) { int mid = (lo + hi) >> 1; if (rail[mid].TimeMs <= ms) lo = mid + 1; else hi = mid; }
@@ -808,20 +859,31 @@ namespace Ugcc
 
 		void Preview(Rect r)
 		{
+			// COURSE & CAMERA can show the game's whole 9:16 frame (else the middle of it, 1:1)
+			pvFrame = page == Page.Course && pvTall ? AspectMode.Arcade : AspectMode.Square;
+			if (pvFrame == AspectMode.Arcade) {
+				Ui.Fill(r, new Color(0f, 0f, 0f, 0.55f));
+				float w9 = Mathf.Round(r.height * ViewFraming.ArcadeAspect);
+				r = new Rect(Mathf.Round(r.center.x - w9 * 0.5f), r.y, w9, r.height);
+			}
 			if (!Draw3D(r)) Ui.VGrad(r, new Color(0.02f, 0.03f, 0.08f), new Color(0.06f, 0.08f, 0.18f));
 			Ui.Frame(r, Theme.PanelFrame, 1.5f * u);
 			double beat = audio.Playing ? playBeat : cursorBeat, ms = p.MsAt(beat);
 			if (pvChart == null || pvRail.Length < 2) {
-				Ui.Fit(new Rect(r.x + 20 * u, r.y, r.width - 40 * u, r.height), buildError.Length > 0 ? buildError : report != null && report.Errors > 0 ? "The chart has errors: see the checks." : "Building...",
+				Ui.Fit(new Rect(r.x + 20 * u, r.y, r.width - 40 * u, r.height), buildError.Length > 0 ? buildError : report != null && report.Errors > 0 ? "This chart has errors. See Checks." : "Building...",
 				       20 * u, Theme.PanelLabel, TextAnchor.MiddleCenter);
 				return;
 			}
-			CoreCamera cc = pvChart.CameraAt((int)ms);
+			CoreCamera cc = ViewCamera((int)ms);
 			Rect vp;
 			float tw, th;
-			ViewFraming.Frame(AspectMode.Square, r.width, r.height, cc.FovyDeg, out vp, out tw, out th);
+			ViewFraming.Frame(pvFrame, r.width, r.height, cc.FovyDeg, out vp, out tw, out th);
 			pvMvp = ViewFraming.Projection(cc, tw, th) * ViewFraming.View(cc);
 			pvRect = r;
+			pvTanW = tw;
+			pvTanH = th;
+			bool dir = page == Page.Course && director;
+			if (dir) DirectorUnder(r);
 			double beatMs = 60000.0 / p.BpmAt(beat), ahead = 8 * beatMs, behind = 1.5 * beatMs;
 			// the way: ahead and behind the rider
 			Vector2 prev = Vector2.zero;
@@ -870,8 +932,10 @@ namespace Ugcc
 				Ui.Sprite(rider, 26 * u, 0f, Art.Glow, Theme.RiderGlow, true);
 				Ui.Disc(rider, 6 * u, Theme.Rider, 16);
 			}
+			if (dir) DirectorOver(r, ms);
+			string view = page != Page.Course ? "1:1 view" : director ? "Director's view" : compareOn && official != null ? "The game's own camera" : pvTall ? "9:16 view" : "1:1 view";
 			Ui.Fit(new Rect(r.x + 10 * u, r.y + 6 * u, r.width - 20 * u, 24 * u),
-			       string.Format("1:1 view   bar {0}  beat {1}", Math.Floor(beat / 4) + 1, (Mod(beat, 4) + 1).ToString("0.00")), 16 * u, Theme.A(Color.white, 0.7f), TextAnchor.MiddleLeft);
+			       string.Format("{0}   bar {1}, beat {2}", view, Math.Floor(beat / 4) + 1, (Mod(beat, 4) + 1).ToString("0.00")), 16 * u, Theme.A(Color.white, 0.7f), TextAnchor.MiddleLeft);
 		}
 
 		// ---- recording ---------------------------------------------------------------------------------
@@ -893,7 +957,7 @@ namespace Ugcc
 			sel.Clear();
 			input.Enable();
 			StartPlayback(Math.Max(Math.Ceiling(p.BeatAt(0)), cursorBeat - 4));    // a bar to come in on
-			Say("Recording: play the notes with the game's controls. Esc stops.");
+			Say("Recording. Play the notes with your game controls; Esc stops.");
 		}
 
 		void StopRecording()
@@ -903,7 +967,7 @@ namespace Ugcc
 			input.Disable();
 			if (Notes != null) StageProject.SortNotes(Notes);
 			Changed();
-			Say("Recorded " + recCount + " notes. Ctrl+Z takes them all back.");
+			Say("Recorded " + recCount + " notes. Ctrl+Z removes them all.");
 		}
 
 		void RecordFrame()

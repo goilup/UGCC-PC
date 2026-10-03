@@ -93,11 +93,11 @@ namespace Ugcc
 				pvCam.targetTexture = pvRT;
 			}
 			int ms = (int)p.MsAt(audio.Playing ? playBeat : cursorBeat);
-			CoreCamera cc = pvChart.CameraAt(ms);
+			CoreCamera cc = ViewCamera(ms);
 			Matrix4x4 view = ViewFraming.View(cc);
 			Rect vp;
 			float tw, th;
-			ViewFraming.Frame(AspectMode.Square, w, h, cc.FovyDeg, out vp, out tw, out th);
+			ViewFraming.Frame(pvFrame, w, h, cc.FovyDeg, out vp, out tw, out th);
 			pvCam.rect = new Rect(0, 0, 1, 1);
 			pvCam.worldToCameraMatrix = view;
 			pvCam.projectionMatrix = ViewFraming.Projection(cc, tw, th);
@@ -138,8 +138,13 @@ namespace Ugcc
 			}
 			StageItem[] items = new StageItem[n];
 			int end = Math.Max(pvChart.Info.EndMs, pvChart.Info.RailEndMs);
-			for (int t = 0; t <= end; t += 250) {
-				CoreCamera cc = pvChart.CameraAt(t);
+			// the game's camera over the song (the song's distance multiplier on it, as the game has it)
+			int[] times = new int[end / 250 + 1];
+			for (int i = 0; i < times.Length; i++) times[i] = i * 250;
+			CoreCamera[] cams = pvRail.Length > 0 ? Chart.Eval(pvKeys, pvRail, CamScale, times) : null;
+			for (int ti = 0; ti < times.Length; ti++) {
+				int t = times[ti];
+				CoreCamera cc = cams != null ? cams[ti] : pvChart.CameraAt(t);
 				Rect vp;
 				float tw, th;
 				ViewFraming.Frame(AspectMode.Arcade, 900, 1600, cc.FovyDeg, out vp, out tw, out th);

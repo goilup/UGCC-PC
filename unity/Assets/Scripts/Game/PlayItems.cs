@@ -59,6 +59,9 @@ namespace Ugcc
 		};
 
 		static readonly int[] ArcadeItems = { None, Safe, EasyTarget, MusicPlayer, Mirror, NoWay, Reverse, Hidden, Sudden, Just, Stealth, SuperSafe, Nothing, Impossible };
+		// the later arcade versions' (GC4MAX's boot/item.dat adds ONE HAND, PERFECT PLAYER, NO INFO, BREAK and VISIBLE)
+		static readonly int[] ArcadeItemsLater = { None, Safe, EasyTarget, MusicPlayer, Mirror, NoWay, Reverse, Hidden, Sudden, Just, Stealth, SuperSafe, Nothing, Impossible,
+		                                           OneHand, PerfectPlayer, NoInfo, Break, Visible };
 		static readonly int[] WwpSlots = { None, Safe, EasyTarget, SuperSafe, OneHand, PerfectPlayer, Break, Visible };
 		static readonly int[] WwpToggles = { Mirror, NoWay, Reverse, Hidden, Sudden, Just, Stealth };
 		static readonly int[] NoIds = new int[0];
@@ -71,8 +74,9 @@ namespace Ugcc
 
 		static bool Wwp(Game g) { return g != null && g.Info.Kind == GameKind.WaiWaiParty; }
 
-		/// <summary>The one-a-play items of this game, in its order (NONE first).</summary>
-		public static int[] Slots(Game g) { return Wwp(g) ? WwpSlots : ArcadeItems; }
+		/// <summary>The one-a-play items of this game, in its order (NONE first): Wai Wai Party's slot items; the arcade's,
+		/// with the later versions' when its boot/item.dat has them (VISIBLE among them); with no game data, all of UGCC's.</summary>
+		public static int[] Slots(Game g) { return Wwp(g) ? WwpSlots : g == null || !g.HasData || GameText.Item(g, Visible) != null ? ArcadeItemsLater : ArcadeItems; }
 		/// <summary>This game's free on / off items (none in the arcade).</summary>
 		public static int[] Toggles(Game g) { return Wwp(g) ? WwpToggles : NoIds; }
 

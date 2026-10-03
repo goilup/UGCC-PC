@@ -8,8 +8,11 @@
 //   that hits no mark -- per side, quiet for 200 ms after a judgement and after
 //   a MISS until the next hit: FreeTapDisableTimeAfterMark / AfterMissMark),
 //   UGCC's own (the skin's: a track rendered from the chart's marks, muted with
-//   the hit track), a sound pack (SoundPacks.cs: the same with the pack's
-//   sounds, and its taps), or none.
+//   the hit track, and its free taps), a sound pack (SoundPacks.cs: the same
+//   with the pack's sounds and taps), or none.  With no game's data the game's
+//   sounds are a custom song's own hit track (song.ini Shot...) with UGCC's
+//   ad-lib and taps over it, else UGCC's own; a custom song without a hit track
+//   on the arcade's data sounds its marks through UGCC's track.
 //
 //   Wai Wai Party: one-shot sounds per judgement from the song's sound set
 //   (sound/se_<set>_<role>.wav.opus, volumes from sound/SEList.csv), chosen by
@@ -44,11 +47,12 @@ namespace Ugcc
 		public enum Mode { Game = 0, Skin = 1, None = 2, Pack = 3 }
 
 		readonly AudioSource track, track2, oneShot, sustain;
-		readonly AudioClip trackClip, track2Clip;              // the game's hit track; UGCC's rendered one
+		readonly AudioClip trackClip;                          // the game's hit track (the song's own)
+		AudioClip track2Clip;                                  // UGCC's rendered one
 		readonly bool taps;                                    // the set has free-tap sounds
 		bool missLatch;                                        // no free tap after a MISS until the next hit
 		string label = "none";
-		readonly AudioClip bellClip;                           // UGCC's sounds: the ad-lib one-shot
+		AudioClip bellClip;                                    // UGCC's sounds: the ad-lib one-shot
 		readonly AudioClip[] se = new AudioClip[(int)Se.Count];
 		readonly float[] seVol = new float[(int)Se.Count];
 		float volume;
@@ -92,26 +96,19 @@ namespace Ugcc
 				if (trackClip != null) { track.clip = trackClip; track.volume = volume; parts.Add("the hit track"); }
 			}
 			if (mode == Mode.Pack && pack == null) mode = Mode.Skin;          // the pack is gone: UGCC's own
-			if (mode == Mode.Game && game != null && !game.HasData) mode = Mode.Skin;   // no game's data: no game sounds, UGCC's own
+			bool noData = game != null && !game.HasData;
+			// no game's data: the "game's sounds" are the song's own hit track with UGCC's ad-lib and taps over it,
+			// or, for a song without one, UGCC's own
+			if (mode == Mode.Game && noData && trackClip == null) mode = Mode.Skin;
+			int rate = AudioSettings.outputSampleRate > 0 ? AudioSettings.outputSampleRate : 48000;
 			if (mode == Mode.Skin || mode == Mode.Pack) {
-				int rate = AudioSettings.outputSampleRate > 0 ? AudioSettings.outputSampleRate : 48000;
 				SoundPack p = mode == Mode.Pack ? pack : null;
-				track2Clip = SynthHits.RenderTrack(notes, duals, endMs, rate, bpmAt, p);
-				track2.clip = track2Clip;
-				track2.volume = volume;
-				float[] bell = SynthHits.Get(SynthHits.Voice.Adlib, rate, p);
-				bellClip = AudioClip.Create("UGCC ad-lib", bell.Length, 1, rate, false);
-				bellClip.SetData(bell, 0);
-				Synth = true;
-				if (p != null) {
-					// the pack's taps (a press that hits no mark), when it has them
-					se[(int)Se.LTap] = Clip(p.Sound("tap_left.wav", rate), rate, "tap_left");
-					se[(int)Se.RTap] = Clip(p.Sound("tap_right.wav", rate), rate, "tap_right");
-					seVol[(int)Se.LTap] = seVol[(int)Se.RTap] = 1f;
-					parts.Add("the sound pack " + p.Name);
-				} else {
-					parts.Add("UGCC synthesized");
-				}
+				OwnTrack(notes, duals, endMs, rate, bpmAt, p);
+				OwnAdlibAndTaps(rate, p);
+				parts.Add(p != null ? "the sound pack " + p.Name : "UGCC synthesized");
+			} else if (mode == Mode.Game && noData) {
+				OwnAdlibAndTaps(rate, null);
+				parts.Add("UGCC's taps");
 			} else if (mode == Mode.Game) {
 				List<ArcadeSets.Set> arcade = ArcadeSets.Of(game);
 				if (arcade.Count > 0) {
@@ -122,9 +119,34 @@ namespace Ugcc
 					int k = set >= 1 && set <= Sets.Length ? set : song.Info.SeSet;
 					if (k >= 1 && k <= Sets.Length) { LoadSet(game, Sets[k - 1]); parts.Add("sound set " + k); }
 				}
+				// a custom song with no hit track on the arcade's data: its marks sound through UGCC's track, the tap set over it
+				if (trackClip == null && game.Info.Kind == GameKind.Arcade) {
+					OwnTrack(notes, duals, endMs, rate, bpmAt, null);
+					parts.Add("UGCC's track");
+				}
 			}
 			taps = se[(int)Se.LTap] != null || se[(int)Se.RTap] != null;
 			if (parts.Count > 0) label = string.Join(" + ", parts.ToArray());
+		}
+
+		/// <summary>UGCC's hit track: the chart's marks rendered with the skin's sounds or `p`'s, muted with the game's.</summary>
+		void OwnTrack(Note[] notes, Note[] duals, int endMs, int rate, Func<int, int> bpmAt, SoundPack p)
+		{
+			track2Clip = SynthHits.RenderTrack(notes, duals, endMs, rate, bpmAt, p);
+			track2.clip = track2Clip;
+			track2.volume = volume;
+			Synth = true;
+		}
+
+		/// <summary>UGCC's ad-lib bell and free taps (a press that hits no mark): `p`'s, else the skin's, else UGCC's own.</summary>
+		void OwnAdlibAndTaps(int rate, SoundPack p)
+		{
+			float[] bell = SynthHits.Get(SynthHits.Voice.Adlib, rate, p);
+			bellClip = AudioClip.Create("UGCC ad-lib", bell.Length, 1, rate, false);
+			bellClip.SetData(bell, 0);
+			se[(int)Se.LTap] = Clip((p != null ? p.Sound("tap_left.wav", rate) : null) ?? SynthHits.SkinTap(rate, false), rate, "tap_left");
+			se[(int)Se.RTap] = Clip((p != null ? p.Sound("tap_right.wav", rate) : null) ?? SynthHits.SkinTap(rate, true), rate, "tap_right");
+			seVol[(int)Se.LTap] = seVol[(int)Se.RTap] = 1f;
 		}
 
 		static AudioClip Clip(float[] s, int rate, string name)

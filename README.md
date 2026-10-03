@@ -23,6 +23,14 @@ content from a folder you point it at, reading the files as they are:
 Nothing is copied or converted. Choose the folder in Options -> Gameplay ->
 Game folder, or pass `-game "C:/path/to/GC1EX"` on the command line.
 
+**Modded folders** load too: every song a song list names is listed when its
+files are there, official or not -- a list a modding tool has added to (names
+with spaces or other letters, its own genres and levels, a record in front
+that was not counted, charts in `stage/data_gz`, gzipped or not) reads like
+any other. Player.log says which list entries were left out and which file
+each was missing (`build/gamedir_list.exe <folder>` prints the same, and the
+whole list as read).
+
 **No game data** is needed to start: with no folder chosen (or `-nodata`) the
 game plays UGCC's own songs and the ones made in the stage editor (the
 `Songs` folders: beside the game and in its data), with UGCC's own hit
@@ -73,7 +81,11 @@ modelled on the arcade's tracks, rendered per chart and muted with the hit
 track); or a **sound pack** -- a folder of sounds with a name and an icon
 that anyone can make ([docs/sound-packs.md](docs/sound-packs.md)); or none.
 Wai Wai Party's data plays its sound sets (each song's own, or one of the
-eight), its free taps included, or the skin's, a pack, or none. Every
+eight), its free taps included, or the skin's, a pack, or none. A press that
+hits no mark always sounds a **free tap** (the chosen set's, a pack's, the
+skin's or UGCC's own, modelled on the arcade's), so a player can keep time
+between the marks. A custom song can carry hit tracks of its own (made in
+the stage editor), played as the arcade's are. Every
 choice on SELECT MODE's ITEM, SKIN and SOUND tabs shows its icon -- the
 game's own where it has one, a pack's `icon.png`, else one UGCC draws.
 
@@ -84,7 +96,8 @@ Options -> Display -> "Hit effects" draws them with the game's pictures (each
 song's effect skin, BASIC, FLOWER ..., or one picked for all) or the skin's.
 
 **Items** are picked on SELECT MODE's ITEM tab as in the games: the arcade's
-one item a play (SAFE, EASY TARGET, MIRROR, HIDDEN, SUDDEN, JUST, STEALTH ...),
+one item a play (SAFE, EASY TARGET, MIRROR, HIDDEN, SUDDEN, JUST, STEALTH ...;
+the later versions' ONE HAND, PERFECT PLAYER, BREAK and VISIBLE too),
 or Wai Wai Party's one item plus any of its free on / off ones; what each does
 is read from the game's code ([docs/items.md](docs/items.md)).
 
@@ -107,7 +120,11 @@ ones, a suggested level), the course and camera shaped from the music, scenery
 from the game's own models or models of your own (OBJ, glTF), gimmicks (fake
 notes, camera stops, the path hidden, fog changes), a 3D preview, the checks as
 you go, and a playtest in the game from any beat. A stage is made for the real
-games too (their limits are kept) or for UGCC only (bigger things allowed). It
+games too (their limits are kept) or for UGCC only (bigger things allowed). Any
+song of the game folder can be opened in it as a project (*From a game's
+song...*: the official charts, course, camera and stage as the game has them),
+to change it or see how it is made: its camera key by key (in words, with the
+mouse, beside the game's own) and its course point by point. It
 installs as a custom song of UGCC-PC; the exports in place of a song of Wai Wai
 Party or the arcade wait for a test on the hardware (`-realexport`)
 ([docs/stage-editor.md](docs/stage-editor.md); the plan:
@@ -165,5 +182,11 @@ py -3 tools/test_wwp_reader.py --game D:/WWP          # the Wai Wai Party reader
 py -3 tools/test_all_charts_game.py <folder>          # every chart of a game folder at every frame rate
 py -3 tools/test_all_charts.py                        # every chart gives the same result at every frame rate
 powershell -File tools/bindings_test/run.ps1 <folder> # the C# bindings against the DLL, outside Unity
+build/import_roundtrip.exe <folder> [--style 1]       # every song imported as a project, built back, compared with the game's charts
+build/gamedir_list.exe <folder>                       # the songs read from a game folder, and the list entries left out (why)
+build/modded_lists.exe <arcade folder> <WWP folder>   # song lists as modding tools leave them, built from two real songs each, read
+build/press_and_direction.exe <a WAV>                 # one button that presses and points, on a HIT before a SLIDE
+powershell -File tools/editor_resave/run.ps1 <folder> [-Whole] # the same after the stage editor's own read and save (-Whole: every camera key and course point written out)
+powershell -File tools/camera_math_test/run.ps1 <folder> # the stage editor's camera math against the core's camera, every key of every chart
 UGCC-PC.exe -game <folder> -autotest -song merrily -diff 3 -shots <dir>   # walks the menus, then a muted autoplay, with screenshots and a log
 ```

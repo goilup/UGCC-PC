@@ -67,17 +67,33 @@ typedef struct {
 	float  fly_dist, fly_yaw, fly_elev;   /* from where (world units, degrees) */
 	float  fly_end;           /* it lands this many beats before its time */
 	bool   fly_line;          /* the guide line from the arrow head to the rail */
-	float  appear;            /* beats on screen before its time (0 = the default, 8) */
+	float  appear;            /* beats on screen before its time (NaN: the way's length; 0: only at its time) */
 	bool   has_color;
 	u32    color;             /* 0xRRGGBBAA */
 	bool   fake;              /* not judged: a stage object that looks like the note (stagebuild.h) */
+	/* what a game's chart says of the note beyond the above (kept by an import, docs/stage-project.md) */
+	float  fly_from;          /* the fly-in sets off this many beats after the note appears (fE) */
+	s8     guide;             /* the guide line from the arrow head to the rail (flag_26): -1 the build's (a MULTI's on), 0 off, 1 on */
+	bool   has_look;
+	s16    look[9];           /* its sprite and hit effect ids (section 3 s[]): the type's when not given */
+	bool   has_fx_color;
+	u32    fx_color;          /* the hit effect's tint (color2) */
+	u8     flags;             /* the AD-LIB flag as the chart has it (0: 2 for an AD-LIB) */
 } PjNote;
 
+/* a chart's own timing lists (section 0: Miss, Unmute, Limit, Mute), kept by an import */
+typedef struct { u32 time, kind; float value; } PjTiming;
+
 typedef struct {
-	bool    present;
-	u32     level;
-	PjNote* notes;
-	u32     n;
+	bool      present;
+	u32       level;
+	PjNote*   notes;
+	u32       n;
+	bool      has_timing;
+	PjTiming* timing[4];
+	u32       ntiming[4];
+	u32*      tempo_ms;           /* the chart's own BPM records [ms, bpm] pairs (an import's chart whose tempo differs from the song's) */
+	u32       ntempo_ms;
 } PjChart;
 
 /* the course: segments from the music's start, or the points as they are */
@@ -99,6 +115,7 @@ typedef struct {
 	u32        nseg;
 	PjPoint*   pts;           /* when given, the course is these points */
 	u32        npts;
+	bool       extend;        /* the points held from the music's start and carried on to the end (false: as they are, an import's) */
 } PjCourse;
 
 /* a camera key: the game's own record (camera.md), in beats */
@@ -132,6 +149,9 @@ typedef struct {
 	double beat;
 	u32    c[4];              /* 0xRRGGBBAA: the gradient's corners */
 	bool   lerp, pulse;
+	bool   has_grid;          /* Wai Wai Party's 3x3 background (extension block 1): its flag and five more colours */
+	u8     grid_b;
+	u32    grid[5];
 } PjBack;
 
 /* a scene object (stage.json "objects"): a model of the game, placed at a beat on the
@@ -171,7 +191,12 @@ typedef struct {
 } PjModel;
 
 /* the way's lookahead and the fog over the song (stage.json "way" / "fog" "keys": section 1 and its extension blocks) */
-typedef struct { double beat; float beats; } PjWayKey;                /* the way drawn this many beats ahead (0: none) */
+typedef struct {
+	double beat;
+	float  beats;             /* the way drawn this many beats ahead (0: none) */
+	u32    tint;              /* the rider's tint from here (extension block 0; white: none) */
+	u8     tint_b;
+} PjWayKey;
 typedef struct { double beat; bool on, blend; float density; u32 color; } PjFogKey;   /* blend: fades into the next key */
 
 typedef struct { double beat; u32 kind, rgba; } PjEffect;              /* section 6: kind 0 off, 1..7 */
@@ -179,7 +204,25 @@ typedef struct {                                                     /* section 
 	double beat;
 	u32    mode, sprite, rgba, size;   /* mode 0 off, 1 scattered, 2 grid, 3 circle; sprite 1..5 */
 	float  drift[3], every, life;
+	u32    a;                          /* the record's first word (1 in the build; a game's own kept) */
+	s32    res;                        /* the effect list as the record has it when it is not a sprite's (-1: from sprite) */
 } PjParticles;
+
+/* a scene object as a game's chart has it (stage.json "scene", kept by an import): the model, its
+ * transform and look, its parent, and its key channels -- visibility, translation, scale, rotation,
+ * colour -- each key [beat, loop, interp, values...] */
+typedef struct { double beat; u8 loop, interp; float v[3]; u32 rgba; } PjSceneKey;
+typedef struct {
+	char        model[256];           /* the model's name (the games' are up to 255 bytes; one shipped is 38) */
+	s32         custom;               /* the project's own model it names, -1: the game's */
+	s32         b;                    /* its table-B entry, -1 none */
+	bool        wire, pulse, nofade;
+	float       f[16];                /* T 0..2, S 3..5, R 6..8 (the game's angles), RGBA 9..12, 13..15 */
+	s16         parent;               /* the scene object it moves with, -1 none */
+	u8          tag3;                 /* its byte in the sidecar's tag-3 block */
+	u32         nk[5];                /* vis, move, size, turn, colors */
+	PjSceneKey* k[5];
+} PjSceneObj;
 
 typedef struct {
 	char      folder[1024];
@@ -220,13 +263,31 @@ typedef struct {
 	u32       nway_keys;
 	PjFogKey* fog_keys;
 	u32       nfog_keys;
+	bool      track_start;    /* the way / fog track gets a record at 0 ms (stage.json "way": "start": false: the keys as they are, an import's) */
 	bool      ugcc_only;      /* project.json "target": "ugcc": made for UGCC only (the games' limits are notes) */
+	/* project.json "shot": each chart's hit track (the arcade's SHOT.wav, played with the music and muted
+	 * by a miss): an audio file of the author's (relative to the project), "make" (the stage editor renders
+	 * it from the chart into the built song), NULL none; "shot_sounds": the sound pack "make" uses */
+	char*     shot[PJ_DIFFS];
+	char*     shot_sounds;
+	/* a game's own scene, kept by an import (stage.json "scene", "table_b"): drawn before the objects */
+	PjSceneObj* scene;
+	u32       nscene;
+	char**    table_b;
+	u32       ntable_b;
+	/* the difficulties with a course, camera or stage of their own (course.<diff>.json ...): the build
+	 * reads the project again for them (pj_load_diff) */
+	bool      own_stage[PJ_DIFFS];
+	int       diff_files;     /* -1, or the difficulty whose own files this load read */
 } Project;
 
 /* Read the project in `folder` (the .ugcproj folder or its project.json).
  * False when it cannot be read at all (no project.json, not JSON); the
  * reasons are in `is`.  Free with pj_free in every case. */
 bool pj_load(const char* folder, Project* p, PjIssues* is);
+/* The same with difficulty `diff`'s own course.<diff>.json, camera.<diff>.json and
+ * stage.<diff>.json in place of the shared ones where it has them. */
+bool pj_load_diff(const char* folder, int diff, Project* p, PjIssues* is);
 void pj_free(Project* p);
 
 /* The tempo map: beat <-> the music's time in ms (offset_ms + the beats

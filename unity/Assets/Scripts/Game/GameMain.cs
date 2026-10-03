@@ -253,6 +253,7 @@ namespace Ugcc
 			fpsStart = Time.realtimeSinceStartupAsDouble;
 
 			if (!autotest) SetState(State.Title);
+			if (autotest || editorTest != null) Ui.CheckOverflow = true;         // the autotests note the text that does not fit
 			if (autotest) AutotestBegin();
 			if (editorTest != null) {
 				atShots = editorTest;
@@ -260,9 +261,18 @@ namespace Ugcc
 				AudioListener.volume = 0f;
 				Log(BuildInfo.Full + " stage editor test " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + (game == null ? ", no game" : game.HasData ? ", " + game.KindName + " at " + game.Root : ", no game data"));
 				editor.TestArcade = editorTestArcade;
+				TestAspect();                                  // (its playtests: framed as the game's autotest is, for shots side by side)
 				editor.TestBegin(editorTest, editorTestMusic, Log, Shot, AutotestEnd);
 				SetState(State.Editor);
 			}
+		}
+
+		/// <summary>(An autotest) -aspect: the play's framing for this run (the settings are not saved).</summary>
+		void TestAspect()
+		{
+			if (atAspect == "arcade" || atAspect == "9:16") st.aspect = AspectMode.Arcade;
+			else if (atAspect == "free") st.aspect = AspectMode.Free;
+			else if (atAspect == "square" || atAspect == "1:1") st.aspect = AspectMode.Square;
 		}
 
 		/// <summary>Persist the settings -- not from an autotest run, which must leave the player's alone.</summary>
@@ -317,6 +327,15 @@ namespace Ugcc
 			}
 		}
 
+		/// <summary>Player.log: the game folder read, and what of its song list was left out and why (a modded
+		/// list's song whose files are not where the list says).</summary>
+		static void LogGame(Game g)
+		{
+			Debug.Log(string.Format("game: {0}{1}: {2} songs, {3} list entries left out", g.KindName, g.HasData ? " at " + g.Root : "", g.Songs.Length, g.Info.Skipped));
+			for (int i = 0; i < g.Notes.Length && i < 300; i++) Debug.Log("game: " + g.Notes[i]);
+			if (g.Notes.Length > 300) Debug.Log("game: (and " + (g.Notes.Length - 300) + " more)");
+		}
+
 		bool OpenGame(string folder)
 		{
 			string f = folder.Trim().Trim('"');
@@ -335,6 +354,7 @@ namespace Ugcc
 				Game g = open();
 				if (game != null) game.Dispose();
 				game = g;
+				LogGame(g);
 				folderError = "";
 				st.gameFolder = folder;
 				sel = Mathf.Clamp(st.lastSong, 0, Math.Max(0, game.Songs.Length - 1));
@@ -506,8 +526,9 @@ namespace Ugcc
 		string HitSoundsLabel()
 		{
 			if (st.hitSounds == 3) return SoundPack.Find(st.soundPack) != null ? "Pack: " + st.soundPack : "Skin (pack " + st.soundPack + " not found)";
-			if (st.hitSounds == 1 || (st.hitSounds == 0 && game != null && !game.HasData)) return "Skin";     // no game's sounds: the skin's
-			if (st.hitSounds == 2) return game != null && game.Info.Kind == GameKind.Arcade ? "Off (hit track only)" : "Off";
+			if (st.hitSounds == 1) return "Skin";
+			if (st.hitSounds == 2) return game != null && game.Info.Kind != GameKind.WaiWaiParty ? "Off (hit track only)" : "Off";
+			if (game != null && !game.HasData) return "Song default";          // a song's own hit track, else UGCC's
 			List<ArcadeSets.Set> sets = ArcadeSets.Of(game);
 			if (sets.Count > 0) return sets[Mathf.Clamp(st.seSet, 0, sets.Count - 1)].Name;
 			return st.seSet >= 1 && st.seSet <= HitSounds.SetNames.Length ? HitSounds.SetNames[st.seSet - 1] : "Song default";
@@ -693,7 +714,7 @@ namespace Ugcc
 				}
 				if (play != null) {
 					play.Update();
-					if (editorPlay && editor.TestShotAt >= 0 && play.NowSeconds >= editor.TestShotAt) { Shot(editor.TestShotName); editor.TestShotAt = -1; }
+					if (editorPlay && editor.TestShotAt >= 0 && play.NowSeconds >= editor.TestShotAt) { Shot(editor.TestShotName); editor.TestShotAt = -1; editor.TestShotTaken(); }
 					if (play.Finished) StopPlay(true);
 				}
 				break;
@@ -1255,9 +1276,7 @@ namespace Ugcc
 			FixDifficulty(-1);
 			st.vsync = false;
 			st.fpsCap = 0;
-			if (atAspect == "arcade" || atAspect == "9:16") st.aspect = AspectMode.Arcade;
-			else if (atAspect == "free") st.aspect = AspectMode.Free;
-			else if (atAspect == "square" || atAspect == "1:1") st.aspect = AspectMode.Square;
+			TestAspect();
 			ApplyFrameRate();
 			st.autoplay = !atMash;
 			if (atSynth) st.hitSounds = 1;
@@ -1487,7 +1506,9 @@ namespace Ugcc
 		void AutotestEnd()
 		{
 			if (play != null) StopPlay(false);
-			File.WriteAllText(Path.Combine(atShots, "autotest.log"), atLog.ToString());
+			foreach (string s in Ui.OverflowSeen) Log("text " + s);
+			if (Ui.OverflowSeen.Count == 0) Log("text: everything drawn fits its box and the screen");
+			File.WriteAllText(Path.Combine(atShots, "autotest.log"), atLog.ToString(), new UTF8Encoding(false));
 			autotest = false;
 			Application.Quit();
 		}

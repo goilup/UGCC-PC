@@ -45,7 +45,7 @@ if ($Opus -or -not (Test-Path $opusLib)) {
 $src = Join-Path $PSScriptRoot 'src'
 $files = 'chart.c', 'judge.c', 'score.c', 'render_project.c', 'config.c', 'input_sides.c',
 	'gz.c', 'ufile.c', 'src_chart.c', 'gamedir.c', 'texdec.c', 'media.c', 'mediaw.c', 'stage.c', 'items.c', 'rules.c', 'datfile.c',
-	'json.c', 'project.c', 'stagebuild.c', 'export.c', 'difficulty.c', 'tumo.c', 'mesh.c', 'ugcc_api.c' |
+	'json.c', 'project.c', 'stagebuild.c', 'importer.c', 'export.c', 'difficulty.c', 'tumo.c', 'mesh.c', 'ugcc_api.c' |
 	ForEach-Object { Join-Path $src $_ }
 # the programs below take the modules as sources (their functions are not the DLL's exports)
 [string[]]$mods = $files | Where-Object { $_ -notlike '*ugcc_api.c' }
@@ -74,6 +74,18 @@ if ($LASTEXITCODE) { throw 'tumo_roundtrip.exe failed' }
 # the model import (tests/model_import.c)
 & $clang -std=c11 @opt @warn "-I$src" ('-I' + (Join-Path $opusSrc 'include')) (Join-Path $PSScriptRoot 'tests\model_import.c') @mods $opusLib -o (Join-Path $out 'model_import.exe')
 if ($LASTEXITCODE) { throw 'model_import.exe failed' }
+# the import of a game's songs into stage projects, built back (tests/import_roundtrip.c)
+& $clang -std=c11 @opt @warn "-I$src" ('-I' + (Join-Path $opusSrc 'include')) (Join-Path $PSScriptRoot 'tests\import_roundtrip.c') @mods $opusLib -o (Join-Path $out 'import_roundtrip.exe')
+if ($LASTEXITCODE) { throw 'import_roundtrip.exe failed' }
+# what the reader makes of a game folder (tests/gamedir_list.c), and modded song lists read (tests/modded_lists.c)
+[string[]]$gdmods = 'gamedir.c', 'ufile.c', 'rules.c' | ForEach-Object { Join-Path $src $_ }
+& $clang -std=c11 @opt @warn "-I$src" (Join-Path $PSScriptRoot 'tests\gamedir_list.c') @gdmods -o (Join-Path $out 'gamedir_list.exe')
+if ($LASTEXITCODE) { throw 'gamedir_list.exe failed' }
+& $clang -std=c11 @opt @warn "-I$src" (Join-Path $PSScriptRoot 'tests\modded_lists.c') (Join-Path $src 'ufile.c') (Join-Path $src 'rules.c') (Join-Path $src 'gz.c') -o (Join-Path $out 'modded_lists.exe')
+if ($LASTEXITCODE) { throw 'modded_lists.exe failed' }
+# a press and a direction from one button, before a SLIDE (tests/press_and_direction.c)
+& $clang -std=c11 @opt @warn "-I$src" (Join-Path $PSScriptRoot 'tests\press_and_direction.c') (Join-Path $src 'ufile.c') (Join-Path $out 'ugcc_core.lib') -o (Join-Path $out 'press_and_direction.exe')
+if ($LASTEXITCODE) { throw 'press_and_direction.exe failed' }
 $plug = Join-Path $root 'unity\Assets\Plugins\x86_64'
 if (Test-Path (Join-Path $root 'unity\Assets')) {
 	New-Item -ItemType Directory -Force $plug | Out-Null

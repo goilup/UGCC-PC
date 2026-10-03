@@ -66,6 +66,8 @@ typedef struct {
 	GdSong* songs;              /* by id */
 	u32     count;
 	u32     skipped;            /* list entries without music or any chart on disk */
+	char**  notes;              /* what reading left out or found odd, a line each: which entry, which file is missing */
+	u32     note_count;
 	u32     skin_count;         /* boot/skin.dat: the effect skins by id */
 	GameRules rules;          /* UGCC: the game's own judge rules (its system.cfg; rules.h) */
 	char*   skin_name[GD_MAX_SKINS];   /* NULL for an id the file does not have */
@@ -90,6 +92,8 @@ void        gamedir_close(GameDir* g);
  *   PreviewStart = 15000         PreviewEnd = 30000  (ms)
  *   CameraScale = 1.000   SeSet = 1   FxSkin = 0
  *   Easy = 2   Normal = 5   Hard = 7   Extra = 11   (levels; the charts are easy.dat ...)
+ *   ShotHard = hard_shot.wav     (optional: a chart's hit track, the arcade's SHOT.wav;
+ *                                 ShotEasy .. ShotExtra, or Shot for every chart)
  *
  * -- and plays under the game's rules.  A folder without its music or any
  * chart counts as skipped.  Returns how many were added. */

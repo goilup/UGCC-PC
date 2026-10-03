@@ -136,9 +136,11 @@ namespace Ugcc
 						                         Chosen = () => st.hitSounds == 0 && Mathf.Clamp(st.seSet, 0, arcade.Count - 1) == id,
 						                         Icon = () => Icons.SoundSet(game, arcade[id].Key) });
 					}
-				} else if (game.HasData) {
+				} else {
 					string own = wwp && song.Info.SeSet >= 1 && song.Info.SeSet <= HitSounds.SetNames.Length ? HitSounds.SetNames[song.Info.SeSet - 1] : "";
-					choices.Add(new Choice { Name = "DEFAULT", Note = wwp ? "Use sound effects selected for each song." + (own.Length > 0 ? "  (This song: " + own + ")" : "") : "Use the song's own sound effects.",
+					string note = wwp ? "Use sound effects selected for each song." + (own.Length > 0 ? "  (This song: " + own + ")" : "")
+					            : !game.HasData ? "The song's own hit track when it has one, else UGCC's sounds." : "Use the song's own sound effects.";
+					choices.Add(new Choice { Name = "DEFAULT", Note = note,
 					                         Pick = () => { st.hitSounds = 0; st.seSet = 0; },
 					                         Chosen = () => st.hitSounds == 0 && (!wwp || st.seSet <= 0), Icon = () => Icons.SoundSet(game, "se0000"), Glyph = "★" });
 				}
@@ -150,11 +152,9 @@ namespace Ugcc
 						                         Chosen = () => st.hitSounds == 0 && st.seSet == id, Icon = () => Icons.SoundSet(game, "se" + id.ToString("0000")) });
 					}
 				}
-				// no game's data: the game's sounds are the skin's
-				Func<bool> skinSe = () => st.hitSounds == 1 || (st.hitSounds == 0 && !game.HasData);
-				if (skinSe()) choice = choices.Count;
+				if (st.hitSounds == 1) choice = choices.Count;
 				choices.Add(new Choice { Name = "SKIN", Note = "Use the skin's own sound effects.",
-				                         Pick = () => st.hitSounds = 1, Chosen = skinSe, Glyph = "♪" });
+				                         Pick = () => st.hitSounds = 1, Chosen = () => st.hitSounds == 1, Glyph = "♪" });
 				// the sound packs (SoundPacks/: anyone's), each with its icon
 				foreach (SoundPack pk in SoundPack.All()) {
 					SoundPack p = pk;
@@ -165,7 +165,7 @@ namespace Ugcc
 					                         Icon = () => p.Icon });
 				}
 				if (st.hitSounds == 2) choice = choices.Count;
-				choices.Add(new Choice { Name = "NONE", Note = game.Info.Kind == GameKind.Arcade ? "Turn the sound effects off. The song's own hit sounds still play." : "Turn the sound effects off.", Pick = () => st.hitSounds = 2, Chosen = () => st.hitSounds == 2, Glyph = "∅" });
+				choices.Add(new Choice { Name = "NONE", Note = wwp ? "Turn the sound effects off." : "Turn the sound effects off. The song's own hit track still plays.", Pick = () => st.hitSounds = 2, Chosen = () => st.hitSounds == 2, Glyph = "∅" });
 			}
 		}
 
@@ -203,7 +203,7 @@ namespace Ugcc
 			case 1: return PlayItems.Label(game, st);
 			case 2: return st.hitEffects == 2 ? "NONE" : st.hitEffects == 1 || !game.HasData ? "SKIN" : st.fxSkin > 0 ? game.FxSkinName(st.fxSkin) : "DEFAULT";
 			default:
-				if (st.hitSounds == 1 || (st.hitSounds == 0 && !game.HasData)) return "SKIN";
+				if (st.hitSounds == 1) return "SKIN";
 				if (st.hitSounds == 2) return "NONE";
 				if (st.hitSounds == 3) return st.soundPack.ToUpperInvariant();
 				List<ArcadeSets.Set> arcade = ArcadeSets.Of(game);

@@ -4,6 +4,7 @@
  *
  *   ugcc_build <project folder> [-o <Songs folder>] [--check]
  *   ugcc_build <project folder> --export <game folder> --song <id> -o <folder> [--check]
+ *   ugcc_build --import <game folder> --song <id or short name> [--style 1] -o <projects folder>
  *
  * Reads <project>/project.json and the rest, builds every chart, checks it,
  * and writes <Songs>/<name>/ (song.ini, the charts, the music, the jacket).
@@ -12,7 +13,8 @@
  * beside the game folder's songs.  --check builds and checks without writing.
  * --export puts the stage in place of a song of a real game (export.h): Wai Wai
  * Party's LayeredFS folder or the arcade's data folder, under -o; --song lists
- * the songs that can be replaced when its id is not one.
+ * the songs that can be replaced when its id is not one.  --import makes a song of a game into a
+ * stage project under -o (importer.h): every chart of the style (1: Wai Wai Party's Active).
  * Exit 0 when it was built (warnings allowed), 1 on any error, 2 on usage.
  */
 #include <math.h>
@@ -22,6 +24,7 @@
 
 #include "../src/export.h"
 #include "../src/gamedir.h"
+#include "../src/importer.h"
 #include "../src/project.h"
 #include "../src/stagebuild.h"
 #include "../src/ufile.h"
@@ -55,7 +58,8 @@ static bool default_songs(char* out, size_t n)
 
 int main(int argc, char** argv)
 {
-	const char* folder = NULL, *game = NULL;
+	const char* folder = NULL, *game = NULL, *import = NULL, *song_s = NULL;
+	int style = 0;
 	char songs[1100] = "", made[1100];
 	long song = -1;
 	bool check = false, ok;
@@ -66,13 +70,40 @@ int main(int argc, char** argv)
 		if (!strcmp(argv[i], "-o") && i + 1 < argc) snprintf(songs, sizeof songs, "%s", argv[++i]);
 		else if (!strcmp(argv[i], "--check")) check = true;
 		else if (!strcmp(argv[i], "--export") && i + 1 < argc) game = argv[++i];
-		else if (!strcmp(argv[i], "--song") && i + 1 < argc) song = strtol(argv[++i], NULL, 10);
+		else if (!strcmp(argv[i], "--song") && i + 1 < argc) { song_s = argv[++i]; song = strtol(song_s, NULL, 10); }
+		else if (!strcmp(argv[i], "--import") && i + 1 < argc) import = argv[++i];
+		else if (!strcmp(argv[i], "--style") && i + 1 < argc) style = atoi(argv[++i]);
 		else if (argv[i][0] == '-') { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
 		else folder = argv[i];
 	}
-	if (!folder) {
-		fprintf(stderr, "usage: ugcc_build <project folder> [-o <Songs folder>] [--check]\n"
-		                "       ugcc_build <project folder> --export <game folder> --song <id> -o <folder> [--check]\n");
+	if (import) {
+		/* a game's song made into a stage project */
+		GameDir g;
+		const char* e;
+		u32 k, at = 0xffffffffu;
+		ImOptions o = { style, NULL, false };
+		if (!songs[0] || !song_s) { fprintf(stderr, "--import needs --song <id or short name> and -o <projects folder>\n"); return 2; }
+		if ((e = gamedir_open(import, &g)) != NULL) { fprintf(stderr, "%s: %s\n", import, e); return 1; }
+		for (k = 0; k < g.count; k++)
+			if ((long)g.songs[k].id == song || !strcmp(g.songs[k].text[GD_TEXT_SHORT], song_s)) { at = k; break; }
+		if (at == 0xffffffffu) {
+			printf("no song %s in %s; its songs:\n", song_s, import);
+			for (k = 0; k < g.count; k++) if (!g.songs[k].text[GD_TEXT_CUSTOM_DIR][0]) printf("  %5u  %-16s %s\n", (unsigned)g.songs[k].id, g.songs[k].text[GD_TEXT_SHORT], g.songs[k].text[GD_TEXT_TITLE]);
+			gamedir_close(&g);
+			return 2;
+		}
+		memset(&is, 0, sizeof is);
+		ok = im_import(&g, at, &o, songs, made, sizeof made, &is);
+		print_issues(&is);
+		if (ok) printf("imported \"%s\" as %s\n", g.songs[at].text[GD_TEXT_TITLE], made);
+		else printf("not imported: %u errors\n", (unsigned)is.errors);
+		pj_issues_free(&is);
+		gamedir_close(&g);
+		return ok ? 0 : 1;
+	}
+	if (!folder) {		fprintf(stderr, "usage: ugcc_build <project folder> [-o <Songs folder>] [--check]\n"
+		                "       ugcc_build <project folder> --export <game folder> --song <id> -o <folder> [--check]\n"
+		                "       ugcc_build --import <game folder> --song <id or short name> [--style 1] -o <projects folder>\n");
 		return 2;
 	}
 	if (game && !songs[0]) { fprintf(stderr, "--export needs -o <folder>\n"); return 2; }

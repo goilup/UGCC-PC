@@ -139,16 +139,16 @@ namespace Ugcc
 		void UgccCard(Rect r)
 		{
 			float y = r.y;
-			Ui.Text(new Rect(r.x, y, r.width, 36 * u), "A custom song of UGCC-PC", 26 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
+			Ui.Text(new Rect(r.x, y, r.width, 36 * u), "Install in UGCC-PC", 26 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
 			y += 46 * u;
-			Ui.Text(new Rect(r.x, y, r.width, 120 * u),
-			        "The stage as a song of its own, listed under CUSTOM beside the game's songs, every difficulty the project has. " +
-			        "It goes in " + InstallRoot + Path.DirectorySeparatorChar + p.Name + ", the music and the jacket copied in with it.",
+			Ui.Para(new Rect(r.x, y, r.width, 120 * u),
+			        "Adds the stage to UGCC-PC's song list under CUSTOM, with every difficulty the project has. " +
+			        "It's saved in " + InstallRoot + Path.DirectorySeparatorChar + p.Name + ", with copies of the music and the jacket.",
 			        18 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
 			y += 130 * u;
 			if (Button(new Rect(r.x, y, 320 * u, 58 * u), "Install in UGCC-PC", true)) InstallUgcc();
 			if (!RealExport)
-				Ui.Text(new Rect(r.x, y + 80 * u, r.width, 90 * u), "Exporting to Wai Wai Party and the arcade comes back once it has been confirmed on a Switch and a cabinet.", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
+				Ui.Para(new Rect(r.x, y + 80 * u, r.width, 90 * u), "Exporting to Wai Wai Party and the arcade will return once it's been tested on a Switch and an arcade cabinet.", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
 		}
 
 		void InstallUgcc()
@@ -160,11 +160,12 @@ namespace Ugcc
 				exReport = null;
 				exReportFor = ExTarget.Ugcc;
 				if (exInstall.Ok) {
+					MakeHitTracks(exInstall.Folder);                  // the charts' made hit tracks, beside them
 					SongsChanged = true;
-					Say("Installed: " + exInstall.Folder + ". It is listed under CUSTOM when you leave the editor.");
-				} else Say("Not installed: " + exInstall.Errors + " error" + (exInstall.Errors == 1 ? "" : "s") + " (on the right).", true);
+					Say("Installed: it appears under CUSTOM in the song list when you leave the editor.");
+				} else Say("Not installed: " + exInstall.Errors + " error" + (exInstall.Errors == 1 ? "" : "s") + " (listed on the right).", true);
 			} catch (Exception e) {
-				Say("Could not install it: " + e.Message, true);
+				Say("Couldn't install it: " + e.Message, true);
 			}
 		}
 
@@ -175,10 +176,10 @@ namespace Ugcc
 			Game g = ExGame(t);
 			Game open = game();
 			Label(new Rect(r.x, y, lw, 40 * u), "Game", true);
-			string gname = g != null ? g.KindName + "   " + g.Root : exGameErr[ti].Length > 0 ? exGameErr[ti] : "Choose its folder (the dump's romfs, or the arcade's install).";
+			string gname = g != null ? g.KindName + "   " + g.Root : exGameErr[ti].Length > 0 ? exGameErr[ti] : "Choose the game folder (a Switch romfs dump, or the arcade install).";
 			Ui.Fit(new Rect(r.x + lw, y, r.width - lw - 330 * u, 40 * u), gname, 17 * u, g != null ? Theme.PanelText : exGameErr[ti].Length > 0 ? Theme.Error : Theme.PanelLabel, TextAnchor.MiddleLeft);
 			if (Button(new Rect(r.xMax - 320 * u, y, 150 * u, 40 * u), "Choose...")) {
-				string f = FolderPicker.Pick(t == ExTarget.Wwp ? "Wai Wai Party's game data (the romfs, or a folder holding the base game, update and DLC)" : "The arcade game's folder (holding data/)", ExFolderSetting(t));
+				string f = FolderPicker.Pick(t == ExTarget.Wwp ? "Wai Wai Party game data (a romfs, or a folder with the base game, update and DLC)" : "Arcade game folder (the one containing data/)", ExFolderSetting(t));
 				if (!string.IsNullOrEmpty(f)) {
 					if (t == ExTarget.Wwp) st.exportWwpGame = f; else st.exportArcadeGame = f;
 					exGameErr[ti] = "";
@@ -187,7 +188,7 @@ namespace Ugcc
 				}
 			}
 			bool canOpen = open != null && open.Info.Kind == ExKind(t) && !string.IsNullOrEmpty(ExFolderSetting(t));
-			if (Button(new Rect(r.xMax - 164 * u, y, 164 * u, 40 * u), "The open game", false, canOpen)) {
+			if (Button(new Rect(r.xMax - 164 * u, y, 164 * u, 40 * u), "Use the loaded game", false, canOpen)) {
 				if (t == ExTarget.Wwp) st.exportWwpGame = ""; else st.exportArcadeGame = "";
 				SaveSt();
 			}
@@ -197,10 +198,10 @@ namespace Ugcc
 			// the song to replace
 			List<Song> cand = ExCandidates(t, g);
 			Song chosen = cand.Find(s => s.Info.Id == ExSongId(t));
-			Label(new Rect(r.x, y, lw, 40 * u), "In place of", true);
-			Ui.Fit(new Rect(r.x + lw, y, r.width - lw - 330 * u, 40 * u), chosen != null ? chosen.Title + "  -  " + chosen.Artist : "Pick a song below: its title, levels and preview stay in the song select.", 18 * u, chosen != null ? Theme.PanelText : Theme.PanelLabel, TextAnchor.MiddleLeft, chosen != null);
+			Label(new Rect(r.x, y, lw, 40 * u), "Replaces", true);
+			Ui.Fit(new Rect(r.x + lw, y, r.width - lw - 330 * u, 40 * u), chosen != null ? chosen.Title + "  -  " + chosen.Artist : "Choose a song below. Its title, levels and preview stay the same in the song select.", 18 * u, chosen != null ? Theme.PanelText : Theme.PanelLabel, TextAnchor.MiddleLeft, chosen != null);
 			exFilter = Field(new Rect(r.xMax - 320 * u, y, 320 * u, 40 * u), exFilter, "exfilter");
-			if (exFilter.Length == 0 && GUI.GetNameOfFocusedControl() != "exfilter") Ui.Fit(new Rect(r.xMax - 310 * u, y, 300 * u, 40 * u), "search the titles", 17 * u, Theme.A(Theme.CardText, 0.45f), TextAnchor.MiddleLeft);
+			if (exFilter.Length == 0 && GUI.GetNameOfFocusedControl() != "exfilter") Ui.Fit(new Rect(r.xMax - 310 * u, y, 300 * u, 40 * u), "Search titles", 17 * u, Theme.A(Theme.CardText, 0.45f), TextAnchor.MiddleLeft);
 			y += 50 * u;
 			float listH = Mathf.Max(120 * u, r.yMax - y - 210 * u), rh = 34 * u;
 			Rect view = new Rect(r.x, y, r.width, listH);
@@ -223,22 +224,22 @@ namespace Ugcc
 
 			// the jacket, the folder, the button
 			bool hasJacket = File.Exists(p.JacketPath);
-			if (Toggle(new Rect(r.x, y, 300 * u, 40 * u), exJacket[ti] && hasJacket ? "Jacket: replaced" : "Jacket: the game's", exJacket[ti] && hasJacket) && hasJacket) exJacket[ti] = !exJacket[ti];
-			string jnote = !hasJacket ? "The project has no jacket (SONG tab): the song keeps its own."
-			             : t == ExTarget.Arcade ? "The arcade's jacket file also holds the title and artist as pictures: replaced, they are left blank."
-			             : "512 x 512, BC7, in the song's own jacket file.";
+			if (Toggle(new Rect(r.x, y, 300 * u, 40 * u), exJacket[ti] && hasJacket ? "Jacket: yours" : "Jacket: original", exJacket[ti] && hasJacket) && hasJacket) exJacket[ti] = !exJacket[ti];
+			string jnote = !hasJacket ? "The project has no jacket (see the SONG tab), so the song keeps its own."
+			             : t == ExTarget.Arcade ? "The arcade's jacket file also holds the title and artist images; replacing it leaves them blank."
+			             : "Written as 512 x 512 BC7 into the song's own jacket file.";
 			Ui.Fit(new Rect(r.x + 312 * u, y, r.width - 312 * u, 40 * u), jnote, 16 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
 			y += 50 * u;
 			Label(new Rect(r.x, y, lw, 40 * u), "Into", true);
 			Ui.Fit(new Rect(r.x + lw, y, r.width - lw - 170 * u, 40 * u), ExportDir(t), 16 * u, Theme.PanelText, TextAnchor.MiddleLeft);
 			if (Button(new Rect(r.xMax - 160 * u, y, 160 * u, 40 * u), "Change...")) {
-				string f = FolderPicker.Pick("Where the editor's exports go (a folder per project and game)", ExportBase);
+				string f = FolderPicker.Pick("Where exports are saved (one folder per project and game)", ExportBase);
 				if (!string.IsNullOrEmpty(f)) { st.exportDir = f; SaveSt(); }
 			}
 			y += 58 * u;
 			if (Button(new Rect(r.x, y, 320 * u, 58 * u), "Export", true, chosen != null && p.Charts[diff] != null)) RunExport(t, g, chosen);
 			Ui.Fit(new Rect(r.x + 336 * u, y, r.width - 336 * u, 58 * u),
-			       t == ExTarget.Wwp ? "Then copy its atmosphere folder to the SD card's root." : "Then copy its data folder over the game's (keep the files it replaces).",
+			       t == ExTarget.Wwp ? "Then copy its atmosphere folder to the root of the SD card." : "Then copy its data folder over the game's (back up the files it replaces).",
 			       16 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
 		}
 
@@ -279,7 +280,7 @@ namespace Ugcc
 				byte[] jacket = exJacket[(int)t] ? JacketPixels(out jw, out jh) : null;
 				string dir = ExportDir(t);
 				exReport = ExportReport.Run(WorkDir, g, s.Info.Id, dir, true, jacket, jw, jh);
-				if (!exReport.Ok) { Say("Not exported: " + exReport.Errors + " error" + (exReport.Errors == 1 ? "" : "s") + " (on the right).", true); return; }
+				if (!exReport.Ok) { Say("Not exported: " + exReport.Errors + " error" + (exReport.Errors == 1 ? "" : "s") + " (listed on the right).", true); return; }
 				// an earlier export in that folder (perhaps over another song) goes first
 				string sub = Path.Combine(dir, t == ExTarget.Wwp ? "atmosphere" : "data");
 				if (Directory.Exists(sub) && File.Exists(Path.Combine(dir, "UGCC export.txt"))) Directory.Delete(sub, true);
@@ -291,32 +292,22 @@ namespace Ugcc
 					ExportedFile f = exReport.Files[i];
 					if (f.Kind == ExportReport.KindHitTrack && File.Exists(f.Path)) { f.Written = true; exReport.Files[i] = f; }
 				}
-				if (exReport.Ok) Say(string.Format("Exported over \"{0}\": {1} files in {2}.", s.Title, exReport.Files.Count, dir));
-				else Say("The export stopped: " + exReport.Errors + " error" + (exReport.Errors == 1 ? "" : "s") + " (on the right).", true);
+				if (exReport.Ok) Say(string.Format("Exported in place of \"{0}\": {1} files in {2}.", s.Title, exReport.Files.Count, dir));
+				else Say("The export stopped: " + exReport.Errors + " error" + (exReport.Errors == 1 ? "" : "s") + " (listed on the right).", true);
 			} catch (Exception e) {
-				Say("Could not export: " + e.Message, true);
+				Say("Couldn't export: " + e.Message, true);
 			}
 		}
 
 		/// <summary>The arcade's hit track for one file: the hit sounds of the chart written for its slot, at 44.1 kHz
-		/// stereo, as UGCC renders its own (SynthHits).</summary>
+		/// stereo, as UGCC renders its own (SynthHits; the project's "shot_sounds" pack when it names one).  An
+		/// author's own hit track file is not used here yet: the export makes it from the chart.</summary>
 		bool RenderHitTrack(ExportedFile f)
 		{
 			ExportedFile? chart = null;
 			foreach (ExportedFile c in exReport.Files) if (c.Kind == ExportReport.KindChart && c.Slot == f.Slot) { chart = c; break; }
 			if (chart == null) return false;
-			using (Chart ch = Chart.Load(chart.Value.Path)) {
-				Note[] notes = ch.Notes(), duals = ch.Duals();
-				int endMs = Math.Max(ch.Info.EndMs, ch.Info.LastNoteMs + 1000);
-				const int rate = 44100;
-				AudioClip clip = SynthHits.RenderTrack(notes, duals, endMs, rate, ch.BpmAt);
-				float[] mono = new float[clip.samples];
-				clip.GetData(mono, 0);
-				UnityEngine.Object.Destroy(clip);
-				float[] st2 = new float[mono.Length * 2];
-				for (int i = 0; i < mono.Length; i++) st2[i * 2] = st2[i * 2 + 1] = mono[i];
-				return ExportReport.WriteWav(f.Path, st2, 2, rate);
-			}
+			return RenderShot(chart.Value.Path, f.Path, SoundPack.Find(p.ShotSounds));
 		}
 
 		/// <summary>The exported files played in UGCC: the replaced song's slot of the current difficulty, as the
@@ -363,22 +354,22 @@ namespace Ugcc
 				Ui.Text(new Rect(x, y, w, 36 * u), "Not exported yet", 24 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
 				y += 48 * u;
 				if (!RealExport) {
-					Ui.Text(new Rect(x, y, w, r.yMax - y - 20 * u),
-					        "Install puts the stage in UGCC-PC's song list: every difficulty the project has, the music and the jacket with it. Installing again replaces it.",
+					Ui.Para(new Rect(x, y, w, r.yMax - y - 20 * u),
+					        "Install adds the stage to UGCC-PC's song list, with every difficulty the project has, plus its music and jacket. Installing again replaces it.",
 					        18 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
 					return;
 				}
-				Ui.Text(new Rect(x, y, w, r.yMax - y - 20 * u),
-				        "An export puts the stage in place of one of the game's songs: the song select keeps that song's title, artist, levels and preview, " +
-				        "and plays this stage, this music (and this jacket, when you choose so).\n\n" +
-				        "Wai Wai Party: a folder for Atmosphere's LayeredFS. Delete it from the SD card to have the song back.\n\n" +
-				        "The arcade: the files to copy over its data folder. Keep the ones they replace.\n\n" +
-				        "Nothing of the game's is copied: every file is made from the project.",
+				Ui.Para(new Rect(x, y, w, r.yMax - y - 20 * u),
+				        "An export replaces one of the game's songs with this stage. The song select keeps that song's title, artist, levels and preview, " +
+				        "but plays this stage and music (and this jacket, if you choose).\n\n" +
+				        "Wai Wai Party: a folder for Atmosphere's LayeredFS. Delete it from the SD card to restore the song.\n\n" +
+				        "Arcade: files to copy over its data folder. Back up the ones they replace.\n\n" +
+				        "Nothing is copied from the game; every file is made from the project.",
 				        18 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
 				return;
 			}
 			bool ok = ugcc ? exInstall.Ok : exReport.Ok;
-			string head = ugcc ? (ok ? "Installed in UGCC-PC" : "Not installed") : (ok ? "Exported over \"" + (exSong != null ? exSong.Title : "") + "\"" : "Not exported");
+			string head = ugcc ? (ok ? "Installed in UGCC-PC" : "Not installed") : (ok ? "Exported in place of \"" + (exSong != null ? exSong.Title : "") + "\"" : "Not exported");
 			Ui.Fit(new Rect(x, y, w, 36 * u), head, 24 * u, ok ? Theme.PanelText : Theme.Error, TextAnchor.MiddleLeft, true);
 			y += 46 * u;
 			string folder = ugcc ? exInstall.Folder : (exReport.Ok ? ExportDir(exReportFor) : "");

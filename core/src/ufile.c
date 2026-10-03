@@ -156,6 +156,20 @@ FILE* u_fopen(const char* path, const char* mode)
 #endif
 }
 
+bool u_remove(const char* path)
+{
+#ifdef _WIN32
+	wchar_t* w = widen(path);
+	bool ok;
+	if (!w) return false;
+	ok = _wremove(w) == 0;
+	free(w);
+	return ok;
+#else
+	return remove(path) == 0;
+#endif
+}
+
 bool u_is_file(const char* path)
 {
 #ifdef _WIN32

@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define UGCC_API_VERSION 14
+#define UGCC_API_VERSION 18
 
 /* -------------------------------------------------------------------------
  * general
@@ -46,7 +46,7 @@ enum {
 	UGCC_STRUCT_PLAY_STATE, UGCC_STRUCT_RESULT, UGCC_STRUCT_GAME_INFO, UGCC_STRUCT_SONG,
 	UGCC_STRUCT_AUDIO_INFO, UGCC_STRUCT_IMAGE_INFO, UGCC_STRUCT_STAGE_INFO, UGCC_STRUCT_MODEL_INFO,
 	UGCC_STRUCT_STAGE_ITEM, UGCC_STRUCT_STAGE_ENV, UGCC_STRUCT_SPAWNER, UGCC_STRUCT_BUILD_OPTIONS,
-	UGCC_STRUCT_BUILD_RESULT, UGCC_STRUCT_ISSUE, UGCC_STRUCT_EXPORT_RESULT, UGCC_STRUCT_EXPORT_FILE, UGCC_STRUCT_MODEL_REPORT, UGCC_STRUCT_COUNT
+	UGCC_STRUCT_BUILD_RESULT, UGCC_STRUCT_ISSUE, UGCC_STRUCT_EXPORT_RESULT, UGCC_STRUCT_EXPORT_FILE, UGCC_STRUCT_MODEL_REPORT, UGCC_STRUCT_CAM_KEY, UGCC_STRUCT_COUNT
 };
 UGCC_API int32_t     ugcc_struct_size(int32_t which);
 
@@ -107,6 +107,12 @@ typedef struct {
 	int16_t reserved;
 	uint32_t rgba;           /* the mark's colour in the chart, 0xRRGGBBAA */
 	uint32_t fx_rgba;        /* the effect's tint (color2), 0xRRGGBBAA */
+	/* the fly-in (flag_25; wwp3ds note-looks.md 2.2): the head, its ring and arrow are drawn at
+	 * pos + fly x (1 - p), p = clamp((now - fly_from_ms) / (fly_to_ms - fly_from_ms), 0, 1) (1 when
+	 * fly_to_ms <= fly_from_ms) -- fly = fA x (cos fC sin fB, sin fC, cos fC cos fB), from the mark's
+	 * appear time + fE beats to its time - fF beats; fly is zero for a mark that does not fly in */
+	float   fly[3];
+	int32_t fly_from_ms, fly_to_ms;
 } UgccNote;
 
 typedef struct {
@@ -159,6 +165,25 @@ typedef struct {
 } UgccCamera;
 
 UGCC_API void ugcc_camera_at(const UgccChart* c, int32_t t_ms, UgccCamera* out);
+
+/* A camera key as the charts store it (60 bytes): the stage editor's keys, evaluated before a build. */
+typedef struct {
+	int32_t time_ms;
+	uint8_t place;           /* 0 follow, 1 fixed, 2 hold, 3 tripod, 4 free, 5 free_eye, 6 free_target */
+	uint8_t blend;           /* into the next key: 0 cut, 1 poses, 2 params */
+	uint8_t persp;           /* 1 perspective, 0 orthographic */
+	uint8_t pad;
+	float   dist, yaw_deg, elev_deg;
+	float   offset[3];       /* target = the course + offset (world axes) */
+	float   e[7];            /* e0..e2 the free target, e3..e5 the free eye, e6 roll (degrees) */
+} UgccCamKey;
+
+/* The camera of `keys` (time ascending; none: the default follow key) over the course `rail` (time
+ * ascending, as ugcc_chart_rail gives it; at least 1 point) at each of `times` (count of them), with the
+ * song's distance multiplier: what ugcc_camera_at gives for a chart built from them.  The stage editor
+ * shows camera and course edits with it as they are made. */
+UGCC_API void ugcc_camera_eval(const UgccCamKey* keys, int32_t key_count, const UgccRailPoint* rail, int32_t rail_count,
+                               float dist_scale, const int32_t* times, int32_t count, UgccCamera* out);
 
 /* -------------------------------------------------------------------------
  * play: judgement + score of one chart
@@ -332,6 +357,11 @@ UGCC_API int32_t     ugcc_game_add_songs(UgccGame* g, const char* folder);
 /* The folder given, and each data root found in it (UTF-8, "/" separators). */
 UGCC_API const char* ugcc_game_root(const UgccGame* g);
 UGCC_API const char* ugcc_game_layer(const UgccGame* g, int32_t index);
+/* What reading the folder left out or found odd, a line each: a song list entry whose music or
+ * charts are not there (and where they were looked for), a list whose count is not its records', two
+ * songs with one id.  For the log: a modder can see why a song is not listed. */
+UGCC_API int32_t     ugcc_game_note_count(const UgccGame* g);
+UGCC_API const char* ugcc_game_note(const UgccGame* g, int32_t index);
 UGCC_API int32_t     ugcc_game_song(const UgccGame* g, int32_t index, UgccSong* out);
 /* UTF-8, "" when none; owned by the game (valid until ugcc_game_close). */
 UGCC_API const char* ugcc_game_song_text(const UgccGame* g, int32_t index, int32_t which);
@@ -506,6 +536,13 @@ typedef struct {
  * readable until the next build. */
 UGCC_API int32_t ugcc_project_build(const char* project, const char* songs_dir, const UgccBuildOptions* opt, UgccBuildResult* out);
 UGCC_API int32_t ugcc_project_issue(int32_t index, UgccIssue* out);
+
+/* A song of the game made into a stage project (importer.h): <projects_dir>/<name>.ugcproj, `name`
+ * NULL for the song's short name; style 0 Standard, 1 Active (Wai Wai Party); `replace` writes over a
+ * project of that name (else " 2" ... after it).  The folder made is out->folder; the issues are read
+ * as a build's.  Returns out->ok. */
+UGCC_API int32_t ugcc_project_import(const UgccGame* g, int32_t index, int32_t style, const char* projects_dir, const char* name,
+                                     int32_t replace, UgccBuildResult* out);
 
 /* ---- the export to a real game (export.h: in place of one of its songs) ---- */
 

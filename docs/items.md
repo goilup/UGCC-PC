@@ -15,10 +15,14 @@ Wai Wai Party inherits the arcade's code). What UGCC implements:
 the Japanese and English descriptions. In Wai Wai Party **A** is the menu
 class, **B** = owned from the start, **C** = the price in GC.
 
-* **The arcade** (16 records, one byte of properties): one item a play --
+* **The arcade** (one byte of properties): one item a play. GC1EX's 16 records:
   NONE, SAFE, EASY TARGET, MUSIC PLAYER, MIRROR, NO WAY, REVERSE, HIDDEN,
   SUDDEN, JUST, STEALTH, SUPER SAFE, NOTHING, IMPOSSIBLE (and EXP BOOSTER /
   MAX BOOSTER, which only change the arcade's currency: not offered).
+  GC4MAX's 22 add ALONE (multiplayer only: not offered), ONE HAND, PERFECT
+  PLAYER, NO INFO, BREAK and VISIBLE ("shows a hint marker on AD-LIB
+  point"); UGCC offers them when the game's `boot/item.dat` has VISIBLE, and
+  all of them with no game data.
 * **Wai Wai Party** (22): one **slot item** (A = 1: NONE, SAFE, EASY TARGET,
   SUPER SAFE, ONE HAND, PERFECT PLAYER, BREAK, VISIBLE) and any of the free
   **on / off items** (A = 2: MIRROR, NO WAY, REVERSE, HIDDEN, SUDDEN, JUST,

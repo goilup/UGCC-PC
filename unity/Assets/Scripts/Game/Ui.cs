@@ -152,6 +152,32 @@ namespace Ugcc
 			return g.CalcSize(content).x;
 		}
 
+		// ---- the text check (the autotests'): what does not fit where it is drawn ---------------------
+
+		/// <summary>On (the autotests): text drawn wider than its box or past the screen's edge, shrunk below
+		/// three quarters of its size to fit, or wrapped taller than its box is noted once in OverflowSeen.</summary>
+		public static bool CheckOverflow;
+		public static readonly List<string> OverflowSeen = new List<string>();
+		static readonly HashSet<string> overflowKeys = new HashSet<string>();
+
+		static void Overflow(string what, string s)
+		{
+			if (!CheckOverflow || !overflowKeys.Add(what + "|" + s)) return;
+			OverflowSeen.Add(what + " (" + Screen.width + "x" + Screen.height + "): \"" + s.Replace("\n", " / ") + "\"");
+		}
+
+		/// <summary>Whether text `tw` wide drawn in `r` with `anchor` runs past its box or the screen.</summary>
+		static void CheckFits(Rect r, string s, float tw, TextAnchor anchor)
+		{
+			if (!CheckOverflow || alpha < 0.99f) return;                         // (fading in or out: a slide on its way, not where it stays)
+			int ax = (int)anchor % 3;
+			float x0 = ax == 0 ? r.xMin : ax == 1 ? r.center.x - tw * 0.5f : r.xMax - tw;
+			// in screen terms: the GUI's matrix and any clip it is drawn in (a reveal's moving clip) taken in
+			Vector2 a = GUIUtility.GUIToScreenPoint(new Vector2(x0, r.y)), b = GUIUtility.GUIToScreenPoint(new Vector2(x0 + tw, r.y));
+			if (a.x < -2f || b.x > Screen.width + 2f) Overflow("off the screen", s);
+			else if (tw > r.width + 2f && r.width > 1f) Overflow("wider than its box", s);
+		}
+
 		/// <summary>Text in `r`; `outline` > 0 draws a rim of `rim` that many pixels wide first.</summary>
 		public static void Text(Rect r, string s, float size, Color c, TextAnchor anchor, bool bold = false,
 		                        float outline = 0f, Color rim = default(Color), bool condensed = false)
@@ -161,6 +187,7 @@ namespace Ugcc
 			if (c.a <= 0.002f) return;
 			GUIStyle g = Style(size, bold, condensed, anchor);
 			content.text = s;
+			if (CheckOverflow) CheckFits(r, s, g.CalcSize(content).x * (condensed ? CondSqueeze : 1f), anchor);
 			Color o = GUI.color;
 			Matrix4x4 m = GUI.matrix;
 			if (condensed) {
@@ -191,12 +218,49 @@ namespace Ugcc
 			Text(r, s, size, c, anchor, bold, 0f, default(Color), condensed);
 		}
 
-		/// <summary>Text shrunk to fit `r`'s width.</summary>
+		/// <summary>Text shrunk to fit `r`'s width (a line meant to be short: a longer one is Para's).</summary>
 		public static void Fit(Rect r, string s, float size, Color c, TextAnchor anchor, bool bold = false, float outline = 0f, Color rim = default(Color))
 		{
+			if (string.IsNullOrEmpty(s)) return;
 			float w = TextWidth(s, size, bold);
-			if (w > r.width && w > 0f) size = Mathf.Max(8f, size * r.width / w);
+			if (w > r.width && w > 0f) {
+				float k = r.width / w;
+				if (k < 0.75f && Repaint) Overflow("shrunk to " + Mathf.RoundToInt(k * 100f) + " % to fit", s);
+				size = Mathf.Max(8f, Mathf.Floor(size * k));                          // (whole sizes: the style rounds, and up would not fit)
+			}
 			Text(r, s, size, c, anchor, bold, outline, rim);
+		}
+
+		/// <summary>Text wrapped at the spaces to `r`'s width (and at its own line breaks), shrunk only when
+		/// its lines would not fit `r`'s height (to three quarters of `size` at the most).  Returns the height
+		/// it takes, for what goes under it.</summary>
+		public static float Para(Rect r, string s, float size, Color c, TextAnchor anchor = TextAnchor.UpperLeft, bool bold = false)
+		{
+			if (string.IsNullOrEmpty(s)) return 0f;
+			float sz = size, h;
+			GUIStyle g = Style(sz, bold, false, anchor);
+			content.text = s;
+			g.wordWrap = true;
+			h = g.CalcHeight(content, r.width);
+			while (h > r.height && sz > size * 0.75f) {
+				sz -= 1f;
+				g = Style(sz, bold, false, anchor);
+				g.wordWrap = true;
+				h = g.CalcHeight(content, r.width);
+			}
+			if (Repaint) {
+				Color cc = c;
+				cc.a *= alpha;
+				if (h > r.height + 2f) Overflow("taller than its box", s);
+				if (cc.a > 0.002f) {
+					Color o = GUI.color;
+					GUI.color = cc;
+					g.Draw(r, content, false, false, false, false);
+					GUI.color = o;
+				}
+			}
+			g.wordWrap = false;
+			return h;
 		}
 
 		/// <summary>A picture in r, faded with the layer.</summary>

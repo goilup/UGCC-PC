@@ -129,12 +129,21 @@ static bool build_rail(const Project* p, u32 end_ms, Rail* r, PjIssues* is)
 	memset(r, 0, sizeof *r);
 	if (c->npts >= 2) {
 		double last[3], prev[3], db;
+		if (!c->extend && (r->v = (DatRailPt*)malloc((c->npts + 1) * sizeof *r->v)) != NULL) r->cap = c->npts + 1;
 		for (i = 0; i < c->npts; i++) {
 			pos[0] = c->pts[i].x; pos[1] = c->pts[i].y; pos[2] = c->pts[i].z;
-			if (i == 0 && ms_of(p, c->pts[0].beat) > 0) rail_add(r, 0, pos);
+			if (i == 0 && c->extend && ms_of(p, c->pts[0].beat) > 0) rail_add(r, 0, pos);
+			if (!c->extend && r->n && r->n < r->cap) {
+				/* as they are (an import's): a point at the same millisecond as the one before kept too */
+				s64 t = ms_of(p, c->pts[i].beat);
+				r->v[r->n].time = t < 0 ? 0 : (u32)t;
+				r->v[r->n].x = (float)pos[0]; r->v[r->n].y = (float)pos[1]; r->v[r->n].z = (float)pos[2];
+				r->n++;
+				continue;
+			}
 			rail_add(r, ms_of(p, c->pts[i].beat), pos);
 		}
-		if (r->n >= 2 && r->v[r->n - 1].time < end_ms) {
+		if (c->extend && r->n >= 2 && r->v[r->n - 1].time < end_ms) {
 			/* on past the last point, as it was going */
 			const DatRailPt *a = &r->v[r->n - 2], *z = &r->v[r->n - 1];
 			double dt = (double)z->time - (double)a->time;
@@ -260,7 +269,9 @@ static DatCamKey* build_shots(const Project* p, const DatRailPt* rail, u32 nr, u
 		double b0 = i == 0 ? fmin(s->beat, pj_beat_at(p, 0.0)) : s->beat;
 		double b1 = i + 1 < p->nshots ? p->shots[i + 1].beat : fmax(endBeat, b0) + 1.0;
 		double nb = i + 1 < p->nshots ? p->shots[i + 1].blend : 0.0, last = b1 - nb, b;
-		bool track = s->course && s->place != 4;
+		/* a key a beat only for the shots that follow the rider (place 0): a fixed or tripod shot anchors
+		 * at its key's own time, so one key a beat would move it every beat (a camera stop that stutters) */
+		bool track = s->course && s->place == 0;
 		DatCamKey key;
 		memset(&key, 0, sizeof key);
 		key.place = s->place;
@@ -277,6 +288,12 @@ static DatCamKey* build_shots(const Project* p, const DatRailPt* rail, u32 nr, u
 			key.time_ms = ms_u(p, b0);
 			key.yaw = (float)(s->course ? h + s->yaw : s->yaw);
 			memcpy(key.off, s->off, sizeof key.off);
+			if (s->course) {
+				/* turned with the course's heading where the shot starts, as a following shot's first key is */
+				double c = cos(h * D2R), sn = sin(h * D2R);
+				key.off[0] = (float)(s->off[0] * c + s->off[2] * sn);
+				key.off[2] = (float)(-s->off[0] * sn + s->off[2] * c);
+			}
 			key.e[6] = (float)(rollBase + s->roll);
 			key.interp = 0;
 			key_push(&k, &key);
@@ -316,8 +333,9 @@ static DatCamKey* build_shots(const Project* p, const DatRailPt* rail, u32 nr, u
 			key.off[1] = s->off[1];
 			key.off[2] = (float)(-s->off[0] * sn + s->off[2] * c);
 			key.e[6] = (float)(rollBase + s->roll + (last > b0 ? s->spin * (at - b0) / (last - b0) : 0.0));
-			/* into the next shot: its numbers if it follows the course too, else the two cameras' poses */
-			key.interp = fin ? (nb > 0.0 ? (p->shots[i + 1].course && p->shots[i + 1].place != 4 ? 2 : 1) : 0) : 2;
+			/* into the next shot: its numbers if it follows the rider too, else the two cameras' poses (a
+			 * numbers blend keeps this key's place to the end and jumps where the next one's starts) */
+			key.interp = fin ? (nb > 0.0 ? (p->shots[i + 1].course && p->shots[i + 1].place == 0 ? 2 : 1) : 0) : 2;
 			key_push(&k, &key);
 			if (fin) break;
 		}
@@ -389,7 +407,22 @@ static void to_wch_rail(const DatRailPt* r, u32 n, WchRail* out)
 	}
 }
 
+void sb_render_keys(const DatCamKey* s4, u32 n, RenderCamKey* out) { to_render_keys(s4, n, out); }
+void sb_wch_rail(const DatRailPt* r, u32 n, WchRail* out) { to_wch_rail(r, n, out); }
+
 /* ---- the slide arrow ---------------------------------------------------------------------------- */
+
+float sb_arrow_theta(const RenderCamKey* keys, u32 nkeys, const WchRail* rail, u32 nrail, u32 t_ms, float fA, float fB, float fC)
+{
+	WchNote n;
+	memset(&n, 0, sizeof n);
+	n.time_ms = t_ms;
+	n.type = WCH_TYPE_SLIDE;
+	n.fA = fA;
+	n.fB_deg = fB;
+	n.fC_deg = fC;
+	return render_project_arrow_theta(keys, nkeys, rail, nrail, &n);
+}
 
 static float wrap180(float a)
 {
@@ -458,25 +491,30 @@ bool sb_solve_arrow(const RenderCamKey* keys, u32 nkeys, const WchRail* rail, u3
 
 /* ---- the notes ---------------------------------------------------------------------------------- */
 
+void sb_note_look(u8 type, bool adlib, bool flyin, s16 s[9], u32* color)
+{
+	const NoteLook* L = look_of(type);
+	memcpy(s, L->s, 9 * sizeof *s);
+	*color = L->color;
+	if (adlib) {
+		/* the AD-LIB's ids, the type's sparks */
+		s[0] = 1; s[1] = 17; s[2] = 4; s[3] = 25; s[4] = -1; s[7] = 1; s[8] = -1;
+		*color = 0xffffffffu;
+	} else if (flyin && type == PJ_HIT) {
+		memcpy(s, k_fly_hit_s, 9 * sizeof *s);
+		*color = FLY_HIT_COLOR;
+	}
+}
+
 static void make_note(const Project* p, const PjNote* pn, u32 t, DatNote* n)
 {
-	const NoteLook* L = look_of(pn->type);
 	memset(n, 0, sizeof *n);
 	n->time_ms = t;
 	n->type = pn->type;
-	n->flags = pn->adlib ? 2 : 0;
-	memcpy(n->s, L->s, sizeof n->s);
-	n->color = L->color;
+	n->flags = pn->flags ? pn->flags : pn->adlib ? 2 : 0;
+	sb_note_look(pn->type, pn->adlib, pn->flyin, n->s, &n->color);
 	n->color2 = 0xffffffffu;
-	if (pn->adlib) {
-		/* the AD-LIB's ids, the type's sparks */
-		n->s[0] = 1; n->s[1] = 17; n->s[2] = 4; n->s[3] = 25; n->s[4] = -1; n->s[7] = 1; n->s[8] = -1;
-		n->color = 0xffffffffu;
-	} else if (pn->flyin && pn->type == PJ_HIT) {
-		memcpy(n->s, k_fly_hit_s, sizeof n->s);
-		n->color = FLY_HIT_COLOR;
-	}
-	n->fD = pn->appear > 0.0f ? pn->appear : p->way_beats;      /* on screen as the way reaches it */
+	n->fD = !isnan(pn->appear) ? pn->appear : p->way_beats;     /* on screen as the way reaches it */
 	n->length = sustained(pn->type) ? (float)pn->length : 0.0f;
 	n->g43 = 1.4f;
 	n->g47 = 4;
@@ -495,10 +533,20 @@ static void make_note(const Project* p, const PjNote* pn, u32 t, DatNote* n)
 		n->fA = pn->fly_dist;
 		n->fB = pn->fly_yaw;
 		n->fC = pn->fly_elev;
+		n->fE = pn->fly_from;
 		n->fF = pn->fly_end;
 		n->flag_26 = pn->fly_line ? 1 : 0;
+	} else if (pn->flyin) {
+		/* a slide flies in along its own arrow (its direction solved from the camera): the distance is the arrow's length */
+		n->flag_25 = 1;
+		n->fA = pn->fly_dist;
+		n->fE = pn->fly_from;
+		n->fF = pn->fly_end;
 	}
+	if (pn->guide >= 0) n->flag_26 = (u8)pn->guide;
 	if (pn->has_color) n->color = pn->color;
+	if (pn->has_look) memcpy(n->s, pn->look, sizeof n->s);
+	if (pn->has_fx_color) n->color2 = pn->fx_color;
 }
 
 typedef struct { const PjNote* n; u32 idx; } Ord;
@@ -958,12 +1006,14 @@ static bool build_scene(const Project* p, const PjChart* ch, DatChart* c, const 
 	s32 t0 = (s32)ms_u(p, b0);
 	const char* F = "stage.json";
 	memset(s9, 0, sizeof *s9);
-	s9->nB = 1;
-	s9->B = (DatBytes*)calloc(1, sizeof *s9->B);
+	/* table B: a game's own as an import keeps it, else the one empty name every shipped chart has */
+	s9->nB = p->ntable_b ? p->ntable_b : 1;
+	s9->B = (DatBytes*)calloc(s9->nB, sizeof *s9->B);
 	if (!s9->B) return false;
-	s9->B[0].b = (u8*)calloc(1, 1);
+	if (p->ntable_b) for (i = 0; i < p->ntable_b; i++) set_bytes(&s9->B[i], p->table_b[i]);
+	else s9->B[0].b = (u8*)calloc(1, 1);
 	for (i = 0; i < ch->n; i++) if (ch->notes[i].fake && !ch->notes[i].adlib) nfake += ch->notes[i].dual ? 3 : 2;
-	if (!p->nobjs && !nfake) return true;
+	if (!p->nobjs && !nfake && !p->nscene) return true;
 	for (i = 0; i < p->nobjs; i++) {
 		const PjObject* o = &p->objs[i];
 		u32 copies = 1;
@@ -975,9 +1025,55 @@ static bool build_scene(const Project* p, const PjChart* ch, DatChart* c, const 
 		pj_issue(is, PJ_ERROR, F, NAN, "%u objects: far past %s (check \"every\" and \"until\")", total, p->ugcc_only ? "what UGCC draws smoothly" : "the games' 1,700");
 		return false;
 	}
-	s9->A = (DatBytes*)calloc(p->nobjs + SB_FAKE_MODELS, sizeof *s9->A);
-	s9->obj = (DatObject*)calloc(total + nfake + 1, sizeof *s9->obj);
+	s9->A = (DatBytes*)calloc(p->nobjs + p->nscene + SB_FAKE_MODELS, sizeof *s9->A);
+	s9->obj = (DatObject*)calloc(total + nfake + p->nscene + 1, sizeof *s9->obj);
 	if (!s9->A || !s9->obj) return false;
+	/* a game's own scene first (an import's: its parents are indices into it), its keys' beats made ms */
+	for (i = 0; i < p->nscene; i++) {
+		const PjSceneObj* so = &p->scene[i];
+		const char* mname = so->custom >= 0 ? p->models[so->custom].game_name : so->model;
+		DatObject* d = &s9->obj[s9->nobj++];
+		u32 model = 0xffffffffu, ch2;
+		if (mname[0]) {
+			for (model = 0; model < s9->nA && !(s9->A[model].n == strlen(mname) && !memcmp(s9->A[model].b, mname, s9->A[model].n)); model++) {}
+			if (model == s9->nA) set_bytes(&s9->A[s9->nA++], mname);
+		}
+		d->idA = model;
+		d->idB = so->b >= 0 ? (u32)so->b : 0xffffffffu;
+		d->wire = so->wire;
+		d->pulse = so->pulse;
+		d->nofade = so->nofade;
+		memcpy(d->f, so->f, sizeof d->f);
+		if (so->nk[0] && (d->vis = (DatKeyVis*)calloc(so->nk[0], sizeof *d->vis)) != NULL) {
+			d->nvis = so->nk[0];
+			for (k = 0; k < so->nk[0]; k++) {
+				d->vis[k].time = ms_u(p, so->k[0][k].beat);
+				d->vis[k].loop = so->k[0][k].loop;
+				d->vis[k].interp = so->k[0][k].interp;
+				d->vis[k].vis = (u8)so->k[0][k].v[0];
+			}
+		}
+		for (ch2 = 0; ch2 < 3; ch2++) {
+			const PjSceneKey* src = so->k[1 + ch2];
+			if (!so->nk[1 + ch2] || (d->vec[ch2] = vec_keys(so->nk[1 + ch2])) == NULL) continue;
+			d->nvec[ch2] = so->nk[1 + ch2];
+			for (k = 0; k < d->nvec[ch2]; k++) {
+				d->vec[ch2][k].time = ms_u(p, src[k].beat);
+				d->vec[ch2][k].loop = src[k].loop;
+				d->vec[ch2][k].interp = src[k].interp;
+				memcpy(d->vec[ch2][k].v, src[k].v, sizeof d->vec[ch2][k].v);
+			}
+		}
+		if (so->nk[4] && (d->col = (DatKeyCol*)calloc(so->nk[4], sizeof *d->col)) != NULL) {
+			d->ncol = so->nk[4];
+			for (k = 0; k < so->nk[4]; k++) {
+				d->col[k].time = ms_u(p, so->k[4][k].beat);
+				d->col[k].loop = so->k[4][k].loop;
+				d->col[k].interp = so->k[4][k].interp;
+				d->col[k].rgba = so->k[4][k].rgba;
+			}
+		}
+	}
 	for (i = 0; i < p->nobjs; i++) {
 		const PjObject* o = &p->objs[i];
 		const char* mname = o->custom >= 0 ? p->models[o->custom].game_name : o->model;
@@ -1030,11 +1126,16 @@ static bool build_scene(const Project* p, const PjChart* ch, DatChart* c, const 
 		for (k = 0; k < 3; k++) keys += s9->obj[i].nvec[k];
 	}
 	/* the budgets the shipped stages keep (docs/chart-editor.md 5) */
-	if (s9->nA > 48) pj_game_limit(is, p->ugcc_only, PJ_ERROR, F, NAN, "%u models: the shipped stages use 53 at the most and 48 in all but one; keep to 32", (unsigned)s9->nA);
-	else if (s9->nA > 32) pj_game_limit(is, p->ugcc_only, PJ_WARN, F, NAN, "%u models: over the 32 that keep a stage safe everywhere", (unsigned)s9->nA);
-	if (s9->nobj > 1700) pj_game_limit(is, p->ugcc_only, PJ_ERROR, F, NAN, "%u objects: over the 1,700 the shipped stages stay under (99 in 100)", (unsigned)s9->nobj);
+	/* errors past the biggest shipped stage of any game (53 models; GC4 MAX's 2,955 objects and 110,135 keys), warnings past
+	 * Wai Wai Party's biggest (2,904 objects, 47,137 keys) and past the safe numbers */
+	if (s9->nA > 53) pj_game_limit(is, p->ugcc_only, PJ_ERROR, F, NAN, "%u models: the shipped stages use 53 at the most; keep to 32", (unsigned)s9->nA);
+	else if (s9->nA > 32) pj_game_limit(is, p->ugcc_only, PJ_WARN, F, NAN, "%u models: over the 32 that keep a stage safe everywhere (48 in all but one shipped stage)", (unsigned)s9->nA);
+	if (s9->nobj > 2955) pj_game_limit(is, p->ugcc_only, PJ_ERROR, F, NAN, "%u objects: over the 2,955 of the biggest shipped stage", (unsigned)s9->nobj);
+	else if (s9->nobj > 2904) pj_game_limit(is, p->ugcc_only, PJ_WARN, F, NAN, "%u objects: over the 2,904 of Wai Wai Party's biggest stage (only the arcade's have more)", (unsigned)s9->nobj);
+	else if (s9->nobj > 1700) pj_game_limit(is, p->ugcc_only, PJ_WARN, F, NAN, "%u objects: over the 1,700 the shipped stages stay under (99 in 100)", (unsigned)s9->nobj);
 	else if (s9->nobj > 700) pj_game_limit(is, p->ugcc_only, PJ_WARN, F, NAN, "%u objects: over the 700 that keep a stage safe everywhere", (unsigned)s9->nobj);
-	if (keys > 47137) pj_game_limit(is, p->ugcc_only, PJ_ERROR, F, NAN, "%u keys: over the most any shipped stage has (47,137)", keys);
+	if (keys > 110135) pj_game_limit(is, p->ugcc_only, PJ_ERROR, F, NAN, "%u keys: over the most any shipped stage has (110,135)", keys);
+	else if (keys > 47137) pj_game_limit(is, p->ugcc_only, PJ_WARN, F, NAN, "%u keys: over the 47,137 of Wai Wai Party's biggest stage (only the arcade's have more)", keys);
 	else if (keys > 20000) pj_game_limit(is, p->ugcc_only, PJ_WARN, F, NAN, "%u keys: over the 20,000 that keep a stage safe everywhere", keys);
 	if (p->ntempo > 1) {
 		for (i = 0; i < p->nobjs; i++)
@@ -1059,9 +1160,9 @@ static void build_fx(const Project* p, DatChart* c)
 			const PjParticles* q = &p->parts[i];
 			DatS5* r = &c->s5[i];
 			r->time = ms_u(p, q->beat);
-			r->a = 1;                                      /* the corpus' most common */
+			r->a = q->a;                                   /* 1, the corpus' most common, unless a game's own is kept */
 			r->mode = q->mode;
-			r->res = 33 + q->sprite;                       /* the effect list's 34..38 */
+			r->res = q->res >= 0 ? (u32)q->res : 33 + q->sprite;   /* the effect list's 34..38 */
 			r->rgba = q->rgba;
 			r->f[0] = q->drift[0]; r->f[1] = q->drift[1]; r->f[2] = q->drift[2];
 			r->f[3] = q->every;
@@ -1079,6 +1180,26 @@ static void set_bytes(DatBytes* b, const char* s)
 	b->b = (u8*)malloc(b->n ? b->n : 1);
 	if (b->b) memcpy(b->b, s, b->n);
 	else b->n = 0;
+}
+
+static void timing_lists(DatTimingList lists[4], int diff);
+
+/* the chart's own timing lists as an import kept them, else the build's */
+static void chart_timing(DatTimingList lists[4], const PjChart* ch, int diff)
+{
+	int k;
+	u32 i;
+	if (!ch->has_timing) { timing_lists(lists, diff); return; }
+	for (k = 0; k < 4; k++) {
+		lists[k].n = ch->ntiming[k];
+		lists[k].e = (DatTiming*)calloc(ch->ntiming[k] ? ch->ntiming[k] : 1, sizeof *lists[k].e);
+		if (!lists[k].e) { lists[k].n = 0; continue; }
+		for (i = 0; i < ch->ntiming[k]; i++) {
+			lists[k].e[i].time = ch->timing[k][i].time;
+			lists[k].e[i].kind = ch->timing[k][i].kind;
+			lists[k].e[i].value = ch->timing[k][i].value;
+		}
+	}
 }
 
 static void timing_lists(DatTimingList lists[4], int diff)
@@ -1191,7 +1312,7 @@ bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, 
 	blk->tag = 2;
 	blk->parsed = true;
 	blk->lane.slot = 1;
-	timing_lists(blk->lane.lists, diff);
+	chart_timing(blk->lane.lists, ch, diff);
 	blk->lane.notes = (DatNote*)calloc(npart ? npart : 1, sizeof *blk->lane.notes);
 	for (i = 0, k = 0; i < nord && blk->lane.notes; i++) {
 		const PjNote* pn = ord[i].n;
@@ -1221,6 +1342,7 @@ bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, 
 	blk->n3 = c->s9.nobj;
 	blk->b3 = (u8*)calloc(blk->n3 ? blk->n3 : 1, 1);
 	if (!blk->b3) blk->n3 = 0;
+	for (i = 0; i < p->nscene && i < blk->n3; i++) blk->b3[i] = p->scene[i].tag3;   /* a game's own, as an import kept them */
 	blk->size_kept = true;
 	blk->size = 4 * blk->n3 + 1;                               /* every shipped tag 3 states 4 n + 1 */
 	s->tail.n = 1;                                             /* and every sidecar ends with a 0 */
@@ -1237,8 +1359,12 @@ bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, 
 	c->ver_ptr = 48;
 	c->version = 10705;
 	c->s0.p0 = c->s0.p1 = c->s0.p2 = (float)end_ms / 1000.0f;
-	c->s0.bpm = (DatBpm*)calloc(p->ntempo, sizeof *c->s0.bpm);
-	if (c->s0.bpm) {
+	c->s0.bpm = (DatBpm*)calloc(ch->ntempo_ms ? ch->ntempo_ms : p->ntempo ? p->ntempo : 1, sizeof *c->s0.bpm);
+	if (c->s0.bpm && ch->ntempo_ms) {
+		/* the chart's own records, as the game's chart had them */
+		for (i = 0; i < ch->ntempo_ms; i++) { c->s0.bpm[i].time_ms = ch->tempo_ms[2 * i]; c->s0.bpm[i].bpm = ch->tempo_ms[2 * i + 1]; }
+		c->s0.bpm_n = ch->ntempo_ms;
+	} else if (c->s0.bpm) {
 		/* the first tempo from the first beat at or after the music's start, so the
 		 * game's beat pulse (counted from a BPM record's time) falls on the beat */
 		double b0 = ceil(pj_beat_at(p, 0.0) - 1e-6);
@@ -1255,7 +1381,7 @@ bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, 
 		}
 	}
 	c->s0.nlists = 4;
-	timing_lists(c->s0.lists, diff);
+	chart_timing(c->s0.lists, ch, diff);
 	c->s0.nnames = 4;
 	for (k = 0; k < 4; k++) set_bytes(&c->s0.names[k], name);
 	c->s0.has_t = true;
@@ -1296,7 +1422,7 @@ bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, 
 		c->ext.x0 = (DatX0*)calloc(cap, sizeof *c->ext.x0);
 		c->ext.x3 = (DatX3*)calloc(cap, sizeof *c->ext.x3);
 		if (times && c->s1 && c->ext.x0 && c->ext.x3) {
-			times[nt++] = 0;
+			if (p->track_start) times[nt++] = 0;             /* the start: unless an import's records are kept as they are */
 			for (k = 0; k < p->nway_keys; k++) times[nt++] = ms_u(p, p->way_keys[k].beat);
 			for (k = 0; k < p->nfog_keys; k++) times[nt++] = ms_u(p, p->fog_keys[k].beat);
 			for (i = 1; i < nt; i++)                                    /* sorted, each time once */
@@ -1305,14 +1431,17 @@ bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, 
 				u32 T = times[i];
 				float way = p->way_beats, dens = p->fog_density;
 				bool on = p->fog, blend = false;
-				u32 col = p->fog_color;
+				u32 col = p->fog_color, tint = 0xffffffffu;
+				u8 tint_b = 0;
 				if (c->n1 && c->s1[c->n1 - 1].time == T) continue;
-				for (k = 0; k < p->nway_keys; k++) if (ms_u(p, p->way_keys[k].beat) <= T) way = p->way_keys[k].beats;
+				for (k = 0; k < p->nway_keys; k++)
+					if (ms_u(p, p->way_keys[k].beat) <= T) { way = p->way_keys[k].beats; tint = p->way_keys[k].tint; tint_b = p->way_keys[k].tint_b; }
 				for (k = 0; k < p->nfog_keys; k++)
 					if (ms_u(p, p->fog_keys[k].beat) <= T) { on = p->fog_keys[k].on; dens = p->fog_keys[k].density; col = p->fog_keys[k].color; blend = p->fog_keys[k].blend; }
 				c->s1[c->n1].time = T;
 				c->s1[c->n1].value = way;
-				c->ext.x0[c->n1].x = 0xffffffffu;
+				c->ext.x0[c->n1].x = tint;                 /* the rider's tint: white (none) unless a way key gives one */
+				c->ext.x0[c->n1].b = tint_b;
 				c->ext.x3[c->n1].b = on ? 1 : 0;
 				c->ext.x3[c->n1].x = col;
 				c->ext.x3[c->n1].y = dens;
@@ -1333,9 +1462,11 @@ bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, 
 	c->ext.n1 = c->n8;
 	c->ext.x1 = (DatX1*)calloc(c->n8 ? c->n8 : 1, sizeof *c->ext.x1);
 	if (!c->ext.x1) c->ext.n1 = 0;
-	c->ext.n2 = c->s9.nobj;                                    /* no parents */
+	for (i = 0; c->ext.x1 && i < p->nback && i < c->n8; i++)
+		if (p->back[i].has_grid) { c->ext.x1[i].b = p->back[i].grid_b; memcpy(c->ext.x1[i].c, p->back[i].grid, sizeof c->ext.x1[i].c); }
+	c->ext.n2 = c->s9.nobj;                                    /* no parents but a game's own scene's */
 	c->ext.x2 = (s16*)malloc((c->s9.nobj ? c->s9.nobj : 1) * sizeof *c->ext.x2);
-	if (c->ext.x2) for (i = 0; i < c->s9.nobj; i++) c->ext.x2[i] = -1;
+	if (c->ext.x2) for (i = 0; i < c->s9.nobj; i++) c->ext.x2[i] = i < p->nscene ? p->scene[i].parent : -1;
 	else c->ext.n2 = 0;
 
 	return is ? is->errors == errors0 : true;
@@ -1564,14 +1695,32 @@ bool sb_write_song(const Project* p, const char* songs_dir, const SbOptions* opt
 	for (d = 0; d < PJ_DIFFS; d++) {
 		DatChart c;
 		DatSidecar s;
+		Project own;
+		const Project* q = p;
+		bool own_loaded = false;
 		if (!p->charts[d].present || (opt->only_diff >= 0 && (u32)opt->only_diff != d)) continue;
-		if (sb_build_chart(p, (int)d, music_ms, opt->from_beat, &c, &s, is)) {
+		/* a difficulty with a course, camera or stage of its own (course.<diff>.json ...): the project read again with them */
+		if (p->own_stage[d] && p->diff_files != (int)d) {
+			/* only what its own files say is news: the rest was reported with the shared ones */
+			PjIssues tmp;
+			char mark[24];
+			u32 j;
+			memset(&tmp, 0, sizeof tmp);
+			own_loaded = pj_load_diff(p->folder, (int)d, &own, &tmp);
+			snprintf(mark, sizeof mark, ".%s.json", pj_diff_names[d]);
+			for (j = 0; j < tmp.n; j++)
+				if (strstr(tmp.v[j].file, mark)) pj_issue(is, tmp.v[j].severity, tmp.v[j].file, tmp.v[j].beat, "%s", tmp.v[j].text);
+			pj_issues_free(&tmp);
+			if (own_loaded) q = &own;
+		}
+		if (sb_build_chart(q, (int)d, music_ms, opt->from_beat, &c, &s, is)) {
 			if (!opt->check_only) {
 				files[d][0] = dat_chart_write(&c, &sizes[d][0]);
 				files[d][1] = dat_sidecar_write(&s, &sizes[d][1]);
 				if (!files[d][0] || !files[d][1]) { pj_issue(is, PJ_ERROR, "", NAN, "out of memory"); ok = false; }
 			}
 		} else ok = false;
+		if (own_loaded) pj_free(&own);
 		dat_chart_free(&c);
 		dat_sidecar_free(&s);
 	}
@@ -1657,6 +1806,23 @@ bool sb_write_song(const Project* p, const char* songs_dir, const SbOptions* opt
 				if (!u_join(path, sizeof path, dir, jacket) || !copy_file(src, path)) { pj_issue(is, PJ_WARN, "", NAN, "cannot copy the jacket to %s", path); jacket[0] = '\0'; }
 			}
 		}
+		/* the hit tracks of the author's own (project.json "shot"): copied in as <diff>_shot.<ext>, or
+		 * linked; a "make" one is rendered from the chart by the stage editor after the build */
+		char shots[PJ_DIFFS][1400];
+		for (d = 0; d < PJ_DIFFS; d++) {
+			shots[d][0] = '\0';
+			if (!ok || !p->charts[d].present || !p->shot[d] || !strcmp(p->shot[d], "make")) continue;
+			if (!u_resolve(src, sizeof src, p->folder, p->shot[d]) || !u_is_file(src)) continue;
+			ext_of(p->shot[d], ext);
+			if (opt->link_media) snprintf(shots[d], sizeof shots[d], "%s", src);
+			else {
+				snprintf(shots[d], sizeof shots[d], "%s_shot%s", pj_diff_names[d], ext);
+				if (!u_join(path, sizeof path, dir, shots[d]) || !copy_file(src, path)) {
+					pj_issue(is, PJ_WARN, "", NAN, "cannot copy the %s hit track to %s", pj_diff_names[d], path);
+					shots[d][0] = '\0';
+				}
+			}
+		}
 		for (i = 0; i < p->ntempo; i++) { if (p->tempo_bpm[i] < lo) lo = p->tempo_bpm[i]; if (p->tempo_bpm[i] > hi) hi = p->tempo_bpm[i]; }
 
 		txt(&ini, "; A UGCC-PC custom song, built by ugcc_build from %s\n", base);
@@ -1681,6 +1847,8 @@ bool sb_write_song(const Project* p, const char* songs_dir, const SbOptions* opt
 		txt(&ini, "SeSet = %u\nFxSkin = %u\n", (unsigned)p->se_set, (unsigned)p->fx_skin);
 		for (d = 0; d < PJ_DIFFS; d++)
 			if (p->charts[d].present) txt(&ini, "%c%s = %u\n", toupper((unsigned char)pj_diff_names[d][0]), pj_diff_names[d] + 1, (unsigned)p->charts[d].level);
+		for (d = 0; d < PJ_DIFFS; d++)
+			if (shots[d][0]) txt(&ini, "Shot%c%s = %s\n", toupper((unsigned char)pj_diff_names[d][0]), pj_diff_names[d] + 1, shots[d]);
 		if (ok && (!ini.b || !u_join(path, sizeof path, dir, "song.ini") || !u_write_all(path, ini.b, ini.n))) {
 			pj_issue(is, PJ_ERROR, "", NAN, "cannot write %s", path);
 			ok = false;

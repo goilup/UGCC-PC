@@ -226,9 +226,11 @@ Proven on real hardware (STAT, every shipped stage):
 |---|---|---|---|
 | objects (Wai Wai Party) | 424 | 1,710 | 2,904 |
 | objects (GC1EX) | 138 | 692 | 1,776 |
+| objects (GC4 MAX, the arcade) | -- | -- | 2,955 |
 | model slots (WWP / GC1EX) | 31 / 9 | 48 / -- | 53 / 37 |
 | vertices of one model (WWP / GC1EX) | 140 / 78 | 3,690 / 1,671 | 30,449 / 7,496 |
-| keys per chart | 3,822 | 20,482 | 47,137 |
+| keys per chart (Wai Wai Party) | 3,822 | 20,482 | 47,137 |
+| keys per chart (GC1EX / GC4 MAX) | -- | -- | 45,984 / 110,135 |
 
 The 3DS port, the weakest target, needed a 12,000-segment line budget,
 256 drawn objects and 64 models per frame. **Recommended budget for a

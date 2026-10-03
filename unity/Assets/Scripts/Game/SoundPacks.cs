@@ -11,7 +11,7 @@
 //                                    rendered into a track that plays with the music
 //                                    (and the arcade's hit track), muted by a miss
 //                       tap_left.wav, tap_right.wav   a press that hits no mark
-//                                    (the games' free taps); optional
+//                                    (the games' free taps)
 // Any sound left out is UGCC's own.  WAV: 8/16/24/32-bit or float, any rate.
 // Packs are looked for in SoundPacks/ beside UGCC-PC.exe and in its data folder.
 using System;
@@ -141,8 +141,7 @@ namespace Ugcc
 			} catch (Exception) { }
 			Directory.CreateDirectory(dir);
 			File.WriteAllText(Path.Combine(dir, "pack.ini"), "[General]\nName = " + name + "\nAuthor = you\n", new UTF8Encoding(false));
-			SynthHits.Export(dir);
-			SynthHits.ExportTaps(dir);
+			SynthHits.Export(dir);                         // the voices and the free taps
 			Texture2D t = Icons.RenderSoundIcon();
 			File.WriteAllBytes(Path.Combine(dir, "icon.png"), t.EncodeToPNG());
 			UnityEngine.Object.Destroy(t);
@@ -173,8 +172,8 @@ out any you do not want to change: UGCC's own plays for it.
   beat.wav         each tick of a BEAT run
   hold.wav         a HOLD's run       slide_hold.wav   a SLIDE HOLD's run
   dual_hold.wav    a DUAL HOLD's run  scratch.wav      a SCRATCH's run
-  tap_left.wav     a left press that hits no mark (optional)
-  tap_right.wav    a right press that hits no mark (optional)
+  tap_left.wav     a left press that hits no mark (a free tap)
+  tap_right.wav    a right press that hits no mark
 
 The marks' sounds are put together into one track with the music, at the
 marks' own times (so they are never late), and a miss mutes it until the

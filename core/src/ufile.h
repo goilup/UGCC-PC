@@ -11,6 +11,7 @@
 
 FILE* u_fopen(const char* utf8_path, const char* mode);
 bool  u_is_file(const char* utf8_path);
+bool  u_remove(const char* utf8_path);     /* a file deleted; false if it could not be */
 bool  u_is_dir(const char* utf8_path);
 
 /* The whole file in a new malloc block (+1 zero byte past the end, not

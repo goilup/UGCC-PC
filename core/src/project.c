@@ -138,16 +138,33 @@ static bool read_json(const char* folder, const char* rel, Js* out, bool require
 	return true;
 }
 
+/* a number -- or one a game's chart has that JSON has none for, as an import writes it: "f32:<its bits>"
+ * (a NaN, an infinity) */
+static bool js_number(const Js* v, double* out)
+{
+	if (!v) return false;
+	if (v->kind == JS_NUM) { *out = v->num; return true; }
+	if (v->kind == JS_STR && !strncmp(v->str, "f32:", 4)) {
+		u32 bits = (u32)strtoul(v->str + 4, NULL, 16);
+		float f;
+		memcpy(&f, &bits, 4);
+		*out = (double)f;
+		return true;
+	}
+	return false;
+}
+
 /* a number member, with a check that it is one */
 static double num_of(const Js* obj, const char* key, double def, const char* file, double beat, PjIssues* is)
 {
 	const Js* v = js_get(obj, key);
+	double x;
 	if (!v) return def;
-	if (v->kind != JS_NUM || !isfinite(v->num)) {
+	if (!js_number(v, &x) || (v->kind == JS_NUM && !isfinite(x))) {
 		pj_issue(is, PJ_ERROR, file, beat, "\"%s\" must be a number", key);
 		return def;
 	}
-	return v->num;
+	return x;
 }
 
 static const char* str_of(const Js* obj, const char* key, const char* file, PjIssues* is)
@@ -174,10 +191,19 @@ static bool vec3_of(const Js* obj, const char* key, float out[3], const char* fi
 	if (!v) return false;
 	if (v->kind != JS_ARR || v->n != 3) { pj_issue(is, PJ_ERROR, file, beat, "\"%s\" must be [x, y, z]", key); return false; }
 	for (k = 0; k < 3; k++) {
-		if (v->items[k].kind != JS_NUM) { pj_issue(is, PJ_ERROR, file, beat, "\"%s\" must be [x, y, z] numbers", key); return false; }
-		out[k] = (float)v->items[k].num;
+		double x;
+		if (!js_number(&v->items[k], &x)) { pj_issue(is, PJ_ERROR, file, beat, "\"%s\" must be [x, y, z] numbers", key); return false; }
+		out[k] = (float)x;
 	}
 	return true;
+}
+
+/* item k of an array as a number (0 when it is not one) */
+static double item_num(const Js* a, u32 k)
+{
+	double x = 0.0;
+	if (a && a->kind == JS_ARR && k < a->n && js_number(&a->items[k], &x)) return x;
+	return 0.0;
 }
 
 static bool color_of(const Js* obj, const char* key, u32* out, const char* file, double beat, PjIssues* is)
@@ -242,7 +268,7 @@ double pj_beat_at(const Project* p, double ms)
 
 static const char* const k_project_keys[] = {
 	"format", "title", "artist", "sort", "genre", "music", "jacket", "offset", "bpm", "tempo",
-	"preview", "end", "levels", "camera_scale", "se_set", "fx_skin", "sections", "target", NULL
+	"preview", "end", "levels", "camera_scale", "se_set", "fx_skin", "sections", "target", "shot", "shot_sounds", "imported", NULL
 };
 
 static void read_project(Project* p, const Js* j, PjIssues* is)
@@ -335,6 +361,22 @@ static void read_project(Project* p, const Js* j, PjIssues* is)
 		}
 		p->charts[k].level = (u32)v->items[i].num;
 	}
+
+	/* the hit tracks: "shot": {"hard": "make", "extra": "audio/extra_shot.wav"} */
+	v = js_get(j, "shot");
+	if (v && v->kind != JS_OBJ) pj_issue(is, PJ_ERROR, F, NAN, "\"shot\" must be {\"hard\": \"make\", \"extra\": \"audio/extra_shot.wav\", ...}");
+	for (i = 0; v && v->kind == JS_OBJ && i < v->n; i++) {
+		char src[1400];
+		for (k = 0; k < PJ_DIFFS && strcmp(v->keys[i], pj_diff_names[k]); k++) {}
+		if (k == PJ_DIFFS) { pj_issue(is, PJ_WARN, F, NAN, "\"shot\": \"%s\" is not a difficulty (easy, normal, hard, extra)", v->keys[i]); continue; }
+		if (v->items[i].kind != JS_STR || !v->items[i].str[0]) { pj_issue(is, PJ_ERROR, F, NAN, "\"shot\": %s is \"make\" or an audio file", v->keys[i]); continue; }
+		if (strcmp(v->items[i].str, "make") && (!u_resolve(src, sizeof src, p->folder, v->items[i].str) || !u_is_file(src))) {
+			pj_issue(is, PJ_WARN, F, NAN, "\"shot\": the %s hit track %s is not there: the chart plays without one", v->keys[i], v->items[i].str);
+			continue;
+		}
+		p->shot[k] = dup_s(v->items[i].str);
+	}
+	p->shot_sounds = dup_s(str_of(j, "shot_sounds", F, is));
 }
 
 /* ---- the charts ------------------------------------------------------------------------------ */
@@ -365,7 +407,8 @@ static bool dir_of(const Js* v, float* out)
 }
 
 static const char* const k_note_keys[] = {
-	"beat", "type", "dir", "dir2", "length", "adlib", "flyin", "appear", "color", "hits", "spacing", "fake", NULL
+	"beat", "type", "dir", "dir2", "length", "adlib", "flyin", "appear", "color", "hits", "spacing", "fake",
+	"look", "fx_color", "flags", "guide", NULL
 };
 
 static void read_note(const Js* e, PjNote* n, const char* F, PjIssues* is, bool* ok)
@@ -417,18 +460,19 @@ static void read_note(const Js* e, PjNote* n, const char* F, PjIssues* is, bool*
 
 	n->length = num_of(e, "length", 0.0, F, n->beat, is);
 	if (type_sustained(n->type)) {
-		if (!(n->length > 0.0)) { pj_issue(is, PJ_ERROR, F, n->beat, "this note needs a \"length\" in beats"); return; }
+		if (!js_get(e, "length") || n->length < 0.0) { pj_issue(is, PJ_ERROR, F, n->beat, "this note needs a \"length\" in beats"); return; }
+		if (n->length == 0.0) pj_issue(is, PJ_WARN, F, n->beat, "a sustained note of no length: it plays as a press");
 	} else if (js_get(e, "length")) pj_issue(is, PJ_WARN, F, n->beat, "\"length\" only means something on hold, scratch, beat, slide_hold, dual_hold (ignored)");
 
 	if (n->type == PJ_MULTI) {
 		n->hits = (u32)num_of(e, "hits", 2, F, n->beat, is);
 		n->spacing = (float)num_of(e, "spacing", 0.75, F, n->beat, is);
-		if (n->hits < 1 || n->hits > 64 || !(n->spacing > 0.0f)) { pj_issue(is, PJ_ERROR, F, n->beat, "a multi needs \"hits\" 1 to 64 and a \"spacing\" in beats"); return; }
+		if (n->hits < 1 || n->hits > 64 || !(n->spacing > 0.0f)) pj_issue(is, PJ_WARN, F, n->beat, "a multi takes \"hits\" 1 to 64 and a \"spacing\" in beats (kept as given)");
 	} else if (js_get(e, "hits") || js_get(e, "spacing")) pj_issue(is, PJ_WARN, F, n->beat, "\"hits\" and \"spacing\" only mean something on a multi (ignored)");
 
 	v = js_get(e, "flyin");
 	if (v && !(v->kind == JS_BOOL && !v->b)) {
-		static const char* const keys[] = { "dist", "yaw", "elev", "lands", "line", NULL };
+		static const char* const keys[] = { "dist", "yaw", "elev", "lands", "from", "line", NULL };
 		n->flyin = true;
 		n->fly_dist = 20.0f;      /* the corpus' most common */
 		n->fly_yaw = 90.0f;
@@ -440,27 +484,78 @@ static void read_note(const Js* e, PjNote* n, const char* F, PjIssues* is, bool*
 			n->fly_yaw = (float)num_of(v, "yaw", n->fly_yaw, F, n->beat, is);
 			n->fly_elev = (float)num_of(v, "elev", n->fly_elev, F, n->beat, is);
 			n->fly_end = (float)num_of(v, "lands", n->fly_end, F, n->beat, is);
+			n->fly_from = (float)num_of(v, "from", 0.0, F, n->beat, is);
 			n->fly_line = bool_of(v, "line", false, F, n->beat, is);
 		} else if (v->kind != JS_BOOL) pj_issue(is, PJ_ERROR, F, n->beat, "\"flyin\" must be true or {\"dist\": 20, \"yaw\": 90, \"elev\": 0, \"lands\": 1}");
-		if (n->type == PJ_SLIDE || n->type == PJ_SLIDE_HOLD)
-			pj_issue(is, PJ_WARN, F, n->beat, "a fly-in slide: its arrow is solved from the camera and the fly-in vector is the same field; the slide wins");
+		/* a slide flies in along its own arrow (the direction solved from the camera): only "dist" and the times count */
 	}
-	n->appear = (float)num_of(e, "appear", 0.0, F, n->beat, is);
-	if (n->appear < 0.0f || n->appear > 90.0f) { pj_issue(is, PJ_WARN, F, n->beat, "\"appear\" is beats on screen before the note (the games: 0.1 to 90)"); n->appear = 0.0f; }
+	n->appear = (float)num_of(e, "appear", NAN, F, n->beat, is);       /* absent: the way's; 0 (a game's ghost notes): only at its time */
+	if (n->appear < 0.0f || n->appear > 1000.0f) { pj_issue(is, PJ_WARN, F, n->beat, "\"appear\" is beats on screen before the note (the games: 0 to 96)"); n->appear = NAN; }
 	n->has_color = color_of(e, "color", &n->color, F, n->beat, is);
 	n->fake = bool_of(e, "fake", false, F, n->beat, is);
 	if (n->fake && n->adlib) pj_issue(is, PJ_WARN, F, n->beat, "a fake AD-LIB shows nothing: an AD-LIB is invisible");
+	/* a game's own values, as an import keeps them */
+	v = js_get(e, "look");
+	if (v) {
+		if (v->kind != JS_ARR || v->n != 9) pj_issue(is, PJ_ERROR, F, n->beat, "\"look\" is the note's nine sprite and effect ids, [1, 14, 4, -1, -1, -1, -1, 0, -1]");
+		else {
+			for (k = 0; k < 9; k++) n->look[k] = (s16)(v->items[k].kind == JS_NUM ? v->items[k].num : -1);
+			n->has_look = true;
+		}
+	}
+	n->has_fx_color = color_of(e, "fx_color", &n->fx_color, F, n->beat, is);
+	n->flags = (u8)num_of(e, "flags", 0, F, n->beat, is);
+	if (n->flags) n->adlib = true;
+	n->guide = js_get(e, "guide") ? (bool_of(e, "guide", false, F, n->beat, is) ? 1 : 0) : -1;
 	*ok = true;
 }
 
 static void read_chart(Project* p, int d, const Js* j, const char* F, PjIssues* is)
 {
-	static const char* const keys[] = { "notes", NULL };
+	static const char* const keys[] = { "notes", "timing", "tempo_ms", NULL };
 	const Js* notes = js_get(j, "notes");
+	const Js* tl = js_get(j, "timing");
+	const Js* tm = js_get(j, "tempo_ms");
 	PjChart* c = &p->charts[d];
-	u32 i;
+	u32 i, k;
 	check_keys(j, keys, F, NAN, is);
 	c->present = true;
+	/* the chart's own BPM records ([[ms, bpm], ...] in time order), as an import keeps a chart whose tempo is not the song's */
+	if (tm) {
+		if (tm->kind != JS_ARR || !tm->n) pj_issue(is, PJ_ERROR, F, NAN, "\"tempo_ms\" is the chart's BPM records, [[ms, bpm], ...]");
+		else if ((c->tempo_ms = (u32*)calloc(tm->n, 2 * sizeof *c->tempo_ms)) != NULL)
+			for (i = 0; i < tm->n; i++) {
+				const Js* e = &tm->items[i];
+				if (e->kind != JS_ARR || e->n != 2 || e->items[0].kind != JS_NUM || e->items[1].kind != JS_NUM || e->items[0].num < 0 || e->items[1].num < 1) {
+					pj_issue(is, PJ_ERROR, F, NAN, "\"tempo_ms\" record %u is not [ms, bpm]", (unsigned)i + 1);
+					continue;
+				}
+				if (c->ntempo_ms && (u32)e->items[0].num < c->tempo_ms[2 * (c->ntempo_ms - 1)]) { pj_issue(is, PJ_ERROR, F, NAN, "\"tempo_ms\" records must be in time order"); continue; }
+				c->tempo_ms[2 * c->ntempo_ms] = (u32)e->items[0].num;
+				c->tempo_ms[2 * c->ntempo_ms + 1] = (u32)e->items[1].num;
+				c->ntempo_ms++;
+			}
+	}
+	/* a game's own timing lists (Miss, Unmute, Limit, Mute: [[ms, kind, value], ...] each), as an import keeps them */
+	if (tl) {
+		if (tl->kind != JS_ARR || tl->n != 4) pj_issue(is, PJ_ERROR, F, NAN, "\"timing\" is the four timing lists, each [[ms, kind, value], ...]");
+		else {
+			c->has_timing = true;
+			for (k = 0; k < 4; k++) {
+				const Js* L = &tl->items[k];
+				if (L->kind != JS_ARR) { c->has_timing = false; break; }
+				c->timing[k] = (PjTiming*)calloc(L->n ? L->n : 1, sizeof *c->timing[k]);
+				for (i = 0; c->timing[k] && i < L->n; i++) {
+					const Js* e = &L->items[i];
+					if (e->kind != JS_ARR || e->n != 3) continue;
+					c->timing[k][c->ntiming[k]].time = (u32)e->items[0].num;
+					c->timing[k][c->ntiming[k]].kind = (u32)e->items[1].num;
+					c->timing[k][c->ntiming[k]].value = (float)item_num(e, 2);
+					c->ntiming[k]++;
+				}
+			}
+		}
+	}
 	if (!notes || notes->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "needs \"notes\": [ ... ]"); return; }
 	c->notes = (PjNote*)calloc(notes->n ? notes->n : 1, sizeof *c->notes);
 	if (!c->notes) { pj_issue(is, PJ_ERROR, F, NAN, "out of memory"); return; }
@@ -473,13 +568,17 @@ static void read_chart(Project* p, int d, const Js* j, const char* F, PjIssues* 
 	if (!c->level) c->level = 1;
 }
 
+/* the names the course, camera and stage readers give their issues: course.json, or course.hard.json when
+ * a difficulty's own is read (pj_load_diff) */
+static _Thread_local char s_course_F[40] = "course.json", s_camera_F[40] = "camera.json", s_stage_F[40] = "stage.json";
+
 /* ---- course.json --------------------------------------------------------------------------- */
 
 static void read_course(Project* p, const Js* j, PjIssues* is)
 {
-	static const char* const keys[] = { "speed", "start", "heading", "pitch", "segments", "points", NULL };
+	static const char* const keys[] = { "speed", "start", "heading", "pitch", "segments", "points", "extend", NULL };
 	static const char* const seg_keys[] = { "beats", "turn", "climb", "speed", NULL };
-	const char* F = "course.json";
+	const char* F = s_course_F;
 	PjCourse* c = &p->course;
 	const Js *v;
 	u32 i;
@@ -489,6 +588,7 @@ static void read_course(Project* p, const Js* j, PjIssues* is)
 	vec3_of(j, "start", c->start, F, NAN, is);
 	c->heading = (float)num_of(j, "heading", 0.0, F, NAN, is);
 	c->pitch = (float)num_of(j, "pitch", 0.0, F, NAN, is);
+	c->extend = bool_of(j, "extend", true, F, NAN, is);
 	v = js_get(j, "points");
 	if (v) {
 		if (js_get(j, "segments")) pj_issue(is, PJ_WARN, F, NAN, "both \"points\" and \"segments\": the points are used");
@@ -497,16 +597,18 @@ static void read_course(Project* p, const Js* j, PjIssues* is)
 		if (!c->pts) return;
 		for (i = 0; i < v->n; i++) {
 			const Js* e = &v->items[i];
-			if (e->kind != JS_ARR || e->n != 4 || e->items[0].kind != JS_NUM || e->items[1].kind != JS_NUM ||
-			    e->items[2].kind != JS_NUM || e->items[3].kind != JS_NUM) {
+			if (e->kind != JS_ARR || e->n != 4 || e->items[0].kind != JS_NUM) {
 				pj_issue(is, PJ_ERROR, F, NAN, "point %u must be [beat, x, y, z]", (unsigned)i + 1);
 				continue;
 			}
 			c->pts[c->npts].beat = e->items[0].num;
-			c->pts[c->npts].x = (float)e->items[1].num;
-			c->pts[c->npts].y = (float)e->items[2].num;
-			c->pts[c->npts].z = (float)e->items[3].num;
-			if (c->npts && c->pts[c->npts].beat < c->pts[c->npts - 1].beat) { pj_issue(is, PJ_ERROR, F, c->pts[c->npts].beat, "points must be in beat order"); continue; }
+			c->pts[c->npts].x = (float)item_num(e, 1);
+			c->pts[c->npts].y = (float)item_num(e, 2);
+			c->pts[c->npts].z = (float)item_num(e, 3);
+			if (c->npts && c->pts[c->npts].beat < c->pts[c->npts - 1].beat) {
+				if (c->extend) { pj_issue(is, PJ_ERROR, F, c->pts[c->npts].beat, "points must be in beat order"); continue; }
+				pj_issue(is, PJ_NOTE, F, c->pts[c->npts].beat, "a point before the one ahead of it: kept as it is");
+			}
 			c->npts++;
 		}
 		return;
@@ -570,7 +672,7 @@ static void read_shots(Project* p, const Js* v, PjIssues* is)
 {
 	static const char* const shot_keys[] = { "beat", "shot", "blend", "course", "dist", "yaw", "elev", "offset", "roll", "ortho",
 	                                         "spin", "target", "eye", NULL };
-	const char* F = "camera.json";
+	const char* F = s_camera_F;
 	u32 i, k;
 	if (v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "\"shots\" must be a list of {\"beat\": 0, \"shot\": \"follow\"}"); return; }
 	p->shots = (PjShot*)calloc(v->n ? v->n : 1, sizeof *p->shots);
@@ -621,7 +723,7 @@ static void read_camera(Project* p, const Js* j, PjIssues* is)
 	static const char* const keys[] = { "keys", "shots", NULL };
 	static const char* const key_keys[] = { "beat", "preset", "place", "blend", "dist", "yaw", "elev", "offset", "roll",
 	                                        "ortho", "target", "eye", NULL };
-	const char* F = "camera.json";
+	const char* F = s_camera_F;
 	const Js* v = js_get(j, "keys");
 	u32 i, k;
 	check_keys(j, keys, F, NAN, is);
@@ -669,10 +771,11 @@ static void read_camera(Project* p, const Js* j, PjIssues* is)
 		if (x && !name_index(x, k_blends, 3, &c->blend))
 			pj_issue(is, PJ_ERROR, F, c->beat, "\"blend\" (how this key moves to the next) must be cut, poses or params");
 		if (vec3_of(e, "target", c->target, F, c->beat, is) && !(c->place == 4 || c->place == 6))
-			pj_issue(is, PJ_WARN, F, c->beat, "\"target\" is only used by place free and free_target");
+			pj_issue(is, PJ_NOTE, F, c->beat, "\"target\" is only used by place free and free_target");
 		if (vec3_of(e, "eye", c->eye, F, c->beat, is) && !(c->place == 4 || c->place == 5))
-			pj_issue(is, PJ_WARN, F, c->beat, "\"eye\" is only used by place free and free_eye");
-		if (!(c->dist > 0.0f) && (c->place != 4 && c->place != 5)) pj_issue(is, PJ_ERROR, F, c->beat, "\"dist\" must be above 0");
+			pj_issue(is, PJ_NOTE, F, c->beat, "\"eye\" is only used by place free and free_eye");
+		if (c->dist < 0.0f) pj_issue(is, PJ_ERROR, F, c->beat, "\"dist\" must be 0 or more");
+		else if (c->dist == 0.0f && c->place != 2 && c->place != 4 && c->place != 5) pj_issue(is, PJ_WARN, F, c->beat, "\"dist\" 0: the camera sits on the point it looks at");
 		if (p->ncam && c->beat < p->cam[p->ncam - 1].beat) { pj_issue(is, PJ_ERROR, F, c->beat, "camera keys must be in beat order"); continue; }
 		p->ncam++;
 	}
@@ -698,7 +801,7 @@ static bool span_of(const Js* obj, const char* key, double out[2], const char* f
 static void read_models(Project* p, const Js* v, PjIssues* is)
 {
 	static const char* const keys[] = { "name", "file", "scale", "up", "mirror", "tag", NULL };
-	const char* F = "stage.json";
+	const char* F = s_stage_F;
 	u32 i, k;
 	if (v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "\"models\" must be a list of {\"name\": \"spiral\", \"file\": \"models/spiral.obj\"}"); return; }
 	p->models = (PjModel*)calloc(v->n ? v->n : 1, sizeof *p->models);
@@ -749,7 +852,7 @@ static void read_objects(Project* p, const Js* v, PjIssues* is)
 {
 	static const char* const keys[] = { "name", "model", "at", "every", "until", "offset", "pos", "mirror", "face", "scale", "rotate", "color",
 	                                    "wire", "hue", "nofade", "show", "near", "fade", "pulse", "spin", "bob", "scatter", "spread", "seed", NULL };
-	const char* F = "stage.json";
+	const char* F = s_stage_F;
 	u32 i;
 	if (v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "\"objects\" must be a list"); return; }
 	p->objs = (PjObject*)calloc(v->n ? v->n : 1, sizeof *p->objs);
@@ -805,7 +908,7 @@ static void read_effects(Project* p, const Js* v, PjIssues* is)
 {
 	static const char* const keys[] = { "beat", "effect", "color", NULL };
 	static const char* const names[] = { "off", "spokes", "bands", "spectrum", "rings", "rays", "wheel", "arcs" };
-	const char* F = "stage.json";
+	const char* F = s_stage_F;
 	u32 i, k;
 	if (v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "\"effects\" must be a list of {\"beat\": 0, \"effect\": \"rays\"}"); return; }
 	p->fx = (PjEffect*)calloc(v->n ? v->n : 1, sizeof *p->fx);
@@ -827,16 +930,16 @@ static void read_effects(Project* p, const Js* v, PjIssues* is)
 		}
 		f->rgba = 0xffffff4cu;                          /* the corpus' most common: white at 0.3 */
 		color_of(e, "color", &f->rgba, F, f->beat, is);
-		if (p->nfx && f->beat < p->fx[p->nfx - 1].beat) { pj_issue(is, PJ_ERROR, F, f->beat, "effects must be in beat order"); continue; }
+		if (p->nfx && f->beat < p->fx[p->nfx - 1].beat) pj_issue(is, PJ_NOTE, F, f->beat, "effects out of beat order: kept in the order given");
 		p->nfx++;
 	}
 }
 
 static void read_particles(Project* p, const Js* v, PjIssues* is)
 {
-	static const char* const keys[] = { "beat", "sprite", "mode", "every", "life", "drift", "size", "color", NULL };
+	static const char* const keys[] = { "beat", "sprite", "mode", "every", "life", "drift", "size", "color", "a", "res", NULL };
 	static const char* const modes[] = { "off", "scatter", "grid", "circle" };
-	const char* F = "stage.json";
+	const char* F = s_stage_F;
 	u32 i, k;
 	if (v->kind == JS_NUM) { p->particle_spread = (float)v->num; return; }   /* an older project's spread */
 	if (v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "\"particles\" must be a list of {\"beat\": 0, \"sprite\": 3}"); return; }
@@ -859,14 +962,16 @@ static void read_particles(Project* p, const Js* v, PjIssues* is)
 		}
 		q->sprite = (u32)num_of(e, "sprite", 3, F, q->beat, is);
 		if (q->sprite < 1 || q->sprite > 5) { pj_issue(is, PJ_ERROR, F, q->beat, "\"sprite\" is 1 to 5 (the game's particle pictures)"); q->sprite = 3; }
+		q->res = (s32)num_of(e, "res", -1, F, q->beat, is);       /* a game's record whose list is not a sprite's, as kept */
+		q->a = (u32)num_of(e, "a", 1, F, q->beat, is);
 		q->every = (float)num_of(e, "every", 0.5, F, q->beat, is);
 		q->life = (float)num_of(e, "life", 8.0, F, q->beat, is);
 		vec3_of(e, "drift", q->drift, F, q->beat, is);
 		q->size = (u32)num_of(e, "size", 120, F, q->beat, is);
 		q->rgba = 0xffffff7fu;                          /* the corpus' most common: white at 0.5 */
 		color_of(e, "color", &q->rgba, F, q->beat, is);
-		if (!(q->every > 0.0f) || !(q->life > 0.0f)) { pj_issue(is, PJ_ERROR, F, q->beat, "\"every\" and \"life\" are beats (above 0)"); continue; }
-		if (p->nparts && q->beat < p->parts[p->nparts - 1].beat) { pj_issue(is, PJ_ERROR, F, q->beat, "particles must be in beat order"); continue; }
+		if (q->mode != 0 && (!(q->every > 0.0f) || !(q->life > 0.0f))) pj_issue(is, PJ_WARN, F, q->beat, "\"every\" and \"life\" are beats (above 0): this spawner spawns nothing");
+		if (p->nparts && q->beat < p->parts[p->nparts - 1].beat) pj_issue(is, PJ_NOTE, F, q->beat, "particles out of beat order: kept in the order given");
 		p->nparts++;
 	}
 }
@@ -874,8 +979,8 @@ static void read_particles(Project* p, const Js* v, PjIssues* is)
 /* "way": { "keys": [{"beat": 32, "beats": 0}, ...] }: how far ahead the way is drawn from each beat on (0 hides it) */
 static void read_way_keys(Project* p, const Js* v, PjIssues* is)
 {
-	static const char* const keys[] = { "beat", "beats", NULL };
-	const char* F = "stage.json";
+	static const char* const keys[] = { "beat", "beats", "tint", "tint_b", NULL };
+	const char* F = s_stage_F;
 	u32 i;
 	if (!v) return;
 	if (v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "\"way\": \"keys\" must be a list of {\"beat\": 32, \"beats\": 0}"); return; }
@@ -888,7 +993,11 @@ static void read_way_keys(Project* p, const Js* v, PjIssues* is)
 		if (e->kind != JS_OBJ || isnan(k->beat)) { pj_issue(is, PJ_ERROR, F, NAN, "way key %u needs a \"beat\"", (unsigned)i + 1); continue; }
 		check_keys(e, keys, F, k->beat, is);
 		k->beats = (float)num_of(e, "beats", p->way_beats, F, k->beat, is);
-		if (!(k->beats >= 0.0f && k->beats <= 32.0f)) { pj_issue(is, PJ_ERROR, F, k->beat, "\"beats\" is how far ahead the way is drawn: 0 (hidden) to 32"); continue; }
+		if (!(k->beats >= 0.0f && k->beats <= 1000.0f)) { pj_issue(is, PJ_ERROR, F, k->beat, "\"beats\" is how far ahead the way is drawn: 0 (hidden) to 32 (999: as far as it goes)"); continue; }
+		if (k->beats > 32.0f && k->beats < 999.0f) pj_issue(is, PJ_NOTE, F, k->beat, "the way drawn %g beats ahead: past the 32 the editor offers", k->beats);
+		k->tint = 0xffffffffu;                         /* the rider's tint: white, none */
+		color_of(e, "tint", &k->tint, F, k->beat, is);
+		k->tint_b = (u8)num_of(e, "tint_b", 0, F, k->beat, is);
 		if (p->nway_keys && k->beat < p->way_keys[p->nway_keys - 1].beat) { pj_issue(is, PJ_ERROR, F, k->beat, "way keys must be in beat order"); continue; }
 		p->nway_keys++;
 	}
@@ -899,7 +1008,7 @@ static void read_way_keys(Project* p, const Js* v, PjIssues* is)
 static void read_fog_keys(Project* p, const Js* v, PjIssues* is)
 {
 	static const char* const keys[] = { "beat", "on", "density", "color", "blend", NULL };
-	const char* F = "stage.json";
+	const char* F = s_stage_F;
 	u32 i;
 	if (!v) return;
 	if (v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "\"fog\": \"keys\" must be a list of {\"beat\": 16, \"density\": 0.03}"); return; }
@@ -916,19 +1025,88 @@ static void read_fog_keys(Project* p, const Js* v, PjIssues* is)
 		k->color = p->fog_color;
 		color_of(e, "color", &k->color, F, k->beat, is);
 		k->blend = bool_of(e, "blend", false, F, k->beat, is);
-		if (!(k->density >= 0.0f && k->density <= 1.0f)) { pj_issue(is, PJ_ERROR, F, k->beat, "\"density\" is 0 to 1 (0.01 the usual)"); continue; }
+		if (!(k->density >= 0.0f)) { pj_issue(is, PJ_ERROR, F, k->beat, "\"density\" is 0 to 1 (0.01 the usual)"); continue; }
+		if (k->density > 1.0f) pj_issue(is, PJ_NOTE, F, k->beat, "a fog density over 1: everything past the near plane is fog");
 		if (p->nfog_keys && k->beat < p->fog_keys[p->nfog_keys - 1].beat) { pj_issue(is, PJ_ERROR, F, k->beat, "fog keys must be in beat order"); continue; }
 		p->nfog_keys++;
 	}
 }
 
+/* "scene": a game's own objects as an import keeps them -- each {"model", "pos", "scale", "rot" (the game's
+ * angles), "rgba" (0..1), "f13", "wire", "pulse", "nofade", "parent", "b", "tag3", and the key channels "vis"
+ * [[beat, loop, interp, on]], "move" / "size" / "turn" [[beat, loop, interp, x, y, z]], "colors"
+ * [[beat, loop, interp, "#rrggbbaa"]]} */
+static void read_scene(Project* p, const Js* v, PjIssues* is)
+{
+	static const char* const keys[] = { "model", "pos", "scale", "rot", "rgba", "f13", "wire", "pulse", "nofade", "parent", "b", "tag3",
+	                                    "vis", "move", "size", "turn", "colors", NULL };
+	static const char* const ch[5] = { "vis", "move", "size", "turn", "colors" };
+	const char* F = s_stage_F;
+	u32 i, c, k, m;
+	if (v->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "\"scene\" must be a list of objects"); return; }
+	p->scene = (PjSceneObj*)calloc(v->n ? v->n : 1, sizeof *p->scene);
+	if (!p->scene) return;
+	for (i = 0; i < v->n; i++) {
+		const Js* e = &v->items[i];
+		PjSceneObj* o = &p->scene[p->nscene];
+		const char* mn;
+		float tmp[4];
+		if (e->kind != JS_OBJ) { pj_issue(is, PJ_ERROR, F, NAN, "scene object %u must be { ... }", (unsigned)i + 1); continue; }
+		check_keys(e, keys, F, NAN, is);
+		mn = js_str(js_get(e, "model"), "");
+		snprintf(o->model, sizeof o->model, "%s", mn);
+		o->custom = -1;
+		for (m = 0; m < p->nmodels; m++) if (!strcmp(p->models[m].name, mn)) o->custom = (s32)m;
+		o->f[3] = o->f[4] = o->f[5] = 1.0f;
+		o->f[9] = o->f[10] = o->f[11] = o->f[12] = 1.0f;
+		vec3_of(e, "pos", &o->f[0], F, NAN, is);
+		vec3_of(e, "scale", &o->f[3], F, NAN, is);
+		vec3_of(e, "rot", &o->f[6], F, NAN, is);
+		vec3_of(e, "f13", &o->f[13], F, NAN, is);
+		{
+			const Js* q = js_get(e, "rgba");
+			if (q && q->kind == JS_ARR && q->n == 4) { for (k = 0; k < 4; k++) tmp[k] = (float)item_num(q, k); memcpy(&o->f[9], tmp, sizeof tmp); }
+		}
+		o->wire = bool_of(e, "wire", false, F, NAN, is);
+		o->pulse = bool_of(e, "pulse", false, F, NAN, is);
+		o->nofade = bool_of(e, "nofade", false, F, NAN, is);
+		o->parent = (s16)num_of(e, "parent", -1, F, NAN, is);
+		o->b = (s32)num_of(e, "b", -1, F, NAN, is);
+		o->tag3 = (u8)num_of(e, "tag3", 0, F, NAN, is);
+		for (c = 0; c < 5; c++) {
+			const Js* L = js_get(e, ch[c]);
+			if (!L) continue;
+			if (L->kind != JS_ARR) { pj_issue(is, PJ_ERROR, F, NAN, "scene object %u: \"%s\" must be a list of keys", (unsigned)i + 1, ch[c]); continue; }
+			o->k[c] = (PjSceneKey*)calloc(L->n ? L->n : 1, sizeof(PjSceneKey));
+			for (k = 0; o->k[c] && k < L->n; k++) {
+				const Js* x = &L->items[k];
+				PjSceneKey* q = &o->k[c][o->nk[c]];
+				u32 need = c == 0 ? 4 : c == 4 ? 4 : 6;
+				if (x->kind != JS_ARR || x->n != need || x->items[0].kind != JS_NUM) {
+					pj_issue(is, PJ_ERROR, F, NAN, "scene object %u: a \"%s\" key must be [beat, loop, interp, %s]", (unsigned)i + 1, ch[c],
+					         c == 0 ? "on" : c == 4 ? "\"#rrggbbaa\"" : "x, y, z");
+					continue;
+				}
+				q->beat = x->items[0].num;
+				q->loop = (u8)x->items[1].num;
+				q->interp = (u8)x->items[2].num;
+				if (c == 0) q->v[0] = (float)item_num(x, 3);
+				else if (c == 4) { if (x->items[3].kind != JS_STR || !pj_parse_color(x->items[3].str, &q->rgba)) pj_issue(is, PJ_ERROR, F, q->beat, "a colour key needs \"#rrggbbaa\""); }
+				else for (m = 0; m < 3; m++) q->v[m] = (float)item_num(x, 3 + m);
+				o->nk[c]++;
+			}
+		}
+		p->nscene++;
+	}
+}
+
 static void read_stage(Project* p, const Js* j, PjIssues* is)
 {
-	static const char* const keys[] = { "background", "fog", "way", "particles", "particle_spread", "objects", "effects", "models", NULL };
-	static const char* const back_keys[] = { "beat", "colors", "lerp", "pulse", NULL };
+	static const char* const keys[] = { "background", "fog", "way", "particles", "particle_spread", "objects", "effects", "models", "scene", "table_b", NULL };
+	static const char* const back_keys[] = { "beat", "colors", "lerp", "pulse", "grid", NULL };
 	static const char* const fog_keys[] = { "on", "density", "color", "keys", NULL };
-	static const char* const way_keys[] = { "beats", "ahead", "passed", "keys", NULL };
-	const char* F = "stage.json";
+	static const char* const way_keys[] = { "beats", "ahead", "passed", "keys", "start", NULL };
+	const char* F = s_stage_F;
 	const Js* v;
 	u32 i, k;
 	check_keys(j, keys, F, NAN, is);
@@ -954,7 +1132,18 @@ static void read_stage(Project* p, const Js* j, PjIssues* is)
 			else if (cs->n == 2) { b->c[2] = b->c[3] = b->c[1]; b->c[1] = b->c[0]; }
 			b->lerp = bool_of(e, "lerp", true, F, b->beat, is);
 			b->pulse = bool_of(e, "pulse", false, F, b->beat, is);
-			if (p->nback && b->beat < p->back[p->nback - 1].beat) { pj_issue(is, PJ_ERROR, F, b->beat, "background keys must be in beat order"); continue; }
+			{
+				/* Wai Wai Party's 3x3 background: {"b": 1, "colors": [five colours]} (extension block 1), as an import keeps it */
+				const Js* gr = js_get(e, "grid");
+				if (gr) {
+					const Js* gc = js_get(gr, "colors");
+					b->grid_b = (u8)num_of(gr, "b", 0, F, b->beat, is);
+					if (gc && gc->kind == JS_ARR && gc->n == 5)
+						for (k = 0; k < 5; k++) if (gc->items[k].kind == JS_STR) pj_parse_color(gc->items[k].str, &b->grid[k]);
+					b->has_grid = true;
+				}
+			}
+			if (p->nback && b->beat < p->back[p->nback - 1].beat) pj_issue(is, PJ_NOTE, F, b->beat, "background keys out of beat order: kept in the order given");
 			p->nback++;
 		}
 	}
@@ -970,10 +1159,11 @@ static void read_stage(Project* p, const Js* j, PjIssues* is)
 	if (v) {
 		check_keys(v, way_keys, F, NAN, is);
 		p->way_beats = (float)num_of(v, "beats", p->way_beats, F, NAN, is);
-		if (!(p->way_beats >= 1.0f && p->way_beats <= 32.0f)) { pj_issue(is, PJ_WARN, F, NAN, "\"way\": \"beats\" is how far ahead the way is drawn (the games: 4 to 16)"); p->way_beats = 8.0f; }
+		if (!(p->way_beats >= 0.0f && p->way_beats <= 1000.0f)) { pj_issue(is, PJ_WARN, F, NAN, "\"way\": \"beats\" is how far ahead the way is drawn (the games: 4 to 16)"); p->way_beats = 8.0f; }
 		color_of(v, "ahead", &p->way_ahead, F, NAN, is);
 		color_of(v, "passed", &p->way_passed, F, NAN, is);
 		read_way_keys(p, js_get(v, "keys"), is);
+		p->track_start = bool_of(v, "start", true, F, NAN, is);
 	}
 	p->particle_spread = (float)num_of(j, "particle_spread", p->particle_spread, F, NAN, is);
 	v = js_get(j, "models");
@@ -984,6 +1174,13 @@ static void read_stage(Project* p, const Js* j, PjIssues* is)
 	if (v) read_effects(p, v, is);
 	v = js_get(j, "particles");
 	if (v) read_particles(p, v, is);
+	v = js_get(j, "table_b");
+	if (v && v->kind == JS_ARR) {
+		p->table_b = (char**)calloc(v->n ? v->n : 1, sizeof *p->table_b);
+		for (i = 0; p->table_b && i < v->n; i++) p->table_b[p->ntable_b++] = dup_s(v->items[i].kind == JS_STR ? v->items[i].str : "");
+	}
+	v = js_get(j, "scene");
+	if (v) read_scene(p, v, is);
 }
 
 /* ---- the whole project ------------------------------------------------------------------------- */
@@ -991,6 +1188,8 @@ static void read_stage(Project* p, const Js* j, PjIssues* is)
 static void defaults(Project* p)
 {
 	p->course.speed = 7.0f;          /* units per beat: the games' most common (6 and 7) */
+	p->course.extend = true;
+	p->track_start = true;
 	p->way_beats = 8.0f;             /* section 0's t1 in 280 of 403 base charts */
 	p->way_ahead = 0x00ffffffu;      /* cyan (t2, 371 / 403) */
 	p->way_passed = 0xffffffffu;     /* white (t3) */
@@ -1004,12 +1203,30 @@ static void defaults(Project* p)
 
 bool pj_load(const char* folder, Project* p, PjIssues* is)
 {
+	return pj_load_diff(folder, -1, p, is);
+}
+
+/* "course.json", or "course.hard.json" when difficulty `diff` has one of its own */
+static const char* own_file(const Project* p, const char* base, int diff, char* out, size_t n)
+{
+	char path[1400];
+	snprintf(out, n, "%s.json", base);
+	if (diff < 0) return out;
+	snprintf(out, n, "%s.%s.json", base, pj_diff_names[diff]);
+	if (u_join(path, sizeof path, p->folder, out) && u_is_file(path)) return out;
+	snprintf(out, n, "%s.json", base);
+	return out;
+}
+
+bool pj_load_diff(const char* folder, int diff, Project* p, PjIssues* is)
+{
 	Js j;
 	char rel[64];
 	int d;
 	size_t l;
 	memset(p, 0, sizeof *p);
 	defaults(p);
+	p->diff_files = diff;
 	snprintf(p->folder, sizeof p->folder, "%s", folder ? folder : "");
 	l = strlen(p->folder);
 	if (l > 13 && eq_ci(p->folder + l - 13, "/project.json")) p->folder[l - 13] = '\0';
@@ -1025,9 +1242,25 @@ bool pj_load(const char* folder, Project* p, PjIssues* is)
 		else if (p->charts[d].level && !(u_join(path, sizeof path, p->folder, rel) && u_is_file(path)))
 			pj_issue(is, PJ_WARN, "project.json", NAN, "a level for %s but no charts/%s.json", pj_diff_names[d], pj_diff_names[d]);
 	}
-	if (read_json(p->folder, "course.json", &j, false, is)) { read_course(p, &j, is); js_free(&j); }
-	if (read_json(p->folder, "camera.json", &j, false, is)) { read_camera(p, &j, is); js_free(&j); }
-	if (read_json(p->folder, "stage.json", &j, false, is)) { read_stage(p, &j, is); js_free(&j); }
+	own_file(p, "course", diff, s_course_F, sizeof s_course_F);
+	own_file(p, "camera", diff, s_camera_F, sizeof s_camera_F);
+	own_file(p, "stage", diff, s_stage_F, sizeof s_stage_F);
+	if (read_json(p->folder, s_course_F, &j, false, is)) { read_course(p, &j, is); js_free(&j); }
+	if (read_json(p->folder, s_camera_F, &j, false, is)) { read_camera(p, &j, is); js_free(&j); }
+	if (read_json(p->folder, s_stage_F, &j, false, is)) { read_stage(p, &j, is); js_free(&j); }
+	snprintf(s_course_F, sizeof s_course_F, "course.json");
+	snprintf(s_camera_F, sizeof s_camera_F, "camera.json");
+	snprintf(s_stage_F, sizeof s_stage_F, "stage.json");
+	/* which difficulties have files of their own */
+	for (d = 0; d < PJ_DIFFS; d++) {
+		static const char* const bases[3] = { "course", "camera", "stage" };
+		int b;
+		for (b = 0; b < 3 && !p->own_stage[d]; b++) {
+			char path[1400];
+			snprintf(rel, sizeof rel, "%s.%s.json", bases[b], pj_diff_names[d]);
+			p->own_stage[d] = u_join(path, sizeof path, p->folder, rel) && u_is_file(path);
+		}
+	}
 	for (d = 0; d < PJ_DIFFS && !p->charts[d].present; d++) {}
 	if (d == PJ_DIFFS) pj_issue(is, PJ_ERROR, "", NAN, "no chart: add charts/easy.json, normal.json, hard.json or extra.json");
 	return true;
@@ -1037,9 +1270,22 @@ void pj_free(Project* p)
 {
 	int d;
 	if (!p) return;
-	free(p->title); free(p->artist); free(p->sort); free(p->music); free(p->jacket);
+	free(p->title); free(p->artist); free(p->sort); free(p->music); free(p->jacket); free(p->shot_sounds);
+	{ u32 d; for (d = 0; d < PJ_DIFFS; d++) free(p->shot[d]); }
 	free(p->tempo_beat); free(p->tempo_bpm);
-	for (d = 0; d < PJ_DIFFS; d++) free(p->charts[d].notes);
+	for (d = 0; d < PJ_DIFFS; d++) {
+		int k;
+		free(p->charts[d].notes);
+		free(p->charts[d].tempo_ms);
+		for (k = 0; k < 4; k++) free(p->charts[d].timing[k]);
+	}
+	{
+		u32 i, c;
+		for (i = 0; i < p->nscene; i++) for (c = 0; c < 5; c++) free(p->scene[i].k[c]);
+		free(p->scene);
+		for (i = 0; i < p->ntable_b; i++) free(p->table_b[i]);
+		free(p->table_b);
+	}
 	free(p->course.seg); free(p->course.pts);
 	free(p->cam);
 	free(p->shots);

@@ -147,6 +147,12 @@ it by a miss):
 | `adlib.wav` | an AD-LIB (only when it is hit) | `beat.wav` | each tick of a BEAT run |
 | `hold.wav` | a HOLD's run | `slide_hold.wav` | a SLIDE HOLD's run |
 | `dual_hold.wav` | a DUAL HOLD's run | `scratch.wav` | a SCRATCH's run |
+| `tap_left.wav` | a left press that hits no mark (a free tap) | `tap_right.wav` | a right one |
+
+The free taps sound when a press hits nothing -- not within 200 ms of a
+judgement, nor after a MISS until the next hit (both games' rules) -- so a
+player can keep time between the marks. UGCC's own are modelled on the
+arcade's: a short mid knock on the right, a bright tick on the left.
 
 The runs' sounds loop for as long as the mark is held (the template's are
 two-second loops). `[Sounds] SoundVolume` scales them all. Hit sounds can

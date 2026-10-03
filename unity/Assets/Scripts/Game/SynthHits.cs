@@ -28,7 +28,7 @@ namespace Ugcc
 		static int voiceRate;
 
 		/// <summary>After a skin change: the voices are made again on the next use.</summary>
-		public static void Reset() { voices = null; packVoices = null; packFor = null; }
+		public static void Reset() { voices = null; packVoices = null; packFor = null; taps = null; }
 
 		/// <summary>A voice at `rate`: the skin's WAV when it has one, else the synthesized one.</summary>
 		public static float[] Get(Voice v, int rate)
@@ -66,37 +66,66 @@ namespace Ugcc
 			return packVoices[(int)v];
 		}
 
-		/// <summary>UGCC's free taps (a press that hits no mark): a soft click, the left one lower.</summary>
+		static float[][] taps;
+		static int tapRate;
+
+		/// <summary>A free tap's sound (a press that hits no mark) at `rate`: the skin's sounds/tap_left.wav or
+		/// tap_right.wav, else UGCC's own (Tap).</summary>
+		public static float[] SkinTap(int rate, bool right)
+		{
+			if (taps == null || tapRate != rate) {
+				tapRate = rate;
+				taps = new float[2][];
+				for (int k = 0; k < 2; k++) {
+					float[] s = Skin.Current.Sound(k == 1 ? "sounds/tap_right.wav" : "sounds/tap_left.wav", rate);
+					if (s != null) {
+						float g = Theme.SoundVolume;
+						if (g != 1f) for (int i = 0; i < s.Length; i++) s[i] *= g;
+					}
+					taps[k] = s ?? Tap(rate, k == 1);
+				}
+			}
+			return taps[right ? 1 : 0];
+		}
+
+		/// <summary>UGCC's free taps (a press that hits no mark), modelled on the arcade's (GC4MAX's Ver.3 Set,
+		/// measured: full-level hits of 0.2 to 0.3 s, the right a knock about 1.1 kHz, the left a bright tick about
+		/// 7 kHz) -- loud and short enough to keep time with between the marks.</summary>
 		public static float[] Tap(int rate, bool right)
 		{
 			noiseState = right ? 0x7a11u : 0x7a12u;
-			float[] o = new float[(int)(0.12f * rate)];
-			double p = 0;
-			float prev = 0f, f0 = right ? 2600f : 1900f;
+			float[] o = new float[(int)((right ? 0.3f : 0.25f) * rate)];
+			double p1 = 0, p2 = 0;
+			float prev = 0f, prevHp = 0f;
 			for (int i = 0; i < o.Length; i++) {
 				float t = i / (float)rate;
 				float n = Noise(), hp = n - prev;
 				prev = n;
-				p += 2 * Math.PI * f0 / rate;
-				o[i] = hp * Mathf.Exp(-t / 0.008f) * 0.18f + (float)Math.Sin(p) * Mathf.Exp(-t / 0.03f) * 0.12f;
+				if (right) {
+					// a knock: ~1.3 kHz falling to 1 kHz, a 2.3 kHz overtone, a short burst of noise
+					p1 += 2 * Math.PI * (1000f + 300f * Mathf.Exp(-t / 0.02f)) / rate;
+					p2 += 2 * Math.PI * 2300f / rate;
+					o[i] = (float)Math.Sin(p1) * Mathf.Exp(-t / 0.065f) * 0.6f + (float)Math.Sin(p2) * Mathf.Exp(-t / 0.022f) * 0.2f
+					     + hp * Mathf.Exp(-t / 0.008f) * 0.2f;
+				} else {
+					// a bright tick: noise high-passed twice, a 6.8 kHz ping, a click at the start
+					float h2 = hp - prevHp;
+					prevHp = hp;
+					p1 += 2 * Math.PI * 6800f / rate;
+					o[i] = h2 * Mathf.Exp(-t / 0.03f) * 0.2f + (float)Math.Sin(p1) * Mathf.Exp(-t / 0.05f) * 0.35f + hp * Mathf.Exp(-t / 0.004f) * 0.15f;
+				}
 			}
 			return o;
 		}
 
-		/// <summary>UGCC's taps as tap_left.wav / tap_right.wav (a sound pack's template).</summary>
-		public static void ExportTaps(string dir)
-		{
-			const int rate = 48000;
-			Wav.Write(Path.Combine(dir, "tap_left.wav"), Tap(rate, false), rate);
-			Wav.Write(Path.Combine(dir, "tap_right.wav"), Tap(rate, true), rate);
-		}
-
-		/// <summary>The built-in (synthesized) voices as WAVs, a skin's starting point.</summary>
+		/// <summary>The built-in (synthesized) voices and free taps as WAVs, a skin's or a sound pack's starting point.</summary>
 		public static void Export(string dir)
 		{
 			Directory.CreateDirectory(dir);
 			const int rate = 48000;
 			for (int i = 0; i < (int)Voice.Count; i++) Wav.Write(Path.Combine(dir, FileNames[i] + ".wav"), Synth((Voice)i, rate), rate);
+			Wav.Write(Path.Combine(dir, "tap_left.wav"), Tap(rate, false), rate);
+			Wav.Write(Path.Combine(dir, "tap_right.wav"), Tap(rate, true), rate);
 		}
 
 		// ---- the synthesized voices ---------------------------------------------------------------------

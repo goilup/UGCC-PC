@@ -33,6 +33,8 @@ namespace Ugcc
 
 	public static class Json
 	{
+		static readonly double NegZero = BitConverter.Int64BitsToDouble(long.MinValue);
+
 		/// <summary>The value in `text`; FormatException (with the line and column) when it is not JSON.</summary>
 		public static object Parse(string text)
 		{
@@ -180,6 +182,7 @@ namespace Ugcc
 				                        ((s[P] == '-' || s[P] == '+') && (s[P - 1] == 'e' || s[P - 1] == 'E')))) P++;
 				double v;
 				if (!double.TryParse(s.Substring(a, P - a), NumberStyles.Float, CultureInfo.InvariantCulture, out v)) Fail("not a number");
+				if (v == 0 && s[a] == '-') v = NegZero;                     // "-0" (some runtimes read +0): the games' data has it
 				return v;
 			}
 		}
@@ -190,10 +193,55 @@ namespace Ugcc
 		public static string Num(double v)
 		{
 			if (double.IsNaN(v) || double.IsInfinity(v)) return "0";
+			if (v == 0 && BitConverter.DoubleToInt64Bits(v) < 0) return "-0";            // kept: the games' data has -0 where the sign matters (an angle's side)
 			if (v == Math.Floor(v) && Math.Abs(v) < 1e15) return ((long)v).ToString(CultureInfo.InvariantCulture);
 			string r = v.ToString("R", CultureInfo.InvariantCulture);
-			if (r.IndexOf('E') >= 0) r = v.ToString("0.##########", CultureInfo.InvariantCulture);
-			return r;
+			if (r.IndexOf('E') < 0) return r;
+			// a plain decimal when that reads back the same, else the exponent (a game's tiny float: 1.4e-45)
+			string d = v.ToString("0.##########", CultureInfo.InvariantCulture);
+			double back;
+			if (double.TryParse(d, NumberStyles.Float, CultureInfo.InvariantCulture, out back) && back == v) return d;
+			return r.Replace('E', 'e');
+		}
+
+		/// <summary>`v` rounded to `places` when that is all but the same number (an editor's sums: 0.30000000000000004 to
+		/// 0.3), else as it is (a value read from a file stays exactly that value, however small).</summary>
+		public static double Tidy(double v, int places = 6)
+		{
+			double r = Math.Round(v, places);
+			return r != 0 && Math.Abs(r - v) <= 1e-12 * Math.Abs(v) ? r : v;
+		}
+
+		/// <summary>The members of `src` not in `known`, each as , "key": value (the keys a writer does not
+		/// edit, kept as they were read).</summary>
+		public static void Rest(StringBuilder b, JObj src, params string[] known)
+		{
+			if (src == null) return;
+			foreach (string k in src.Keys) {
+				if (Array.IndexOf(known, k) >= 0) continue;
+				b.Append(", ").Append(Quote(k)).Append(": ");
+				Write(b, src[k]);
+			}
+		}
+
+		/// <summary>The members of `src` not in `known` copied into `dst` (what a writer does not edit, kept).</summary>
+		public static void CopyRest(JObj dst, JObj src, params string[] known)
+		{
+			if (src == null) return;
+			foreach (string k in src.Keys) if (Array.IndexOf(known, k) < 0 && !dst.Has(k)) dst[k] = src[k];
+		}
+
+		/// <summary>A list with each element on its own line, indented by `indent` (the closing bracket one tab less).</summary>
+		public static string Lines(List<object> a, string indent)
+		{
+			if (a == null || a.Count == 0) return "[]";
+			StringBuilder b = new StringBuilder("[\n");
+			for (int i = 0; i < a.Count; i++) {
+				b.Append(indent);
+				Write(b, a[i]);
+				b.Append(i + 1 < a.Count ? ",\n" : "\n");
+			}
+			return b.Append(indent.Substring(0, Math.Max(0, indent.Length - 1))).Append(']').ToString();
 		}
 
 		public static string Quote(string s)

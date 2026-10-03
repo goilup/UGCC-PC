@@ -1,11 +1,13 @@
 // StageEditorCourse.cs -- the stage editor's COURSE & CAMERA tab (step E3):
 // the course as segments (a map from above and a profile from the side of
 // the built course; a segment lane on the timeline; each segment's length,
-// turn, climb and speed), the camera as shots on their own lane (follow,
-// near, far, high, low, top, side, front, spin, tripod, fixed, free; a blend
-// into each; following the course's heading), and the help from the music:
-// the song's sections found, a course shaped on them, an automatic camera.
-// The preview at the left is the chart at the cursor through the camera.
+// turn, climb and speed) or as points (StageEditorCoursePoints.cs), the camera
+// as shots on their own lane (follow, near, far, high, low, top, side, front,
+// spin, tripod, fixed, free; a blend into each; following the course's
+// heading) or as keys (StageEditorCamera.cs), and the help from the music: the
+// song's sections found, a course shaped on them, an automatic camera.  The
+// preview at the left is the chart at the cursor through the game's camera, or
+// the director's (StageEditorDirector.cs).
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -19,7 +21,7 @@ namespace Ugcc
 		int selSeg = -1, selShot = -1;
 		MusicShape.Style shapeStyle = MusicShape.Style.Lively;
 		int shapeSeed = 1;
-		enum LaneDrag { None, Shot, Boundary }
+		enum LaneDrag { None, Shot, Boundary, Key }
 		LaneDrag laneDrag;
 		int laneDragIndex;
 
@@ -41,6 +43,8 @@ namespace Ugcc
 
 		void CourseChanged() { p.CourseEdited = true; Changed(); }
 		void CameraChanged() { p.CameraEdited = true; Changed(); }
+		/// <summary>The camera is keys (an import's, or shots made into keys): edited key by key (StageEditorCamera.cs).</summary>
+		bool KeysCamera { get { return p.Camera != null && p.Camera.Keys != null && p.Camera.Shots.Count == 0; } }
 
 		/// <summary>Where segment k starts (the course starts with the music).</summary>
 		double SegStart(int k)
@@ -60,18 +64,41 @@ namespace Ugcc
 			CourseToolbar(new Rect(area.x, area.y, area.width, bar));
 			float tlH = Mathf.Min(250 * u, area.height * 0.32f);
 			Rect tl = new Rect(area.x, area.yMax - tlH, area.width, tlH);
-			float midY = area.y + bar + 14 * u, midH = tl.y - midY - 12 * u;
-			float pvS = Mathf.Min(midH, area.width * 0.32f);
-			Rect pv = new Rect(area.x, midY, pvS, pvS);
+			float midY = area.y + bar + 14 * u, midH = tl.y - midY - 12 * u, tabsH = 36 * u;
+			float pvS = Mathf.Min(midH - tabsH - 6 * u, area.width * 0.32f);
+			Rect pv = new Rect(area.x, midY + tabsH + 6 * u, pvS, pvS);
 			float inspW = Mathf.Min(560 * u, area.width * 0.32f);
 			Rect insp = new Rect(area.xMax - inspW, midY, inspW, midH);
 			Rect mapArea = new Rect(pv.xMax + 14 * u, midY, insp.x - pv.xMax - 28 * u, midH);
+			ViewTabs(new Rect(area.x, midY, pvS, tabsH));
 			if (p.Charts[diff] != null) Preview(pv);
 			else { Panel(pv); Ui.Fit(pv, "Add a chart to see it here.", 20 * u, Theme.PanelLabel, TextAnchor.MiddleCenter); }
+			if (director && p.Charts[diff] != null) DirectorBar(pv);
+			OwnPartBar(pv, "course");
+			if (p.Charts[diff] != null) PreviewMouse(pv);
 			CourseMap(new Rect(mapArea.x, mapArea.y, mapArea.width, mapArea.height * 0.68f));
 			CourseProfile(new Rect(mapArea.x, mapArea.y + mapArea.height * 0.68f + 10 * u, mapArea.width, mapArea.height * 0.32f - 10 * u));
 			CourseInspector(insp);
 			CourseTimeline(tl);
+		}
+
+		/// <summary>Over the preview, when a difficulty has course, camera or stage files of its own (an import's): the
+		/// difficulty this page edits (tabs to pick another) and whether its `what` is its own or the song's.</summary>
+		void OwnPartBar(Rect pv, string what)
+		{
+			bool any = false;
+			for (int d = 0; d < 4; d++) any |= p.OwnFiles(d).Length > 0;
+			if (!any) return;
+			// at the foot of the preview (its own label is at the top)
+			float h = 36 * u, gap = 4 * u, w = (pv.width - 5 * gap) / 4;
+			for (int d = 0; d < 4; d++)
+				if (Tab(new Rect(pv.x + gap + d * (w + gap), pv.yMax - 2 * h - 2 * gap, w, h), DiffName(d), d == diff)) { diff = d; sel.Clear(); selObj = -1; selCue = -1; selSeg = -1; selShot = -1; selKey = -1; selPoint = -1; }
+			string own = p.OwnFiles(diff), dn = DiffName(diff);
+			string text = what == "stage" ? (own.Contains("stage") ? dn + " has a stage of its own (" + StageProject.PartFile("stage", diff) + ")" : dn + " uses the song's stage (stage.json)")
+			            : (own.Contains("course") ? dn + " has its own course" : dn + " uses the song's course") + (own.Contains("camera") ? " and its own camera" : own.Contains("course") ? ", the song's camera" : " and camera");
+			Rect lr = new Rect(pv.x + gap, pv.yMax - h - gap, pv.width - 2 * gap, h);
+			Ui.Fill(lr, new Color(0, 0, 0, 0.6f));
+			Ui.Fit(lr, text, 16 * u, Theme.PanelText, TextAnchor.MiddleCenter);
 		}
 
 		void CourseToolbar(Rect r)
@@ -150,20 +177,36 @@ namespace Ugcc
 		{
 			Ui.VGrad(r, new Color(0.03f, 0.04f, 0.1f), new Color(0.06f, 0.07f, 0.16f));
 			Ui.Frame(r, Theme.PanelFrame, 1.5f * u);
-			Ui.Fit(new Rect(r.x + 10 * u, r.y + 6 * u, r.width - 20 * u, 22 * u), "The course from above (the rider starts at the bottom, heading up)", 15 * u, Theme.A(Color.white, 0.6f), TextAnchor.MiddleLeft);
-			if (pvRail.Length < 2) { Ui.Fit(r, "Building...", 20 * u, Theme.PanelLabel, TextAnchor.MiddleCenter); return; }
-			// fit (x, z) in, x to the left (the rider's right is the screen's right)
-			float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
-			foreach (RailPoint q in pvRail) { minX = Mathf.Min(minX, -q.X); maxX = Mathf.Max(maxX, -q.X); minZ = Mathf.Min(minZ, q.Z); maxZ = Mathf.Max(maxZ, q.Z); }
-			float pad = 30 * u, sc = Mathf.Min((r.width - 2 * pad) / Mathf.Max(1f, maxX - minX), (r.height - 2 * pad - 20 * u) / Mathf.Max(1f, maxZ - minZ));
-			Vector2 c0 = new Vector2(r.center.x - (minX + maxX) * 0.5f * sc, r.center.y + 10 * u + (minZ + maxZ) * 0.5f * sc);
-			Func<float, float, Vector2> at = (x, z) => new Vector2(c0.x - x * sc, c0.y - z * sc);
+			Ui.Fit(new Rect(r.x + 10 * u, r.y + 6 * u, r.width - 20 * u, 22 * u), PointsCourse ? "The course from above: drag a point to move it" : "The course from above",
+			       15 * u, Theme.A(Color.white, 0.6f), TextAnchor.MiddleLeft);
+			RailPoint[] rail = LiveRail;
+			if (rail.Length < 2) { Ui.Fit(r, "Building...", 20 * u, Theme.PanelLabel, TextAnchor.MiddleCenter); return; }
+			// fit (x, z) in, x to the left (the rider's right is the screen's right); held while a point is dragged
+			Vector2 c0;
+			float sc;
+			if (pointDrag == PointDrag.Map) { c0 = mapC0; sc = mapSc; }
+			else {
+				float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
+				foreach (RailPoint q in rail) { minX = Mathf.Min(minX, -q.X); maxX = Mathf.Max(maxX, -q.X); minZ = Mathf.Min(minZ, q.Z); maxZ = Mathf.Max(maxZ, q.Z); }
+				float pad = 30 * u;
+				sc = Mathf.Min((r.width - 2 * pad) / Mathf.Max(1f, maxX - minX), (r.height - 2 * pad - 20 * u) / Mathf.Max(1f, maxZ - minZ));
+				c0 = new Vector2(r.center.x - (minX + maxX) * 0.5f * sc, r.center.y + 10 * u + (minZ + maxZ) * 0.5f * sc);
+			}
+			Vector2 cc0 = c0;
+			float csc = sc;
+			Func<float, float, Vector2> at = (x, z) => new Vector2(cc0.x - x * csc, cc0.y - z * csc);
 			double cur = audio.Playing ? playBeat : cursorBeat;
-			for (int i = 1; i < pvRail.Length; i++) {
-				RailPoint a = pvRail[i - 1], b = pvRail[i];
+			for (int i = 1; i < rail.Length; i++) {
+				RailPoint a = rail[i - 1], b = rail[i];
 				int seg = SegAtBeat(p.BeatAt(0.5 * (a.TimeMs + b.TimeMs)));
 				Color col = seg == selSeg && seg >= 0 ? Theme.Accent : seg % 2 == 0 ? Theme.A(Theme.RailAhead, 0.9f) : Theme.A(new Color(0.55f, 0.85f, 1f), 0.7f);
-				Ui.Line(at(a.X, a.Z), at(b.X, b.Z), col, (seg == selSeg ? 4f : 2.5f) * u);
+				Ui.Line(at(a.X, a.Z), at(b.X, b.Z), col, (seg == selSeg && seg >= 0 ? 4f : 2.5f) * u);
+			}
+			if (PointsCourse) {
+				// where the course jumps or runs much faster than it usually goes: red
+				List<CoursePoint> pts = CourseData.Points;
+				foreach (int i in FastPoints()) Ui.Line(at((float)pts[i - 1].X, (float)pts[i - 1].Z), at((float)pts[i].X, (float)pts[i].Z), Theme.Error, 3.5f * u);
+				PointHandles(r, at);
 			}
 			// the segment boundaries, the rider at the cursor
 			for (int k = 1; k < CourseData.Segments.Count && CourseData.Points == null; k++) {
@@ -173,35 +216,47 @@ namespace Ugcc
 			Vector3 rd = RailAt(p.MsAt(cur));
 			Ui.Sprite(at(rd.x, rd.z), 18 * u, 0f, Art.Glow, Theme.RiderGlow, true);
 			Ui.Disc(at(rd.x, rd.z), 5 * u, Theme.Rider, 14);
-			// click: the cursor to the nearest point of the course
 			Ev e = Ev.current;
+			if (PointsCourse && PointMapMouse(e, r, at, c0, sc)) return;
+			// click: the cursor to the nearest point of the course
 			if (e.type == EventType.MouseDown && e.button == 0 && r.Contains(e.mousePosition)) {
 				float best = float.MaxValue;
 				int bi = -1;
-				for (int i = 0; i < pvRail.Length; i++) {
-					float d = (at(pvRail[i].X, pvRail[i].Z) - e.mousePosition).sqrMagnitude;
+				for (int i = 0; i < rail.Length; i++) {
+					float d = (at(rail[i].X, rail[i].Z) - e.mousePosition).sqrMagnitude;
 					if (d < best) { best = d; bi = i; }
 				}
-				if (bi >= 0) { cursorBeat = Math.Round(p.BeatAt(pvRail[bi].TimeMs)); selSeg = SegAtBeat(cursorBeat); selShot = -1; }
+				if (bi >= 0) { cursorBeat = Math.Round(p.BeatAt(rail[bi].TimeMs)); selSeg = SegAtBeat(cursorBeat); selShot = selPoint = -1; }
 				e.Use();
 			}
 		}
+
+		float profT0, profT1, profMaxY;
 
 		void CourseProfile(Rect r)
 		{
 			Ui.VGrad(r, new Color(0.03f, 0.04f, 0.1f), new Color(0.06f, 0.07f, 0.16f));
 			Ui.Frame(r, Theme.PanelFrame, 1.5f * u);
-			Ui.Fit(new Rect(r.x + 10 * u, r.y + 4 * u, r.width - 20 * u, 20 * u), "Height along the song", 14 * u, Theme.A(Color.white, 0.6f), TextAnchor.MiddleLeft);
-			if (pvRail.Length < 2) return;
-			float minY = float.MaxValue, maxY = float.MinValue;
-			foreach (RailPoint q in pvRail) { minY = Mathf.Min(minY, q.Y); maxY = Mathf.Max(maxY, q.Y); }
-			if (maxY - minY < 1f) { minY -= 1f; maxY += 1f; }
-			float t0 = pvRail[0].TimeMs, t1 = pvRail[pvRail.Length - 1].TimeMs, pad = 12 * u;
-			Func<RailPoint, Vector2> at = q => new Vector2(r.x + pad + (q.TimeMs - t0) / Mathf.Max(1f, t1 - t0) * (r.width - 2 * pad),
-			                                               r.yMax - pad - (q.Y - minY) / (maxY - minY) * (r.height - 2 * pad - 20 * u));
-			for (int i = 1; i < pvRail.Length; i++) Ui.Line(at(pvRail[i - 1]), at(pvRail[i]), Theme.A(Theme.RailAhead, 0.85f), 2f * u);
-			float cx = r.x + pad + (float)((p.MsAt(audio.Playing ? playBeat : cursorBeat) - t0) / Mathf.Max(1f, t1 - t0)) * (r.width - 2 * pad);
+			Ui.Fit(new Rect(r.x + 10 * u, r.y + 4 * u, r.width - 20 * u, 20 * u), PointsCourse ? "Height along the song: drag a point up or down" : "Height along the song", 14 * u, Theme.A(Color.white, 0.6f), TextAnchor.MiddleLeft);
+			RailPoint[] rail = LiveRail;
+			if (rail.Length < 2) return;
+			float pad = 12 * u;
+			if (pointDrag != PointDrag.Height) {
+				// (held while a point is dragged)
+				float minY = float.MaxValue, maxY = float.MinValue;
+				foreach (RailPoint q in rail) { minY = Mathf.Min(minY, q.Y); maxY = Mathf.Max(maxY, q.Y); }
+				if (maxY - minY < 1f) { minY -= 1f; maxY += 1f; }
+				profMinY = minY;
+				profMaxY = maxY;
+				profT0 = rail[0].TimeMs;
+				profT1 = rail[rail.Length - 1].TimeMs;
+			}
+			float t0 = profT0, t1 = profT1, y0 = profMinY, ys = (r.height - 2 * pad - 20 * u) / (profMaxY - profMinY);
+			Func<double, double, Vector2> at = (t, y) => new Vector2(r.x + pad + (float)((t - t0) / Mathf.Max(1f, t1 - t0)) * (r.width - 2 * pad), r.yMax - pad - (float)(y - y0) * ys);
+			for (int i = 1; i < rail.Length; i++) Ui.Line(at(rail[i - 1].TimeMs, rail[i - 1].Y), at(rail[i].TimeMs, rail[i].Y), Theme.A(Theme.RailAhead, 0.85f), 2f * u);
+			float cx = at(p.MsAt(audio.Playing ? playBeat : cursorBeat), 0).x;
 			if (cx >= r.x && cx <= r.xMax) Ui.Fill(new Rect(cx - 1, r.y, 2, r.height), Theme.Accent);
+			if (PointsCourse) PointHeights(r, at, t0, t1 - t0, y0, ys);
 		}
 
 		// ---- the timeline's lanes ---------------------------------------------------------------------
@@ -226,7 +281,20 @@ namespace Ugcc
 			Ui.Text(new Rect(r.x + 6 * u, sy - lh * 0.5f - 18 * u, 200 * u, 16 * u), "COURSE", 12 * u, Theme.A(Color.white, 0.5f), TextAnchor.MiddleLeft, true);
 			Ui.Text(new Rect(r.x + 6 * u, hy - lh * 0.5f - 18 * u, 200 * u, 16 * u), "CAMERA", 12 * u, Theme.A(Color.white, 0.5f), TextAnchor.MiddleLeft, true);
 			if (CourseData.Points != null) {
-				Ui.Fit(new Rect(r.x + 80 * u, sy - lh * 0.5f, r.width - 100 * u, lh), "This course is points (made elsewhere): shown, not edited here.", 15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+				// a tick at each point (the chosen one lit)
+				List<CoursePoint> pts = CourseData.Points;
+				Ui.Fill(new Rect(r.x, sy - 1.5f * u, r.width, 3 * u), Theme.A(Theme.RailAhead, 0.35f));
+				float lastX = -1e9f;
+				for (int k = 0; k < pts.Count; k++) {
+					float x = BeatX(pts[k].Beat);
+					if (x < r.x || x > r.xMax || x - lastX < 3 * u) continue;
+					lastX = x;
+					Ui.Fill(new Rect(x - 1 * u, sy - lh * 0.4f, 2 * u, lh * 0.8f), Theme.A(Color.white, 0.7f));
+				}
+				if (selPoint >= 0 && selPoint < pts.Count) {
+					float x = BeatX(pts[selPoint].Beat);
+					if (x >= r.x && x <= r.xMax) Ui.Fill(new Rect(x - 3 * u, sy - lh * 0.5f, 6 * u, lh), Theme.Accent);
+				}
 			} else {
 				for (int k = 0; k < CourseData.Segments.Count; k++) {
 					Segment s = CourseData.Segments[k];
@@ -237,13 +305,10 @@ namespace Ugcc
 					Rect blk = new Rect(a + 1, sy - lh * 0.5f, b - a - 2, lh);
 					Ui.Fill(blk, Theme.A(col, k == selSeg ? 0.95f : 0.6f));
 					if (k == selSeg) Ui.Frame(blk, Color.white, 2f * u);
-					Ui.Fit(new Rect(blk.x + 4 * u, blk.y, blk.width - 8 * u, blk.height), SegLabel(s), 14 * u, Color.white, TextAnchor.MiddleLeft, true);
+					LaneText(new Rect(blk.x + 4 * u, blk.y, blk.width - 8 * u, blk.height), SegLabel(s));
 				}
 			}
-			if (p.Camera != null && p.Camera.Keys != null && p.Camera.Shots.Count == 0) {
-				Ui.Fit(new Rect(r.x + 80 * u, hy - lh * 0.5f, r.width - 100 * u, lh), "This camera is keys (made elsewhere): shown in the preview; Auto camera replaces it with shots.", 15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
-				return;
-			}
+			if (KeysCamera) { KeyLane(r, hy, lh); return; }
 			List<Shot> shots = CameraData.Shots;
 			for (int k = 0; k < shots.Count; k++) {
 				Shot s = shots[k];
@@ -258,7 +323,7 @@ namespace Ugcc
 					Ui.Triangle(new Vector2(bx, blk.yMax), new Vector2(blk.x, blk.y), new Vector2(blk.x, blk.yMax), Theme.A(col, 0.5f));
 				}
 				if (k == selShot) Ui.Frame(blk, Color.white, 2f * u);
-				Ui.Fit(new Rect(blk.x + 4 * u, blk.y, blk.width - 8 * u, blk.height), s.Label, 14 * u, Color.white, TextAnchor.MiddleLeft, true);
+				LaneText(new Rect(blk.x + 4 * u, blk.y, blk.width - 8 * u, blk.height), s.Label, s.Label.Replace("SIDE ", ""));
 			}
 		}
 
@@ -278,8 +343,18 @@ namespace Ugcc
 			if (e.type == EventType.MouseDown && tlRect.Contains(m) && (inSeg || inShot)) {
 				double b = XBeat(m.x);
 				GUIUtility.keyboardControl = 0;
-				if (inSeg && CourseData.Points == null) {
-					selShot = -1;
+				if (inSeg && CourseData.Points != null) {
+					// the point nearest (within 8 pixels), else the one before
+					List<CoursePoint> pts = CourseData.Points;
+					int pick = -1;
+					float bd = 8 * u;
+					for (int k = 0; k < pts.Count; k++) { float d = Mathf.Abs(BeatX(pts[k].Beat) - m.x); if (d < bd) { bd = d; pick = k; } }
+					if (pick < 0) for (int k = 0; k < pts.Count; k++) if (pts[k].Beat <= b) pick = k;
+					if (pick >= 0) PickPoint(pick);
+				} else if (inShot && KeysCamera) {
+					KeyLaneDown(e, b);
+				} else if (inSeg && CourseData.Points == null) {
+					selShot = selKey = selPoint = -1;
 					// a boundary within 6 pixels: drag it (the segment before it gets longer or shorter)
 					for (int k = 0; k < CourseData.Segments.Count; k++)
 						if (Mathf.Abs(BeatX(SegStart(k + 1)) - m.x) < 6 * u) { laneDrag = LaneDrag.Boundary; laneDragIndex = k; selSeg = k; Changing(); e.Use(); return; }
@@ -294,6 +369,7 @@ namespace Ugcc
 				e.Use();
 				return;
 			}
+			if (e.type == EventType.MouseDrag && laneDrag == LaneDrag.Key) { KeyLaneDrag(XBeat(m.x)); e.Use(); return; }
 			if (e.type == EventType.MouseDrag && laneDrag != LaneDrag.None) {
 				double b = Math.Round(XBeat(m.x));
 				if (laneDrag == LaneDrag.Boundary) {
@@ -319,8 +395,12 @@ namespace Ugcc
 			float x = r.x + 18 * u, w = r.width - 36 * u, y = r.y + 14 * u, rh = 40 * u;
 			if (selSeg >= CourseData.Segments.Count) selSeg = -1;
 			if (selShot >= CameraData.Shots.Count) selShot = -1;
+			if (!KeysCamera || selKey >= KeyList.Count) selKey = -1;
+			if (!PointsCourse || selPoint >= CourseData.Points.Count) selPoint = -1;
 			if (selSeg >= 0) SegmentPanel(x, y, w, rh, r);
 			else if (selShot >= 0) ShotPanel(x, y, w, rh, r);
+			else if (selKey >= 0) KeyPanel(x, y, w, rh, r);
+			else if (selPoint >= 0) PointPanel(x, y, w, rh, r);
 			else CourseOverview(x, y, w, rh, r);
 		}
 
@@ -448,34 +528,62 @@ namespace Ugcc
 
 		void CourseOverview(float x, float y, float w, float rh, Rect r)
 		{
+			float bw = (w - 6 * u) / 2, bh = 36 * u;
 			Ui.Text(new Rect(x, y, w, 32 * u), "Course and camera", 24 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
-			y += 42 * u;
-			string course = CourseData.Points != null ? "The course is " + CourseData.Points.Count + " points." :
-				CourseData.Segments.Count + " segments, " + StageProject.Fmt(CourseData.Speed) + " units a beat";
-			Ui.Fit(new Rect(x, y, w, 28 * u), course, 18 * u, Theme.PanelText, TextAnchor.MiddleLeft);
-			y += 32 * u;
-			Ui.Fit(new Rect(x, y, w, 28 * u), CameraData.Shots.Count + " camera shots", 18 * u, Theme.PanelText, TextAnchor.MiddleLeft);
 			y += 40 * u;
-			float bw = (w - 6 * u) / 2;
-			if (Button(new Rect(x, y, bw, rh), "Add a segment", false, CourseData.Points == null)) { Changing(); CourseData.Segments.Add(new Segment { Beats = 8 }); selSeg = CourseData.Segments.Count - 1; CourseChanged(); }
-			if (Button(new Rect(x + bw + 6 * u, y, bw, rh), "Shot at the cursor")) {
-				double b = Math.Round(cursorBeat);
-				if (CameraData.Shots.Exists(s => Math.Abs(s.Beat - b) < 1e-6)) Say("There is a shot on that beat already.", true);
-				else {
-					Changing();
-					CameraData.Shots.Add(new Shot { Beat = b, Kind = "high", Blend = 2 });
-					CameraData.Shots.Sort((a2, b2) => a2.Beat.CompareTo(b2.Beat));
-					selShot = CameraData.Shots.FindIndex(s => Math.Abs(s.Beat - b) < 1e-6);
-					CameraChanged();
+			// the course
+			int fast = PointsCourse ? FastPoints().Count : 0;
+			string course = PointsCourse ? "The course is " + CourseData.Points.Count + " points." + (fast > 0 ? " Red on the map: " + fast + (fast == 1 ? " place where it jumps or speeds up." : " places where it jumps or speeds up.") : " Click one on the map or the COURSE lane to move it.")
+			              : "The course is " + CourseData.Segments.Count + " segments, " + StageProject.Fmt(CourseData.Speed) + " units a beat.";
+			y += Mathf.Min(Ui.Para(new Rect(x, y, w, 46 * u), course, 17 * u, Theme.PanelText), 46 * u) + 6 * u;
+			if (!PointsCourse) {
+				if (Button(new Rect(x, y, bw, bh), "Add a segment")) { Changing(); CourseData.Segments.Add(new Segment { Beats = 8 }); selSeg = CourseData.Segments.Count - 1; CourseChanged(); }
+				if (Button(new Rect(x + bw + 6 * u, y, bw, bh), "Make it into points")) SegmentsToPoints();
+				y += bh + 12 * u;
+			} else y += 4 * u;
+			// the camera
+			string cam = KeysCamera ? "The camera is " + KeyList.Count + " keys. Click one on the CAMERA lane to change it, or step through them with , and ."
+			           : "The camera is " + CameraData.Shots.Count + " shots. Make them into keys to change the camera key by key, the way the games' own are made.";
+			y += Mathf.Min(Ui.Para(new Rect(x, y, w, 46 * u), cam, 17 * u, Theme.PanelText), 46 * u) + 6 * u;
+			if (KeysCamera) {
+				if (Button(new Rect(x, y, bw, bh), "Key at the cursor")) KeyHere(-1);
+				if (Button(new Rect(x + bw + 6 * u, y, bw, bh), "Camera stop at the cursor")) KeyStop(stopBeats);
+			} else {
+				if (Button(new Rect(x, y, bw, bh), "Shot at the cursor")) {
+					double b = Math.Round(cursorBeat);
+					if (CameraData.Shots.Exists(s => Math.Abs(s.Beat - b) < 1e-6)) Say("There's a shot on that beat already.", true);
+					else {
+						Changing();
+						CameraData.Shots.Add(new Shot { Beat = b, Kind = "high", Blend = 2 });
+						CameraData.Shots.Sort((a2, b2) => a2.Beat.CompareTo(b2.Beat));
+						selShot = CameraData.Shots.FindIndex(s => Math.Abs(s.Beat - b) < 1e-6);
+						CameraChanged();
+					}
 				}
+				if (Button(new Rect(x + bw + 6 * u, y, bw, bh), "Camera stop at the cursor")) CameraStop(stopBeats);
 			}
-			y += rh + 8 * u;
+			y += bh + 6 * u;
 			// a camera stop: the camera holds where it is while the course runs on, then follows again
 			double nb;
-			if (Button(new Rect(x, y, bw, rh), "Camera stop at the cursor")) CameraStop(stopBeats);
-			Label(new Rect(x + bw + 6 * u, y, 70 * u, rh), "beats", true);
-			if (Number(new Rect(x + bw + 76 * u, y, bw - 70 * u, rh), "stopb", stopBeats, 1, 0.25, 64, "0.##", out nb)) stopBeats = nb;
-			y += rh + 20 * u;
+			Label(new Rect(x, y, bw, bh), "A stop lasts (beats)", true);
+			if (Number(new Rect(x + bw + 6 * u, y, bw, bh), "stopb", stopBeats, 1, 0.25, 64, "0.##", out nb)) stopBeats = nb;
+			y += bh + 8 * u;
+			if (KeysCamera) {
+				Ui.Fit(new Rect(x, y, w, 22 * u), "A preset key at the cursor:", 15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+				y += 26 * u;
+				float pw = (w - 4 * 4 * u) / 5, ph = 30 * u;
+				for (int i = 0; i < CamKey.PresetNames.Length; i++)
+					if (Button(new Rect(x + (i % 5) * (pw + 4 * u), y + (i / 5) * (ph + 4 * u), pw, ph), CamKey.PresetLabels[i].Replace(" side", ""))) PresetHere(i, false);
+				y += 2 * (ph + 4 * u) + 4 * u;
+				if (compareOn && officialCam != null) {
+					if (Button(new Rect(x, y, w, bh), "Put back the game's whole camera")) PutBackCamera();
+					y += bh + 6 * u;
+				}
+			} else {
+				if (Button(new Rect(x, y, w, bh), "Make the shots into keys")) ShotsToKeys();
+				y += bh + 6 * u;
+			}
+			y += 8 * u;
 			Ui.Text(new Rect(x, y, w, 28 * u), "Sections", 20 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
 			y += 34 * u;
 			if (p.Sections.Count == 0) { Ui.Fit(new Rect(x, y, w, 26 * u), "None yet: Find the sections, or add one at the cursor.", 16 * u, Theme.PanelLabel, TextAnchor.MiddleLeft); y += 32 * u; }
@@ -523,15 +631,25 @@ namespace Ugcc
 			Say(string.Format("The camera stops at beat {0} for {1} beats while the course runs on, then follows again.", StageProject.Fmt(b), StageProject.Fmt(beats)));
 		}
 
+		/// <summary>The status bar's help on COURSE & CAMERA.</summary>
+		string CourseLegend()
+		{
+			if (director) return "Drag: look round     Right-drag: move across     Wheel: nearer or further     Drag a course point to move it (Shift: up and down)";
+			if (KeysCamera) return "Click a key to change it     Drag in the preview to fly it     , and . : the key before or after     L: loop it     K: a key at the cursor";
+			return "Click a segment or shot to change it     Drag a segment's end or a shot's start     Right-click a shot to delete it     Space: play";
+		}
+
 		void CourseKeys(Ev e)
 		{
+			if (CameraKeyKeys(e)) return;
 			switch (e.keyCode) {
 			case KeyCode.LeftArrow: cursorBeat = Math.Round(cursorBeat) - (e.control ? 4 : 1); ShowCursor(); e.Use(); break;
 			case KeyCode.RightArrow: cursorBeat = Math.Round(cursorBeat) + (e.control ? 4 : 1); ShowCursor(); e.Use(); break;
-			case KeyCode.Escape: selSeg = selShot = -1; e.Use(); break;
+			case KeyCode.Escape: selSeg = selShot = selKey = selPoint = -1; keyLoop = false; e.Use(); break;
 			case KeyCode.Delete:
 				if (selShot > 0) { Changing(); CameraData.Shots.RemoveAt(selShot); selShot = -1; CameraChanged(); }
 				else if (selSeg >= 0 && CourseData.Points == null) { Changing(); CourseData.Segments.RemoveAt(selSeg); selSeg = -1; CourseChanged(); }
+				else if (selPoint >= 0 && PointsCourse) DeletePoint(selPoint);
 				e.Use();
 				break;
 			}

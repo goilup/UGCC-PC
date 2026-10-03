@@ -47,6 +47,22 @@ static class BindingsTest
 		Camera cam = c.CameraAt(notes[0].TimeMs);
 		Console.WriteLine(string.Format("first note {0} ms type {1} at ({2:F2}, {3:F2}, {4:F2}); camera eye ({5:F1}, {6:F1}, {7:F1}) fovy {8}",
 			notes[0].TimeMs, notes[0].Type, notes[0].X, notes[0].Y, notes[0].Z, cam.EyeX, cam.EyeY, cam.EyeZ, cam.FovyDeg));
+		// the camera of the chart's own keys over its own rail (what the stage editor shows its edits with) is CameraAt's
+		float scale;
+		CameraKey[] keys = c.CameraKeys(out scale);
+		int end = Math.Max(c.Info.EndMs, c.Info.RailEndMs) + 1000, steps = end / 7 + 1;
+		int[] times = new int[steps];
+		for (int i = 0; i < steps; i++) times[i] = i * 7 - 500;
+		Camera[] ev0 = Chart.Eval(keys, rail, scale, times);
+		int differ = 0;
+		for (int i = 0; i < steps; i++) {
+			Camera a = c.CameraAt(times[i]), b = ev0[i];
+			if (a.EyeX != b.EyeX || a.EyeY != b.EyeY || a.EyeZ != b.EyeZ || a.TargetX != b.TargetX || a.TargetY != b.TargetY || a.TargetZ != b.TargetZ ||
+			    a.UpX != b.UpX || a.UpY != b.UpY || a.UpZ != b.UpZ || a.Persp != b.Persp || a.FarZ != b.FarZ) differ++;
+		}
+		Console.WriteLine(string.Format("camera of {0} keys (scale {1}) evaluated at {2} times: {3}", keys.Length, scale, steps,
+			differ == 0 ? "the same as the chart's own every time" : differ + " differ"));
+		if (differ > 0) return 1;
 		if (Native.ugcc_play_begin(c.Handle, diff, 1) == 0) { Console.WriteLine("play: " + Native.LastError); return 1; }
 		Event[] ev = new Event[256];
 		int events = 0, n;

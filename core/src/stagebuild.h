@@ -32,6 +32,11 @@
  * dat_chart_free / dat_sidecar_free either way. */
 bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, DatChart* c, DatSidecar* s, PjIssues* is);
 
+/* What the build gives a note of `type` when the project says nothing of its look: the sprite and
+ * hit effect ids (section 3 s[]) and the colour -- the shipped charts' commonest for the type, an
+ * AD-LIB's, a fly-in HIT's star.  (An import writes a note's own only where they differ.) */
+void sb_note_look(u8 type, bool adlib, bool flyin, s16 s[9], u32* color);
+
 typedef struct {
 	bool   check_only;    /* build and check, write nothing */
 	bool   link_media;    /* song.ini names the project's music and jacket where they are (no copies): the editor's builds */
@@ -91,6 +96,11 @@ bool sb_uses_fakes(const Project* p);
  * False when the camera there gives no direction (looking along the rail). */
 bool sb_solve_arrow(const RenderCamKey* keys, u32 nkeys, const WchRail* rail, u32 nrail, u32 t_ms,
                     float theta_deg, float fA, float* fB, float* fC, float* err_deg);
+/* ...and the other way: the screen angle the game shows the vector fA polar(fB, fC) at at t_ms */
+float sb_arrow_theta(const RenderCamKey* keys, u32 nkeys, const WchRail* rail, u32 nrail, u32 t_ms, float fA, float fB, float fC);
+/* a chart's camera keys and rail in render_project's form (the theta functions take these) */
+void sb_render_keys(const DatCamKey* s4, u32 n, RenderCamKey* out);
+void sb_wch_rail(const DatRailPt* r, u32 n, WchRail* out);
 
 /* Where the rail point of a note at t_ms is on screen at at_ms, through the
  * camera with the song's distance multiplier: 0 inside the 1:1 view (the

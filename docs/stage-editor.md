@@ -13,8 +13,27 @@ exports it to UGCC-PC, Wai Wai Party and the arcade. Steps E2 to E6 of
   the SONG tab. New projects go in `%USERPROFILE%\AppData\LocalLow\UGCC\UGCC-PC\Projects`.
 - **Projects**: the ones in that folder (and in a `Projects` folder beside
   the game), or any project folder with *Open a folder...*.
+- **From a game's song...**: any song of the game folder in use (the
+  arcade's or Wai Wai Party's; STANDARD or ACTIVE) as a project, to change it
+  or to see how it is made. The list searches by title, artist or short name
+  and says which songs you have imported; a click imports the song (or opens
+  your earlier import of it), Shift+click imports it again as a new project.
+  Every chart comes over with the course, the camera and the stage as the
+  game has them, including the game's whole scene, and the jacket as a PNG;
+  the music and hit tracks stay in the game folder (the project plays where
+  that folder is). Needs the game's data open.
 
 The editor reopens the last project next time.
+
+**An imported song** is edited like any project. Its course is the game's own
+points and its camera the game's own keys, both edited point by point and key
+by key on COURSE & CAMERA (*Shape from the music* and *Auto camera* replace
+them). What you don't change is saved exactly as the game has it. The STAGE tab edits its
+background, fog, way, effects and particles and adds your objects beside the
+game's scene, which it keeps as it is. Where a difficulty has its own course,
+camera or stage (the game's charts differ), tabs on the preview of the COURSE &
+CAMERA and STAGE tabs pick the difficulty, and the line under them says whose
+files you are editing; undo returns to the difficulty a change was made on.
 
 ## SONG
 
@@ -79,6 +98,22 @@ game as scenery that looks like the note -- the note's shape and colour where
 it would be, facing the camera, with its approach ring -- until its beat.
 The 3D preview shows them.
 
+**Fly-in notes**: *Fly in* on a selected note (any but a slide) makes it fly
+onto the course, as the games' HIT-2 targets do: it appears **From** that many
+units off the rail, glides in as it approaches, and **Lands** that many beats
+before its time; **Yaw** and **Height** (degrees, in the world: the course's
+turns turn them on screen) say where from, or RIGHT, LEFT, ABOVE, BELOW,
+AHEAD, BEHIND. The playtest shows it (the official charts' fly-ins too).
+
+**Hit track** (no note selected, below the chart's numbers): the arcade's
+`SHOT.wav` for this chart -- every note's sound in one track that plays with
+the music and is muted by a miss until the next hit. *None* (the player's own
+hit sounds play), *Made from it* (rendered from the chart at each build, with
+the skin's sounds or a sound pack's: *Sounds*), or *Your file...* (a WAV of
+your own, copied into the project's `audio` folder). In UGCC it plays as the
+arcade's do, with the chosen tap set's (or UGCC's) ad-lib and free-tap sounds
+over it.
+
 **Recording**: RECORD (or Tab) plays the song from a bar before the cursor;
 play the notes with the game's controls and they land on the grid. A press
 is a HIT, both presses together a CRITICAL, a press held half a beat or
@@ -112,12 +147,18 @@ lists them). Click a check to go to its note.
 
 ## COURSE & CAMERA
 
-The course is a list of **segments** (so many beats, turning so many degrees
-right or left, climbing or diving); the camera is a list of **shots** (follow,
-near, far, high, low, top, behind, side right / left, front, spin, tripod,
-fixed), each lasting to the next and blending into it over so many beats.
-Shots turn with the course: a follow shot stays behind the rider through
-every turn.
+A new stage's course is a list of **segments** (so many beats, turning so many
+degrees right or left, climbing or diving), and its camera is a list of
+**shots** (follow, near, far, high, low, top, behind, side right / left, front,
+spin, tripod, fixed). Each shot lasts until the next one and blends into it over
+so many beats. Shots turn with the course: a follow shot stays behind the rider
+through every turn.
+
+The games make theirs another way: the course is **points** the rider runs
+between, and the camera is **keys** (see below). An imported song comes in that
+way, and *Make it into points* and *Make the shots into keys* turn your own
+course and camera into them. Nothing changes when you do that; you just get
+finer control (and Ctrl+Z turns them back).
 
 - **Shape from the music**: finds the song's sections (where its loudness
   changes) and lays a course on them: straight and gentle where it is quiet,
@@ -140,6 +181,81 @@ every turn.
 - **Camera stop** (with nothing selected): the camera holds where it is at
   the cursor for so many beats while the course runs on away from it, then
   follows again -- a FIXED shot, then the shot before it blended back in.
+- Over the preview: **GAME CAMERA** or **DIRECTOR** (below), and **1:1** or
+  **9:16**, to see the game's whole tall frame.
+
+### Camera keys
+
+Each key starts on its beat and lasts until the next one. On the CAMERA lane a
+key is coloured by its kind and named after the preset it looks most like
+("High, closer"). A key that fades into the next one moves into it; a hard edge
+is a cut. Click a key to pick it (the cursor goes to where it starts). Drag its
+start to move it (Shift: finer), or right-click it to delete it.
+
+The panel on the right says in words what the key does, then:
+
+- **Its kind**: *Follow* rides along behind, beside or over the rider. *Stop*
+  halts where the rider is on its beat while the rider runs on out of view.
+  *Hold* keeps the view the camera has as the key starts. *Tripod* stands
+  still and turns to watch the rider go by. *Free* looks from one point in the
+  world at another. *Free eye* watches the rider from a point in the world.
+  *Free target* rides along but looks at a point in the world. Changing the
+  kind keeps the view, so you can make a Follow into a Stop and nothing jumps.
+- **Into the next key**: *Cut*, *Glide* (straight to the next view) or *Swing*
+  (round the rider, by its numbers).
+- **SIMPLE**: the distance, how far round the rider (0 behind, 90 on its
+  right, -90 on its left, 180 in front), the height in degrees, where it looks
+  (ahead of and above the rider), and the tilt. **PRESETS** makes the key one
+  of the presets. **EVERY NUMBER** shows the key exactly as the file has it.
+- **Fly it in the preview**: drag to go round the rider, the wheel to come
+  nearer or go further, right-drag to move where it looks. Each drag is one
+  undo; Esc while dragging puts it back.
+- *Key at the cursor* (K) adds a key showing what the camera shows there, so
+  you can change the camera from that beat on. *Mirror* swaps the rider's
+  left and right. *Copy* / *Paste* (Ctrl+C / Ctrl+V) put one key's view on
+  another, turned with the course. *Delete* removes it.
+- With nothing picked: *Key at the cursor*, *Camera stop at the cursor* (a
+  Stop, held, then gliding back into the camera that ran there), and a preset
+  key at the cursor.
+
+### Learning from a game's stage
+
+Import a song (see Starting) and open COURSE & CAMERA:
+
+- **,** and **.** step to the key before or after, and the panel says what
+  each one does. While the song plays, the panel follows the key in view.
+- **L** (or *Loop it*) plays the picked key's shot over and over, from a beat
+  before it starts.
+- **The game's** (over the preview) shows the game's own camera for the song
+  next to yours. Keys you've changed get a dot on the lane, and *The game's*
+  on a key puts that key back. *Put back the game's whole camera* puts back
+  all of them.
+
+### Course points
+
+The rider runs in a straight line from point to point, reaching each one on
+its beat. Each point is a handle on the map (drag it across the ground) and on
+the height view (drag it up or down), and a tick on the COURSE lane. A picked
+point shows its beat and place; *Add a point after* and *Delete* add and
+remove points. *Bend the rest of the course here* turns everything after the
+point left or right, and *Up* / *Down* raise or lower it. The camera keys after
+it move with the course, so they show the bent course the way they showed it
+before. Places where the course jumps or runs much faster than usual are red
+on the map.
+
+### The director's view
+
+**DIRECTOR** shows the scene from a camera of the editor's own, round the rider
+at the cursor: drag to look round, right-drag to move across, the wheel to
+come nearer or go further. The game camera's path over the next bars is a line
+coloured by its keys. Each key's view is a small frame where it starts (the
+picked key's lit), and the camera at the cursor is white. Course points can be
+dragged here too (Shift: up and down).
+
+The buttons over it make a key from the director's view at the cursor: *Stop
+here* and *Tripod here* stand the camera where the director's is, *Follow from
+here* keeps this angle on the rider as it runs on, and *Set the key* gives the
+picked key this view. Switch back to GAME CAMERA to see it as the game will.
 
 ## STAGE
 
@@ -222,10 +338,11 @@ A playtest needs the game data open (as for playing).
 
 ## Saving
 
-**Ctrl+S** or *Save* writes project.json and the charts. Leaving the editor
-saves. **Ctrl+Z** / **Ctrl+Y** undo and redo. A chart removed on the SONG
-tab is kept as `charts/<name>.json.removed`. Comments in a file the editor
-saves are not kept.
+**Ctrl+S** or *Save* writes project.json and the charts, and the course,
+camera and stage files that were changed. Leaving the editor saves. **Ctrl+Z**
+/ **Ctrl+Y** undo and redo. A chart removed on the SONG tab is kept as
+`charts/<name>.json.removed`. Comments in a file the editor saves are not
+kept; every key it does not edit is (an import's included).
 
 To put the stage in the song list without the editor: `build/ugcc_build.exe "<project folder>"`.
 

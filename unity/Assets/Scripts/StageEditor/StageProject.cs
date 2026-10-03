@@ -51,14 +51,28 @@ namespace Ugcc
 		public int Hits = 2;              // MULTI
 		public float Spacing = 0.75f;
 		public object FlyIn;              // null, true or the file's object (kept as written)
-		public double Appear;             // 0: the default
+		public double Appear = double.NaN; // NaN: the way's length; 0 (a game's ghost notes): only at its time
 		public string Color;              // null: the type's
 		public bool Fake;                 // not judged: drawn as stage objects that look like it (the build's fake notes)
+		public JObj Extra;                // keys the editor does not edit, as read (an import's "look", "flags", "guide", "fx_color"); never changed in place
+		public string ExtraOf;            // the note's Kind when they were read: "look", "flags" and "guide" go with that kind only
+
+		/// <summary>What a note's look follows: its type, AD-LIB, DUAL and fly-in.</summary>
+		public string Kind { get { return Type + (Adlib ? "a" : "") + (Dual ? "d" : "") + (FlyIn != null ? "f" : ""); } }
 
 		public EdNote Clone() { return (EdNote)MemberwiseClone(); }
 		public bool Sustained { get { return EdType.Sustained(Type); } }
 		public double EndBeat { get { return Sustained ? Beat + Length : Beat; } }
 		public string Label { get { return (Fake ? "FAKE " : "") + (Adlib ? "AD-LIB" : Type == EdType.Slide && Dual ? "DUAL SLIDE" : EdType.Label(Type)); } }
+	}
+
+	/// <summary>A course, camera or stage file: its text as on disk (null: none), the model read from it (null: none, or
+	/// not readable: the text is kept), and whether the editor changed it (then it is written from the model).</summary>
+	public sealed class ProjectPart<T> where T : class
+	{
+		public string Text;
+		public T Model;
+		public bool Edited;
 	}
 
 	public sealed class StageProject
@@ -75,11 +89,46 @@ namespace Ugcc
 		public double End = double.NaN;
 		public readonly int[] Level = new int[4];
 		public readonly List<EdNote>[] Charts = new List<EdNote>[4];   // null: no chart for that difficulty
-		public string CourseText, CameraText, StageText;                // as they are on disk (null: none)
-		public CourseModel Course;                                      // course.json read (null: none, or not readable: CourseText kept)
-		public CameraModel Camera;                                      // camera.json read (likewise)
-		public StageData Stage;                                         // stage.json read (likewise)
-		public bool CourseEdited, CameraEdited, StageEdited;            // changed in the editor: written from the models
+		public readonly JObj[] ChartExtra = new JObj[4];                // a chart file's keys besides "notes" (an import's "timing"), kept
+
+		// course.json, camera.json and stage.json: [4] the song's, [0..3] a difficulty's own (course.extra.json; null: it
+		// uses the song's).  Course, Camera and Stage below are the ones of ActiveDiff, the difficulty the editor shows.
+		public readonly ProjectPart<CourseModel>[] CourseParts = new ProjectPart<CourseModel>[5];
+		public readonly ProjectPart<CameraModel>[] CameraParts = new ProjectPart<CameraModel>[5];
+		public readonly ProjectPart<StageData>[] StageParts = new ProjectPart<StageData>[5];
+		int activeDiff = 2;
+		public int ActiveDiff { get { return activeDiff; } set { activeDiff = Math.Max(0, Math.Min(3, value)); } }
+
+		public StageProject()
+		{
+			CourseParts[4] = new ProjectPart<CourseModel>();
+			CameraParts[4] = new ProjectPart<CameraModel>();
+			StageParts[4] = new ProjectPart<StageData>();
+		}
+
+		ProjectPart<CourseModel> CoursePart { get { return CourseParts[activeDiff] ?? CourseParts[4]; } }
+		ProjectPart<CameraModel> CameraPart { get { return CameraParts[activeDiff] ?? CameraParts[4]; } }
+		ProjectPart<StageData> StagePart { get { return StageParts[activeDiff] ?? StageParts[4]; } }
+		public string CourseText { get { return CoursePart.Text; } set { CoursePart.Text = value; } }     // as on disk (null: none)
+		public string CameraText { get { return CameraPart.Text; } set { CameraPart.Text = value; } }
+		public string StageText { get { return StagePart.Text; } set { StagePart.Text = value; } }
+		public CourseModel Course { get { return CoursePart.Model; } set { CoursePart.Model = value; } }  // read (null: none, or not readable: the text kept)
+		public CameraModel Camera { get { return CameraPart.Model; } set { CameraPart.Model = value; } }
+		public StageData Stage { get { return StagePart.Model; } set { StagePart.Model = value; } }
+		public bool CourseEdited { get { return CoursePart.Edited; } set { CoursePart.Edited = value; } }  // changed in the editor: written from the model
+		public bool CameraEdited { get { return CameraPart.Edited; } set { CameraPart.Edited = value; } }
+		public bool StageEdited { get { return StagePart.Edited; } set { StagePart.Edited = value; } }
+
+		/// <summary>The files of its own difficulty d has ("course", "camera", "stage"; none: it uses the song's).</summary>
+		public string OwnFiles(int d)
+		{
+			List<string> s = new List<string>();
+			if (CourseParts[d] != null) s.Add("course");
+			if (CameraParts[d] != null) s.Add("camera");
+			if (StageParts[d] != null) s.Add("stage");
+			return string.Join(", ", s.ToArray());
+		}
+
 		public List<Section> Sections = new List<Section>();            // project.json "sections"
 		public readonly List<string> LoadNotes = new List<string>();     // what reading skipped, for the editor to show
 
@@ -97,6 +146,31 @@ namespace Ugcc
 		{
 			get { return Info.Str("target", "games") == "ugcc"; }
 			set { if (value) Info["target"] = "ugcc"; else Info.Remove("target"); }
+		}
+
+		/// <summary>A chart's hit track (project.json "shot", the arcade's SHOT.wav): "make" (rendered from the
+		/// chart at each build), an audio file of the author's (relative to the project), or "" none.</summary>
+		public string Shot(int d)
+		{
+			JObj s = Info.Obj("shot");
+			return s != null ? s.Str(DiffFiles[d], "") : "";
+		}
+
+		public void SetShot(int d, string v)
+		{
+			JObj s = Info.Obj("shot") ?? new JObj();
+			if (string.IsNullOrEmpty(v)) s.Remove(DiffFiles[d]); else s[DiffFiles[d]] = v;
+			if (s.Keys.Count == 0) Info.Remove("shot"); else Info["shot"] = s;
+		}
+
+		/// <summary>The author's hit track file for chart d, where it is ("" for none or "make").</summary>
+		public string ShotPath(int d) { string s = Shot(d); return s.Length == 0 || s == "make" ? "" : Resolve(s); }
+
+		/// <summary>The sound pack a "make" hit track is rendered with ("": the skin's sounds; project.json "shot_sounds").</summary>
+		public string ShotSounds
+		{
+			get { return Info.Str("shot_sounds", ""); }
+			set { if (string.IsNullOrEmpty(value)) Info.Remove("shot_sounds"); else Info["shot_sounds"] = value; }
 		}
 
 		public string MusicPath { get { return Resolve(Music); } }
@@ -188,18 +262,17 @@ namespace Ugcc
 				string cf = Path.Combine(folder, "charts", DiffFiles[d] + ".json");
 				if (!File.Exists(cf)) continue;
 				try {
-					p.Charts[d] = ReadChart(File.ReadAllText(cf, Encoding.UTF8), p.LoadNotes, "charts/" + DiffFiles[d] + ".json");
+					p.Charts[d] = ReadChart(File.ReadAllText(cf, Encoding.UTF8), p.LoadNotes, "charts/" + DiffFiles[d] + ".json", out p.ChartExtra[d]);
 				} catch (FormatException e) {
 					throw new FormatException("charts/" + DiffFiles[d] + ".json: " + e.Message);
 				}
 				if (p.Level[d] <= 0) p.Level[d] = 1;
 			}
-			p.CourseText = ReadIf(Path.Combine(folder, "course.json"));
-			p.CameraText = ReadIf(Path.Combine(folder, "camera.json"));
-			p.StageText = ReadIf(Path.Combine(folder, "stage.json"));
-			try { if (p.CourseText != null) p.Course = CourseModel.Parse(p.CourseText); } catch (FormatException e) { p.LoadNotes.Add("course.json: " + e.Message + " (kept as it is)"); }
-			try { if (p.CameraText != null) p.Camera = CameraModel.Parse(p.CameraText); } catch (FormatException e) { p.LoadNotes.Add("camera.json: " + e.Message + " (kept as it is)"); }
-			try { if (p.StageText != null) p.Stage = StageData.Parse(p.StageText); } catch (FormatException e) { p.LoadNotes.Add("stage.json: " + e.Message + " (kept as it is)"); }
+			for (int i = 0; i < 5; i++) {
+				p.CourseParts[i] = p.ReadPart(PartFile("course", i), CourseModel.Parse, i == 4);
+				p.CameraParts[i] = p.ReadPart(PartFile("camera", i), CameraModel.Parse, i == 4);
+				p.StageParts[i] = p.ReadPart(PartFile("stage", i), StageData.Parse, i == 4);
+			}
 			List<object> secs = info.Arr("sections");
 			if (secs != null)
 				foreach (object o in secs) {
@@ -211,6 +284,18 @@ namespace Ugcc
 		}
 
 		static string ReadIf(string path) { return File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : null; }
+
+		/// <summary>course.json (i 4) or a difficulty's own course.extra.json (i 0..3); likewise camera and stage.</summary>
+		public static string PartFile(string what, int i) { return what + (i < 4 ? "." + DiffFiles[i] : "") + ".json"; }
+
+		ProjectPart<T> ReadPart<T>(string file, Func<string, T> parse, bool always) where T : class
+		{
+			string text = ReadIf(Path.Combine(Folder, file));
+			if (text == null && !always) return null;
+			ProjectPart<T> part = new ProjectPart<T> { Text = text };
+			try { if (text != null) part.Model = parse(text); } catch (FormatException e) { LoadNotes.Add(file + ": " + e.Message + " (kept as it is)"); }
+			return part;
+		}
 
 		static readonly string[] DirNames = { "up", "upright", "right", "downright", "down", "downleft", "left", "upleft" };
 
@@ -233,11 +318,27 @@ namespace Ugcc
 			return true;
 		}
 
+		static readonly string[] NoteKeys = { "beat", "type", "adlib", "dir", "dir2", "length", "hits", "spacing", "flyin", "appear", "color", "fake" };
+		static readonly string[] KindKeys = { "look", "flags", "guide" };      // an import's note keys that go with the note's kind
+
 		public static List<EdNote> ReadChart(string text, List<string> notes, string file)
+		{
+			JObj extra;
+			return ReadChart(text, notes, file, out extra);
+		}
+
+		/// <summary>A chart file's notes; `extra`: its other keys (null: none).</summary>
+		public static List<EdNote> ReadChart(string text, List<string> notes, string file, out JObj extra)
 		{
 			JObj j = Json.Parse(text) as JObj;
 			List<object> arr = j != null ? j.Arr("notes") : null;
 			if (arr == null) throw new FormatException("needs \"notes\": [ ... ]");
+			extra = null;
+			foreach (string k in j.Keys) {
+				if (k == "notes") continue;
+				if (extra == null) extra = new JObj();
+				extra[k] = j[k];
+			}
 			List<EdNote> list = new List<EdNote>();
 			foreach (object e in arr) {
 				JObj o = e as JObj;
@@ -268,13 +369,19 @@ namespace Ugcc
 				if (o.Has("dir") && ReadDir(o["dir"], out d)) n.Dir = d;
 				if (o.Has("dir2") && ReadDir(o["dir2"], out d)) { n.Dir2 = d; n.Dual = true; }
 				n.Length = o.Num("length", 0);
-				if (n.Sustained && n.Length <= 0) n.Length = 1;
+				if (n.Sustained && (n.Length < 0 || !o.Has("length"))) n.Length = 1;     // (0 is kept: a few shipped holds have no length)
 				n.Hits = (int)o.Num("hits", 2);
 				n.Spacing = (float)o.Num("spacing", 0.75);
 				if (o.Has("flyin") && !(o["flyin"] is bool && !(bool)o["flyin"])) n.FlyIn = o["flyin"];
-				n.Appear = o.Num("appear", 0);
+				n.Appear = o.Num("appear", double.NaN);
 				n.Color = o.Str("color", null);
 				n.Fake = o.Bool("fake", false);
+				foreach (string k in o.Keys) {
+					if (Array.IndexOf(NoteKeys, k) >= 0) continue;
+					if (n.Extra == null) n.Extra = new JObj();
+					n.Extra[k] = o[k];
+				}
+				if (n.Extra != null) n.ExtraOf = n.Kind;
 				list.Add(n);
 			}
 			SortNotes(list);
@@ -305,26 +412,35 @@ namespace Ugcc
 			return Math.Abs(k - Math.Round(k)) < 1e-6 ? (float)(((int)Math.Round(k) % 8 + 8) % 8) : -1f;
 		}
 
-		public static string WriteChart(List<EdNote> notes)
+		/// <summary>A chart file: the notes, then `extra`'s keys (a chart's other keys as read; null: none).</summary>
+		public static string WriteChart(List<EdNote> notes, JObj extra = null)
 		{
 			StringBuilder b = new StringBuilder("{\n\t\"notes\": [\n");
 			for (int i = 0; i < notes.Count; i++) {
 				EdNote n = notes[i];
-				b.Append("\t\t{ \"beat\": ").Append(Json.Num(Math.Round(n.Beat, 6)));
+				b.Append("\t\t{ \"beat\": ").Append(Json.Num(Json.Tidy(n.Beat)));
 				string type = n.Adlib && n.Type == EdType.Hit ? "adlib" : EdType.FileName(n.Type);
 				b.Append(", \"type\": ").Append(Json.Quote(type));
 				if (EdType.IsSlide(n.Type)) b.Append(", \"dir\": ").Append(DirText(n.Dir));
 				if (n.Type == EdType.Slide && n.Dual) b.Append(", \"dir2\": ").Append(DirText(n.Dir2));
-				if (n.Sustained) b.Append(", \"length\": ").Append(Json.Num(Math.Round(n.Length, 6)));
+				if (n.Sustained) b.Append(", \"length\": ").Append(Json.Num(Json.Tidy(n.Length)));
 				if (n.Type == EdType.Multi) b.Append(", \"hits\": ").Append(n.Hits).Append(", \"spacing\": ").Append(Json.Num(n.Spacing));
 				if (n.Adlib && n.Type != EdType.Hit) b.Append(", \"adlib\": true");
 				if (n.FlyIn != null) b.Append(", \"flyin\": ").Append(Json.Inline(n.FlyIn));
-				if (n.Appear > 0) b.Append(", \"appear\": ").Append(Json.Num(n.Appear));
+				if (!double.IsNaN(n.Appear)) b.Append(", \"appear\": ").Append(Json.Num(n.Appear));
 				if (!string.IsNullOrEmpty(n.Color)) b.Append(", \"color\": ").Append(Json.Quote(n.Color));
 				if (n.Fake) b.Append(", \"fake\": true");
+				if (n.Extra != null) {
+					bool same = n.ExtraOf == n.Kind;          // a note made another kind loses the old kind's look
+					foreach (string k in n.Extra.Keys)
+						if (same || Array.IndexOf(KindKeys, k) < 0) b.Append(", ").Append(Json.Quote(k)).Append(": ").Append(Json.Inline(n.Extra[k]));
+				}
 				b.Append(i + 1 < notes.Count ? " },\n" : " }\n");
 			}
-			return b.Append("\t]\n}\n").ToString();
+			b.Append("\t]");
+			if (extra != null)
+				foreach (string k in extra.Keys) b.Append(",\n\t").Append(Json.Quote(k)).Append(": ").Append(Json.Inline(extra[k]));
+			return b.Append("\n}\n").ToString();
 		}
 
 		/// <summary>project.json: the keys the editor edits set (in the file's order), the rest as read.</summary>
@@ -339,6 +455,12 @@ namespace Ugcc
 			if (Sort.Length > 0) o["sort"] = Sort; else o.Remove("sort");
 			o["music"] = absoluteMedia ? MusicPath : Music;
 			if (Jacket.Length > 0) o["jacket"] = absoluteMedia ? JacketPath : Jacket; else o.Remove("jacket");
+			if (absoluteMedia && Info.Obj("shot") != null) {
+				// the working copy names the author's hit tracks where they are
+				JObj sh = new JObj();
+				for (int d = 0; d < 4; d++) { string s = Shot(d); if (s.Length > 0) sh[DiffFiles[d]] = s == "make" ? s : ShotPath(d); }
+				o["shot"] = sh;
+			}
 			o["offset"] = Math.Round(Offset, 3);
 			if (TempoBpm.Count <= 1) {
 				o.Remove("tempo");
@@ -382,17 +504,20 @@ namespace Ugcc
 		}
 
 		/// <summary>The project into its folder: project.json and every chart (a chart removed in the editor is
-		/// renamed to .json.removed, never deleted).  course / camera / stage are left as they are.</summary>
+		/// renamed to .json.removed, never deleted).  course / camera / stage (the song's and each difficulty's own)
+		/// are written when changed, else left as they are.</summary>
 		public void Save()
 		{
 			Directory.CreateDirectory(Folder);
 			WriteText(Path.Combine(Folder, "project.json"), "// A UGCC-PC stage project (docs/stage-project.md), saved by the stage editor.\n" + Json.Pretty(InfoForWrite(false)));
-			if (CourseEdited && Course != null) { CourseText = Course.ToJson(); WriteText(Path.Combine(Folder, "course.json"), CourseText); CourseEdited = false; }
-			if (CameraEdited && Camera != null) { CameraText = Camera.ToJson(); WriteText(Path.Combine(Folder, "camera.json"), CameraText); CameraEdited = false; }
-			if (StageEdited && Stage != null) { StageText = Stage.ToJson(); WriteText(Path.Combine(Folder, "stage.json"), StageText); StageEdited = false; }
+			for (int i = 0; i < 5; i++) {
+				SavePart(CourseParts[i], PartFile("course", i), m => m.ToJson());
+				SavePart(CameraParts[i], PartFile("camera", i), m => m.ToJson());
+				SavePart(StageParts[i], PartFile("stage", i), m => m.ToJson());
+			}
 			for (int d = 0; d < 4; d++) {
 				string cf = Path.Combine(Folder, "charts", DiffFiles[d] + ".json");
-				if (Charts[d] != null) WriteText(cf, WriteChart(Charts[d]));
+				if (Charts[d] != null) WriteText(cf, WriteChart(Charts[d], ChartExtra[d]));
 				else if (File.Exists(cf)) {
 					string gone = cf + ".removed";
 					if (File.Exists(gone)) File.Delete(gone);
@@ -413,17 +538,31 @@ namespace Ugcc
 				if (Charts[d] == null) continue;
 				List<EdNote> notes = Charts[d];
 				if (notes.Count == 0 && emptyFill) notes = new List<EdNote> { new EdNote { Beat = Math.Max(0, Math.Ceiling(BeatAt(0))), Adlib = true } };
-				WriteText(Path.Combine(dir, "charts", DiffFiles[d] + ".json"), WriteChart(notes));
+				WriteText(Path.Combine(dir, "charts", DiffFiles[d] + ".json"), WriteChart(notes, ChartExtra[d]));
 			}
-			foreach (string f in new[] { "course.json", "camera.json", "stage.json" }) {
+			for (int i = 0; i < 5; i++) {
+				// (a difficulty without a file of its own has none in the copy either)
+				WorkPart(dir, PartFile("course", i), CourseParts[i], m => m.ToJson(), null);
+				WorkPart(dir, PartFile("camera", i), CameraParts[i], m => m.ToJson(), null);
 				// the stage with its models' files named where they are (the copy is not in the project folder)
-				string text = f == "course.json" ? (CourseEdited && Course != null ? Course.ToJson() : CourseText)
-				            : f == "camera.json" ? (CameraEdited && Camera != null ? Camera.ToJson() : CameraText)
-				            : (Stage != null && (StageEdited || Stage.Models.Count > 0) ? Stage.ToJson(Folder) : StageText);
-				string path = Path.Combine(dir, f);
-				if (text != null) WriteText(path, text);
-				else if (File.Exists(path)) File.Delete(path);
+				WorkPart(dir, PartFile("stage", i), StageParts[i], m => m.ToJson(Folder), m => m.Models.Count > 0);
 			}
+		}
+
+		void SavePart<T>(ProjectPart<T> part, string file, Func<T, string> write) where T : class
+		{
+			if (part == null || !part.Edited || part.Model == null) return;
+			part.Text = write(part.Model);
+			WriteText(Path.Combine(Folder, file), part.Text);
+			part.Edited = false;
+		}
+
+		static void WorkPart<T>(string dir, string file, ProjectPart<T> part, Func<T, string> write, Func<T, bool> always) where T : class
+		{
+			string text = part == null ? null : part.Model != null && (part.Edited || (always != null && always(part.Model))) ? write(part.Model) : part.Text;
+			string path = Path.Combine(dir, file);
+			if (text != null) WriteText(path, text);
+			else if (File.Exists(path)) File.Delete(path);
 		}
 
 		/// <summary>A new project in `folder` for the music file at `musicSrc` (copied into audio/), with an

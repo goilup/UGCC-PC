@@ -14,9 +14,16 @@ My Song.ugcproj/
   course.json         the course (optional: straight ahead)
   camera.json         the camera (optional: the follow camera)
   stage.json          background, fog, the way's colours (optional)
+  stage.extra.json    a difficulty's own stage, instead of stage.json (optional;
+                      likewise course.<difficulty>.json, camera.<difficulty>.json)
   audio/song.wav      the music
   art/jacket.png      the jacket (optional)
 ```
+
+A difficulty's own `course`, `camera` or `stage` file stands for that
+difficulty in place of the song's (an import makes them where the game's charts
+differ: [Importing a game's song](#importing-a-games-song)). The editor's
+COURSE & CAMERA and STAGE tabs edit the ones of the difficulty shown.
 
 The files are JSON with two allowances for hand-editing: `//` and `/* */`
 comments, and a comma before a closing `]` or `}`. A key the build does not
@@ -60,6 +67,9 @@ note to the nearest millisecond).
 | `camera_scale` | Wai Wai Party's per-song camera distance multiplier (1; the games use 1 to 1.4) |
 | `se_set`, `fx_skin` | Wai Wai Party's hit sound set (1 to 8) and effect skin (0 none) |
 | `target` | what the stage is made for: `"games"` (the default: the real games' limits hold -- their budgets, their model sizes -- so it can go to Wai Wai Party and the arcade), or `"ugcc"`: made for UGCC only, where those limits are notes and bigger models and scenes are allowed; such a stage is never exported to the real games |
+| `shot` | each chart's **hit track** (the arcade's `SHOT.wav`: every note's sound in one track that plays with the music and is muted by a miss until the next hit), `{"hard": "make", "extra": "audio/extra_shot.wav"}`: `"make"` is rendered from the chart by the stage editor after each build (`ugcc_build` leaves it out), a file is the author's own (copied into the song). A chart without one plays the player's chosen hit sounds |
+| `shot_sounds` | the sound pack a `"make"` hit track is rendered with (default: the skin's sounds) |
+| `imported` | (an import) where the project came from: `{"game": "arcade", "song": 1, "short": "merrily", "style": "standard"}`; kept, not used by the build |
 
 ## charts/&lt;difficulty&gt;.json
 
@@ -98,10 +108,27 @@ with the course when the course is edited.
 | `dir`, `dir2` | the direction **on screen**: degrees clockwise from up (0 up, 90 right, 180 down), or `up`, `up-right`, `right`, `down-right`, `down`, `down-left`, `left`, `up-left` |
 | `length` | beats |
 | `adlib` | `true` makes any note an AD-LIB |
-| `flyin` | `true`, or `{"dist": 20, "yaw": 90, "elev": 0, "lands": 1}`: the note flies onto the course from `dist` units away (`yaw`/`elev` in world degrees), landing `lands` beats before its time |
-| `appear` | beats the note is on screen before its time (default: the way's length, 8) |
+| `flyin` | `true`, or `{"dist": 20, "yaw": 90, "elev": 0, "lands": 1}`: the note flies onto the course from `dist` units away (`yaw`/`elev` in world degrees), landing `lands` beats before its time; it sets off as it appears (`appear` beats before its time), as the games' HIT-2 marks do |
+| `appear` | beats the note is on screen before its time (default: the way's length, 8); `0` shows it only at its time (GC4 MAX's "ghost" notes) |
 | `color` | `"#rrggbb"` or `"#rrggbbaa"` instead of the type's colour |
 | `fake` | `true`: a **fake note**, not judged and not counted -- scenery that looks like the note (below) |
+
+An import keeps what the game's notes have beyond these, and the editor keeps
+it through its saves:
+
+| key | meaning |
+|---|---|
+| `look` | the note's nine sprite and effect ids where they are not its type's (the editor drops them when the note is made another type) |
+| `fx_color` | the colour of its hit effect |
+| `flags` | the game's AD-LIB flags where they are not 0 or 2 |
+| `guide` | the guide line to the note: `false` on a MULTI without it, `true` on a slide or a note without a fly-in that has one |
+| flyin `from`, `line` | the fly-in sets off `from` beats after the note appears; `line`, its guide line |
+
+A chart file can also have, beside `"notes"`: `"timing"`, the chart's own four
+timing lists (`[[ms, kind, value], ...]` each, instead of the build's), and
+`"tempo_ms"`, the chart's own BPM records (`[[ms, bpm], ...]`: a chart whose
+tempo is not the song's, as GC4 MAX's "floor" EXTRA). Numbers a float cannot
+hold as a decimal (NaN, infinities) are written `"f32:<hex bits>"`.
 
 **Fake notes** are a gimmick the shipped charts play with: something that
 looks like a note and is not one. The build leaves a fake note out of the
@@ -148,6 +175,7 @@ order, then straight on to the end.
 | segment `climb` | degrees up; negative dives. A turn with a climb is a spiral; `climb: 360` a loop |
 | segment `speed` | units per beat for this segment |
 | `points` | instead of segments, the course itself: `[[beat, x, y, z], ...]` |
+| `extend` | `false`: the points are the course as they are (an import's: no point added at the start or the end, two at one beat kept) |
 
 A segment is sampled every beat and every 3 degrees of turn or climb (the
 shipped courses turn under 5 degrees a point).
@@ -241,6 +269,18 @@ course's heading (shots do that themselves).
 | `particle_spread` | how far round the rider the particles are spread |
 | `models` | the author's own models (below) |
 
+What an import adds (the game's stage as it is; the editor shows it and keeps
+it, and edits the rest):
+
+| key | meaning |
+|---|---|
+| `scene` | the game's own scene objects, each `{"model", "pos", "scale", "rot", "rgba", ... "vis", "move", "size", "turn", "colors"}`: its transform and its key channels (`[[beat, loop, interp, values...], ...]`), `parent`, `b` and `tag3` as the chart has them. Built before the author's `objects` |
+| `table_b` | the scene's second name table, when it is not the one empty name |
+| background `grid` | Wai Wai Party's 3 x 3 background colours: `{"b": 0, "colors": [five]}` |
+| way `start` | `false`: no way record at beat 0 (the game's first is later) |
+| way key `tint`, `tint_b` | the rider's tint from that key on |
+| particles `res`, `a` | a spawner whose picture is not one of the five sprites, and the record's flag |
+
 **Scenery.** Every object is a model: one of the game's own, by its name (the
 `model/<name>.tumo` files; nothing is copied, so the stage plays for anyone
 who has the game, and the DLC when it names a DLC model), or one of the
@@ -331,6 +371,7 @@ Songs/First Stage/
   hard.dat, hard_ext.dat
   music.wav       the project's music, copied
   jacket.png      the project's jacket, copied
+  hard_shot.wav   a chart's hit track ("shot"), named in song.ini (ShotHard = ...)
 ```
 
 Every chart written is read back through UGCC's own chart loader before the
@@ -369,13 +410,46 @@ An **error** stops the build; a **warning** builds anyway.
 | a note off the 1:1 view at its time | warning | the shipped charts keep 99.95 % (Wai Wai Party) and 99.45 % (GC1EX) of notes inside it then |
 | no AD-LIB | note | FULL CHAIN needs at least one AD-LIB hit |
 | a key the build does not know | warning | a misspelling |
-| the scene: models over 32 (48), objects over 700 (1,700), keys over 20,000 (47,137) | warning (error) | the shipped stages' envelope (and its ceiling) |
+| the scene: models over 32; objects over 700, 1,700 and 2,904; keys over 20,000 and 47,137 | warning | the shipped stages' envelope (2,904 objects and 47,137 keys: Wai Wai Party's biggest) |
+| the scene: models over 53, objects over 2,955, keys over 110,135 | error | past the biggest stage any game ships (the arcade's) |
 | a model not in the game (an export) | error | the game has nothing to draw |
 | a model only in a DLC pack (a Wai Wai Party export) | warning | the stage needs that pack |
 
 The view is only held at the note's own time: over the 0.75 s before it, 15 %
 of Wai Wai Party's shipped notes (26 % of GC1EX's) are outside the 1:1 view
 (the camera turns onto them), so that is the games' own style, not a mistake.
+
+## Importing a game's song
+
+Any song of the game folder UGCC-PC has open -- the arcade's (GC1EX, GC4 MAX
+...) or Wai Wai Party's, Standard or Active -- can be made into a stage project,
+to change it or to see how it is made:
+
+- in the editor: the start page's **From a game's song...** (a list to search;
+  Shift+click imports a song again as a new project, a plain click opens the
+  earlier import), into the editor's Projects folder;
+- `build/ugcc_build.exe --import "<the game folder>" --song <id or short name> [--style 1] -o <projects folder>`.
+
+What comes over is everything the game plays and shows: every chart of the
+style (each note's time, type, AD-LIB, sustain, the slide's direction on
+screen, the fly-in, the colour, the sprite and effect ids, the appear time),
+the course as the chart's own points, the camera as its own keys, and the stage
+-- background (and Wai Wai Party's 3 x 3 grid), fog and way tracks, the rider's
+tint, screen effects, particles and every scene object with its key channels --
+plus the levels, the preview, the end, `camera_scale`, `se_set`, `fx_skin`, and
+the jacket (a PNG, by the editor). Times become beats on the chart's tempo
+(beat 0 at 0 ms); the song's course, camera and stage are the ones most of its
+charts share, and a chart that differs gets its own `<file>.<difficulty>.json`.
+The music and the arcade's hit tracks are named where they are in the game
+folder, not copied: the project plays only where that folder is.
+
+In the editor an imported project is a project like any other: the charts are
+edited as usual; the course's points and the camera's keys are edited point by
+point and key by key, and those not changed are written back exactly as read
+(shaping a new course or camera replaces them); the stage tab edits the
+background, fog, way, effects and particles and adds objects beside the game's
+scene, which is kept as it is. The COURSE & CAMERA and STAGE tabs show tabs for
+the difficulties when some have files of their own.
 
 ## Exporting to the real games
 
@@ -426,6 +500,18 @@ Switch and a cabinet.
 - `build/dat_roundtrip.exe <game folder>...`: every chart, `_ext` and `_clip`
   of a game reads into the writer's model and writes back byte for byte (step
   E0).
+- `build/import_roundtrip.exe <game folder> [--style 1]`: the import. Every
+  song of a game is imported, read back, built, and each chart built is
+  compared with the game's own, section by section: everything the game plays
+  and shows comes back the same for all 7,226 charts of GC4 MAX (710 songs,
+  2,272 charts), GC1EX (237, 740) and Wai Wai Party Standard and Active (602,
+  2,408 and 1,806). It also prints each game's biggest scene (the build's
+  limits above).
+- `tools/editor_resave/run.ps1 <game folder> [-Style 1]`: the editor's own
+  reading and writing (StageProject and its models, compiled outside Unity) on
+  every import: each project read and saved again with every course, camera
+  and stage written from the editor's models, then built and compared with the
+  game's charts as above -- the same for all 7,226.
 - `build/slide_solve.exe <game folder>...`: every SLIDE, SLIDE HOLD and DUAL
   SLIDE partner of a game is taken at the direction the game shows it, solved
   back into an arrow vector and projected again. All 510,969 arrows of Wai Wai

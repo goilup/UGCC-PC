@@ -32,6 +32,7 @@
 #include "project.h"
 #include "stagebuild.h"
 #include "export.h"
+#include "importer.h"
 #include "difficulty.h"
 #include "ufile.h"
 #include "mediaw.h"
@@ -109,6 +110,7 @@ int32_t ugcc_struct_size(int32_t which)
 	case UGCC_STRUCT_EXPORT_RESULT: return (int32_t)sizeof(UgccExportResult);
 	case UGCC_STRUCT_EXPORT_FILE:   return (int32_t)sizeof(UgccExportFile);
 	case UGCC_STRUCT_MODEL_REPORT:  return (int32_t)sizeof(UgccModelReport);
+	case UGCC_STRUCT_CAM_KEY:       return (int32_t)sizeof(UgccCamKey);
 	default:                        return -1;
 	}
 }
@@ -262,9 +264,22 @@ static void note_out(const UgccChart* c, const WchNote* n, UgccNote* o)
 		/* the mark's time on screen: its window ends t + 120 (+ 34 for a SLIDE) at retail
 		 * settings, or at the hold's end (wwp3ds render_mark_lifetime) */
 		s32 we = chart_note_is_sustained(n) ? (s32)n->end_ms : (s32)n->time_ms + 120 + (n->type == WCH_TYPE_SLIDE ? 34 : 0), ap, va;
-		render_mark_lifetime(n, chart_beat_ms_at(&c->chart, (s32)n->time_ms), we, &ap, &va);
+		float beat = chart_beat_ms_at(&c->chart, (s32)n->time_ms);
+		render_mark_lifetime(n, beat, we, &ap, &va);
 		o->appear_ms = ap;
 		o->vanish_ms = va;
+		/* the fly-in (0x741a8..0x742dc, 0x4bbc0; types other than SLIDE HOLD): from the arrow vector's
+		 * head onto the rail, between the appear time + fE beats and the mark's time - fF beats */
+		o->fly[0] = o->fly[1] = o->fly[2] = 0.0f;
+		o->fly_from_ms = o->fly_to_ms = 0;
+		if (n->flag_25 && n->type != WCH_TYPE_SLIDE_HOLD && n->fA != 0.0f) {
+			float yaw = n->fB_deg * (float)(3.14159265358979 / 180.0), el = n->fC_deg * (float)(3.14159265358979 / 180.0);
+			o->fly[0] = n->fA * cosf(el) * sinf(yaw);
+			o->fly[1] = n->fA * sinf(el);
+			o->fly[2] = n->fA * cosf(el) * cosf(yaw);
+			o->fly_from_ms = ap + (s32)lroundf(n->fE * beat);
+			o->fly_to_ms = (s32)n->time_ms - (s32)lroundf(n->fF * beat);
+		}
 	}
 	/* the hit effect: list s16[1]; clip s16[3], else s16[2] (docs/hit-effects.md) */
 	o->fx_list = n->s16_1;
@@ -339,6 +354,49 @@ void ugcc_camera_at(const UgccChart* c, int32_t t_ms, UgccCamera* out)
 	out->near_z = RENDER_CAM_NEAR;
 	out->far_z = RENDER_CAM_FAR * (scale > 1.0f ? scale : 1.0f);
 	out->frame_aspect = RENDER_CAM_ASPECT;
+}
+
+_Static_assert(sizeof(UgccCamKey) == sizeof(RenderCamKey), "UgccCamKey is RenderCamKey");
+
+void ugcc_camera_eval(const UgccCamKey* keys, int32_t key_count, const UgccRailPoint* rail, int32_t rail_count,
+                      float dist_scale, const int32_t* times, int32_t count, UgccCamera* out)
+{
+	WchRail* wr;
+	int32_t i, k;
+	float scale = dist_scale > 0.0f ? dist_scale : 1.0f;
+	if (!out || !times || count <= 0) return;
+	memset(out, 0, (size_t)count * sizeof *out);
+	if (!rail || rail_count <= 0) return;
+	wr = (WchRail*)calloc((size_t)rail_count, sizeof *wr);
+	if (!wr) return;
+	for (i = 0; i < rail_count; i++) {
+		wr[i].time_ms = (u32)(rail[i].time_ms < 0 ? 0 : rail[i].time_ms);
+		wr[i].x = rail[i].pos[0];
+		wr[i].y = rail[i].pos[1];
+		wr[i].z = rail[i].pos[2];
+		wr[i].cum_len = rail[i].cum_len;
+		if (i > 0) {
+			float dx = wr[i].x - wr[i - 1].x, dy = wr[i].y - wr[i - 1].y, dz = wr[i].z - wr[i - 1].z;
+			wr[i - 1].seg_len = sqrtf(dx * dx + dy * dy + dz * dz);
+		}
+	}
+	for (i = 0; i < count; i++) {
+		RenderCamPose pose;
+		/* a UgccCamKey is a RenderCamKey byte for byte */
+		render_cam_pose_at(keys && key_count > 0 ? (const RenderCamKey*)keys : render_cam_default_key(), keys && key_count > 0 ? (u32)key_count : 1u,
+		                   wr, (u32)rail_count, times[i], true, &pose);
+		for (k = 0; k < 3; k++) {
+			out[i].target[k] = pose.target[k];
+			out[i].eye[k] = pose.target[k] + (pose.eye[k] - pose.target[k]) * scale;
+			out[i].up[k] = pose.up[k];
+		}
+		out[i].persp = pose.persp;
+		out[i].fovy_deg = RENDER_CAM_FOVY_DEG;
+		out[i].near_z = RENDER_CAM_NEAR;
+		out[i].far_z = RENDER_CAM_FAR * (scale > 1.0f ? scale : 1.0f);
+		out[i].frame_aspect = RENDER_CAM_ASPECT;
+	}
+	free(wr);
 }
 
 /* ---- play ------------------------------------------------------------------ */
@@ -622,6 +680,13 @@ int32_t ugcc_game_add_songs(UgccGame* g, const char* folder)
 
 const char* ugcc_game_root(const UgccGame* g) { return g ? g->d.root : ""; }
 
+int32_t ugcc_game_note_count(const UgccGame* g) { return g ? (int32_t)g->d.note_count : 0; }
+
+const char* ugcc_game_note(const UgccGame* g, int32_t index)
+{
+	return (g && index >= 0 && index < (int32_t)g->d.note_count) ? g->d.notes[index] : "";
+}
+
 const char* ugcc_game_layer(const UgccGame* g, int32_t index)
 {
 	return (g && index >= 0 && index < (int32_t)g->d.root_count) ? g->d.roots[index] : "";
@@ -732,6 +797,29 @@ int32_t ugcc_project_build(const char* project, const char* songs_dir, const Ugc
 		out->issues = (int32_t)g_issues.n;
 		out->game_limits = (int32_t)g_issues.game_limits;
 		snprintf(out->folder, sizeof out->folder, "%s", ok && !o.check_only ? made : "");
+	}
+	return ok ? 1 : 0;
+}
+
+int32_t ugcc_project_import(const UgccGame* g, int32_t index, int32_t style, const char* projects_dir, const char* name,
+                            int32_t replace, UgccBuildResult* out)
+{
+	ImOptions o;
+	char made[1400] = "";
+	bool ok;
+	pj_issues_free(&g_issues);
+	o.style = style;
+	o.name = name && name[0] ? name : NULL;
+	o.replace = replace != 0;
+	ok = g && projects_dir && index >= 0 && im_import(&g->d, (u32)index, &o, projects_dir, made, sizeof made, &g_issues);
+	if (!g || !projects_dir) pj_issue(&g_issues, PJ_ERROR, "", NAN, "no game / projects folder");
+	if (out) {
+		memset(out, 0, sizeof *out);
+		out->ok = ok ? 1 : 0;
+		out->errors = (int32_t)g_issues.errors;
+		out->warnings = (int32_t)g_issues.warnings;
+		out->issues = (int32_t)g_issues.n;
+		snprintf(out->folder, sizeof out->folder, "%s", made);
 	}
 	return ok ? 1 : 0;
 }

@@ -47,7 +47,7 @@ namespace Ugcc
 		/// <summary>A model file of the author's into the project (models/, with a .gltf's buffers), named in stage.json.</summary>
 		void ImportModel()
 		{
-			string f = FolderPicker.PickFile("A model of your own", null, "Models (OBJ, glTF, GLB, .tumo)", "*.obj;*.gltf;*.glb;*.tumo");
+			string f = FolderPicker.PickFile("Choose a model", null, "Models (OBJ, glTF, GLB, .tumo)", "*.obj;*.gltf;*.glb;*.tumo");
 			if (string.IsNullOrEmpty(f)) return;
 			ImportModelFile(f);
 		}
@@ -86,12 +86,12 @@ namespace Ugcc
 				libOwn = true;
 				libPick = name;
 				ModelImport r = OwnMade(m);
-				if (!r.Ok) Say("Imported " + name + ", but it does not read: " + r.Error, true);
-				else Say(string.Format("Imported {0}: {1:N0} vertices, {2:N0} triangles, {3:N0} lines -- {4}", name, r.Report.Vertices, r.Report.Triangles, r.Report.Segments,
-				                       r.FitsGames ? "within the real games' limits." : "past the real games' limits: a stage with it plays in UGCC only."), !r.FitsGames && !p.UgccOnly);
+				if (!r.Ok) Say("Imported " + name + ", but it can't be read: " + r.Error, true);
+				else Say(string.Format("Imported {0}: {1:N0} vertices, {2:N0} triangles, {3:N0} lines. {4}", name, r.Report.Vertices, r.Report.Triangles, r.Report.Segments,
+				                       r.FitsGames ? "It fits the real games' limits." : "It goes past the real games' limits, so a stage using it only plays in UGCC."), !r.FitsGames && !p.UgccOnly);
 				return name;
 			} catch (Exception e) {
-				Say("Could not import it: " + e.Message, true);
+				Say("Couldn't import it: " + e.Message, true);
 				return null;
 			}
 		}
@@ -107,7 +107,7 @@ namespace Ugcc
 				File.WriteAllText(tmp, UgccShapes.Obj(shape));
 				return ImportModelFile(tmp);
 			} catch (Exception e) {
-				Say("Could not add the " + shape + ": " + e.Message, true);
+				Say("Couldn't add the " + shape + ": " + e.Message, true);
 				return null;
 			}
 		}
@@ -118,7 +118,7 @@ namespace Ugcc
 			Rect listR = new Rect(x, y, w * 0.4f, r.yMax - y - 70 * u - 120 * u);
 			float rh = 34 * u;
 			if (StageD.Models.Count == 0)
-				Ui.Text(new Rect(listR.x, listR.y, listR.width, 160 * u), "None yet. Import a model: an .obj, a glTF (.gltf, .glb) or a .tumo, or add one of UGCC's shapes below. It goes into the project's models folder, and the stage carries it.", 18 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
+				Ui.Para(new Rect(listR.x, listR.y, listR.width, 160 * u), "No models yet. Import an .obj, glTF (.gltf, .glb) or .tumo file, or add one of UGCC's shapes below. Models are saved in the project's models folder and travel with the stage.", 18 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
 			// UGCC's shapes: a stage without any game data or 3D files of one's own
 			float sy = listR.yMax + 10 * u, bw = (listR.width - 3 * 8 * u) / 4f;
 			Ui.Fit(new Rect(listR.x, sy, listR.width, 26 * u), "UGCC'S SHAPES", 15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft, true);
@@ -128,7 +128,7 @@ namespace Ugcc
 			for (int i = 0; i < StageD.Models.Count; i++) {
 				OwnModel m = StageD.Models[i];
 				ModelImport mi;
-				string tag = ownInfo.TryGetValue(OwnKey(m), out mi) ? (!mi.Ok ? "   (does not read)" : mi.FitsGames ? "" : "   UGCC only") : "";
+				string tag = ownInfo.TryGetValue(OwnKey(m), out mi) ? (!mi.Ok ? "   (can't be read)" : mi.FitsGames ? "" : "   UGCC only") : "";
 				if (RowButton(new Rect(0, i * rh, listR.width - 24 * u, rh - 2 * u), m.Name + tag, m.Name == libPick)) libPick = m.Name;
 			}
 			GUI.EndScrollView();
@@ -154,7 +154,7 @@ namespace Ugcc
 						}
 					}
 					if (libVerts != null) DrawTurning(view, libVerts, libEdges, libInfo);
-				} else Ui.Fit(view, "It does not read: " + made.Error, 18 * u, Theme.Error, TextAnchor.MiddleCenter);
+				} else Ui.Fit(view, "This model can't be read: " + made.Error, 18 * u, Theme.Error, TextAnchor.MiddleCenter);
 				py = info.y + half + 8 * u;
 				Ui.Fit(new Rect(px, py, pw, 28 * u), sel.Name + "   ·   " + sel.File, 18 * u, Color.white, TextAnchor.MiddleLeft, true);
 				py += 32 * u;
@@ -163,7 +163,7 @@ namespace Ugcc
 					Ui.Fit(new Rect(px, py, pw, 26 * u), string.Format("{0:N0} vertices, {1:N0} triangles, {2:N0} lines   ·   {3:0.#} x {4:0.#} x {5:0.#}   ·   {6:N0} bytes as a .tumo",
 					       made.Report.Vertices, made.Report.Triangles, made.Report.Segments, size.x, size.y, size.z, made.Report.Bytes), 15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
 					py += 30 * u;
-					Ui.Fit(new Rect(px, py, pw, 26 * u), made.FitsGames ? "Within the real games' limits." : "Past the real games' limits: a stage with it plays in UGCC only" + (p.UgccOnly ? "." : " (SONG tab: Made for UGCC only)."),
+					Ui.Fit(new Rect(px, py, pw, 26 * u), made.FitsGames ? "Fits the real games' limits." : "Goes past the real games' limits, so a stage using it only plays in UGCC" + (p.UgccOnly ? "." : " (set Made for to UGCC only on the SONG tab)."),
 					       16 * u, made.FitsGames ? new Color(0.45f, 0.9f, 0.55f) : p.UgccOnly ? Theme.Accent : Theme.Error, TextAnchor.MiddleLeft, true);
 					py += 32 * u;
 				}
@@ -175,8 +175,8 @@ namespace Ugcc
 				if (Toggle(new Rect(px + 440 * u, py, 120 * u, 36 * u), "Mirror", sel.Mirror)) { Changing(); sel.Mirror = !sel.Mirror; StageChanged(); }
 				if (Button(new Rect(info.xMax - 134 * u, py, 120 * u, 36 * u), "Remove")) {
 					int users = StageD.Objects.FindAll(o => o.Model == sel.Name).Count;
-					if (users > 0) Say(sel.Name + " is used by " + users + " object" + (users == 1 ? "" : "s") + ": change or delete them first.", true);
-					else { Changing(); StageD.Models.Remove(sel); libPick = null; StageChanged(); Say("Removed " + sel.Name + " (its file stays in models/)."); }
+					if (users > 0) Say(sel.Name + " is used by " + users + " object" + (users == 1 ? "" : "s") + ". Change or delete them first.", true);
+					else { Changing(); StageD.Models.Remove(sel); libPick = null; StageChanged(); Say("Removed " + sel.Name + ". Its file stays in the models folder."); }
 				}
 				py += 46 * u;
 				// what the checks said

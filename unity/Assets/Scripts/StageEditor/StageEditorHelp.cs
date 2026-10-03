@@ -61,7 +61,7 @@ namespace Ugcc
 			int sc = SuggestScale();
 			string others = "";
 			for (int k = 0; k < 3; k++) if (k != sc) others += (others.Length > 0 ? ", " : "") + ScaleNames[k] + " " + Math.Round(r[k]);
-			return string.Format("Suggested level {0} ({1}; {2})   {3:0.0} notes a second, {4:0.0} at the busiest", Math.Round(r[sc]), ScaleNames[sc], others, r[3], r[4]);
+			return string.Format("Suggested level {0} for {1} ({2})   ·   {3:0.0} notes/s, peak {4:0.0}", Math.Round(r[sc]), ScaleNames[sc], others, r[3], r[4]);
 		}
 
 		/// <summary>The nearest harder chart with notes, -1 none.</summary>
@@ -74,33 +74,33 @@ namespace Ugcc
 		/// <summary>The music's own chart for difficulty d (replacing its notes); `again` another one.</summary>
 		void AutoChart(int d, bool again)
 		{
-			if (audio.Clip == null) { Say("No music to listen to: pick it on the SONG tab.", true); return; }
+			if (audio.Clip == null) { Say("There's no music yet. Choose it on the SONG tab.", true); return; }
 			if (again) autoSeed++;
 			if (p.Sections.Count == 0) p.Sections = MusicShape.FindSections(p, audio.Peaks, EditorAudio.PeakRate);
 			int rate;
 			float[] mono = audio.Mono(out rate);
 			List<EdNote> made = ChartHelp.FromMusic(mono, rate, p, d, p.Sections, MusicEndBeat, autoSeed);
-			if (made.Count == 0) { Say("The music gave nothing to put notes on.", true); return; }
+			if (made.Count == 0) { Say("Couldn't find beats in the music to place notes on.", true); return; }
 			Changing();
 			p.Charts[d] = made;
 			if (p.Level[d] <= 0) p.Level[d] = new[] { 2, 5, 8, 11 }[d];
 			sel.Clear();
 			Changed();
-			Say(string.Format("{0}: {1} notes from the music (a starting point: play it, then change what you like; Ctrl+Z takes it back).", DiffName(d), made.Count));
+			Say(string.Format("{0}: drafted {1} notes from the music. Play it and change whatever you like (Ctrl+Z undoes it).", DiffName(d), made.Count));
 		}
 
 		/// <summary>Difficulty d made from the nearest harder chart (replacing its notes).</summary>
 		void DeriveChart(int d)
 		{
 			int from = HarderSource(d);
-			if (from < 0) { Say("There is no harder chart to make it from.", true); return; }
+			if (from < 0) { Say("There's no harder chart to start from.", true); return; }
 			List<EdNote> made = ChartHelp.Derive(p.Charts[from], d);
 			Changing();
 			p.Charts[d] = made;
 			if (p.Level[d] <= 0) p.Level[d] = new[] { 2, 5, 8, 11 }[d];
 			sel.Clear();
 			Changed();
-			Say(string.Format("{0}: {1} of {2}'s {3} notes, made simpler (Ctrl+Z takes it back).", DiffName(d), made.Count, DiffName(from), p.Charts[from].Count));
+			Say(string.Format("{0}: simplified from {2}, keeping {1} of its {3} notes (Ctrl+Z undoes it).", DiffName(d), made.Count, DiffName(from), p.Charts[from].Count));
 		}
 
 		/// <summary>The help's lines in the CHART tab's inspector (nothing selected); returns the height used.</summary>

@@ -49,7 +49,19 @@ namespace Ugcc.Core
 		// over sprite list FxList, tinted FxRgba; a held mark throws SparkClip / SparkList sparks
 		public short FxList, FxClip, FxDir, SparkList, SparkClip, Reserved;
 		public uint Rgba, FxRgba;        // 0xRRGGBBAA
+		// the fly-in (flag_25): the head is drawn at (X, Y, Z) + Fly x (1 - p), p going 0 -> 1 from FlyFromMs to FlyToMs
+		public float FlyX, FlyY, FlyZ;
+		public int FlyFromMs, FlyToMs;
 		public bool IsAdlib { get { return Flags != 0; } }      // any flag: an AD-LIB (the games: flags != 0; bit 1 on most, bit 0 on a few)
+		public bool FliesIn { get { return FlyX != 0f || FlyY != 0f || FlyZ != 0f; } }
+
+		/// <summary>How far off the rail the head still is at nowMs (1 - p of the fly-in; 0 on the rail).</summary>
+		public float FlyLeft(int nowMs)
+		{
+			if (!FliesIn || FlyToMs <= FlyFromMs || nowMs >= FlyToMs) return 0f;      // p = 1: on the rail
+			if (nowMs <= FlyFromMs) return 1f;
+			return 1f - (nowMs - FlyFromMs) / (float)(FlyToMs - FlyFromMs);
+		}
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
@@ -66,6 +78,19 @@ namespace Ugcc.Core
 		public float TargetX, TargetY, TargetZ;
 		public float UpX, UpY, UpZ;
 		public float Persp, FovyDeg, NearZ, FarZ, FrameAspect;
+	}
+
+	/// <summary>A camera key as the charts store it (60 bytes): Place 0 follow, 1 fixed, 2 hold, 3 tripod, 4 free,
+	/// 5 free_eye, 6 free_target; Blend into the next key 0 cut, 1 poses, 2 params; E0..E2 the free target, E3..E5
+	/// the free eye, E6 the roll.</summary>
+	[StructLayout(LayoutKind.Sequential)]
+	public struct CameraKey
+	{
+		public int TimeMs;
+		public byte Place, Blend, Persp, Pad;
+		public float Dist, YawDeg, ElevDeg;
+		public float Off0, Off1, Off2;
+		public float E0, E1, E2, E3, E4, E5, E6;
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
@@ -344,6 +369,8 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern float ugcc_chart_beat_at(IntPtr c, int tMs);
 
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_camera_at(IntPtr c, int tMs, out Camera cam);
+		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_camera_eval([In] CameraKey[] keys, int keyCount, [In] RailPoint[] rail, int railCount,
+		                                                                       float distScale, [In] int[] times, int count, [Out] Camera[] cams);
 
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_play_begin(IntPtr c, int difficulty, int autoplay);
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_play_update(int judgeMs, ref Input input);
@@ -362,6 +389,8 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_add_songs(IntPtr g, byte[] utf8Folder);
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_root(IntPtr g);
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_layer(IntPtr g, int index);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_note_count(IntPtr g);
+		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_note(IntPtr g, int index);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_song(IntPtr g, int index, out SongInfo song);
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_song_text(IntPtr g, int index, int which);
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_chart_load(IntPtr g, int index, int slot);
@@ -391,6 +420,7 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_chart_load_path(IntPtr g, byte[] utf8Path, float camDistScale);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_build(byte[] utf8Project, byte[] utf8SongsDir, ref BuildOptions opt, out BuildResult result);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_issue(int index, out Issue issue);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_import(IntPtr game, int index, int style, byte[] utf8ProjectsDir, byte[] utf8Name, int replace, out BuildResult result);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_export(byte[] utf8Project, IntPtr g, int songId, byte[] utf8OutDir, int checkOnly, byte[] jacketRgba, int jacketW, int jacketH, out ExportResult result);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_export_file(int index, out ExportFile file);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_song_replaceable(IntPtr g, int index, [Out] byte[] why, int whyN);
@@ -401,7 +431,7 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_model_info(IntPtr g, byte[] utf8Name, out ModelInfo info);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_model_data(IntPtr g, byte[] utf8Name, [Out] float[] verts, [Out] int[] tris, [Out] int[] lines, [Out] int[] edges);
 
-		public const int ApiVersion = 14;
+		public const int ApiVersion = 18;
 
 		public static string LastError { get { return Utf8(ugcc_last_error()); } }
 
@@ -443,7 +473,7 @@ namespace Ugcc.Core
 			                 typeof(ReplayRecord), typeof(Event), typeof(MarkState), typeof(PlayState), typeof(Result),
 			                 typeof(GameInfo), typeof(SongInfo), typeof(AudioInfo), typeof(ImageInfo), typeof(StageInfo), typeof(ModelInfo),
 			                 typeof(StageItem), typeof(StageEnv), typeof(Spawner), typeof(BuildOptions), typeof(BuildResult), typeof(Issue),
-			                 typeof(ExportResult), typeof(ExportFile), typeof(ModelReport) };
+			                 typeof(ExportResult), typeof(ExportFile), typeof(ModelReport), typeof(CameraKey) };
 			for (int i = 0; i < types.Length; i++) {
 				int native = ugcc_struct_size(i), managed = Marshal.SizeOf(types[i]);
 				if (native != managed) return types[i].Name + ": " + managed + " bytes here, " + native + " in the core";
@@ -510,6 +540,32 @@ namespace Ugcc.Core
 			return c;
 		}
 
+		/// <summary>The chart's camera keys (its .wcam track) and the song's distance multiplier on them.</summary>
+		public CameraKey[] CameraKeys(out float distScale)
+		{
+			byte[] b = new byte[Native.ugcc_chart_camera_image(h, null, 0)];
+			Native.ugcc_chart_camera_image(h, b, b.Length);
+			distScale = b.Length >= 16 ? BitConverter.ToSingle(b, 12) : 1f;
+			int size = Marshal.SizeOf(typeof(CameraKey)), n = Math.Max(0, (b.Length - 16) / size);
+			CameraKey[] k = new CameraKey[n];
+			GCHandle pin = GCHandle.Alloc(b, GCHandleType.Pinned);
+			try {
+				IntPtr at = pin.AddrOfPinnedObject();
+				for (int i = 0; i < n; i++) k[i] = (CameraKey)Marshal.PtrToStructure(new IntPtr(at.ToInt64() + 16 + (long)i * size), typeof(CameraKey));
+			} finally { pin.Free(); }
+			return k;
+		}
+
+		/// <summary>The camera of `keys` over the course `rail` at each of `times`, with the song's distance multiplier
+		/// (what CameraAt gives for a chart built from them).</summary>
+		public static Camera[] Eval(CameraKey[] keys, RailPoint[] rail, float distScale, int[] times)
+		{
+			Camera[] c = new Camera[times.Length];
+			if (rail == null || rail.Length == 0 || times.Length == 0) return c;
+			Native.ugcc_camera_eval(keys, keys != null ? keys.Length : 0, rail, rail.Length, distScale, times, times.Length, c);
+			return c;
+		}
+
 		/// <summary>The chart as a .wch file (what the 3DS port loads).</summary>
 		public byte[] WchImage()
 		{
@@ -548,6 +604,7 @@ namespace Ugcc.Core
 		public GameInfo Info;
 		public string Root;
 		public string[] Layers;         // the data roots read (romfs: update, DLC packs, base ...)
+		public string[] Notes;          // what reading left out or found odd, a line each (for the log: why a song is not listed)
 		public Song[] Songs;
 
 		Game(IntPtr handle)
@@ -557,6 +614,8 @@ namespace Ugcc.Core
 			Root = Native.Utf8(Native.ugcc_game_root(h));
 			Layers = new string[Info.Layers];
 			for (int i = 0; i < Layers.Length; i++) Layers[i] = Native.Utf8(Native.ugcc_game_layer(h, i));
+			Notes = new string[Native.ugcc_game_note_count(h)];
+			for (int i = 0; i < Notes.Length; i++) Notes[i] = Native.Utf8(Native.ugcc_game_note(h, i));
 			Songs = new Song[Info.SongCount];
 			for (int i = 0; i < Songs.Length; i++) {
 				Song s = new Song();
@@ -714,6 +773,24 @@ namespace Ugcc.Core
 			rep.Errors = r.Errors;
 			rep.Warnings = r.Warnings;
 			rep.GameLimits = r.GameLimits;
+			rep.Folder = Native.Utf8(r.Folder);
+			for (int i = 0; i < r.Issues; i++) {
+				Issue x;
+				if (Native.ugcc_project_issue(i, out x) == 0) break;
+				rep.Issues.Add(new BuildIssue { Severity = x.Severity, HasBeat = x.HasBeat != 0, Beat = x.Beat, File = Native.Utf8(x.File), Text = Native.Utf8(x.Text) });
+			}
+			return rep;
+		}
+
+		/// <summary>A song of the game made into a stage project (core importer.h) in projectsDir: Folder is the
+		/// project made; style 0 Standard, 1 Active (Wai Wai Party); name null: the song's short name.</summary>
+		public static BuildReport Import(Game g, int index, int style, string projectsDir, string name = null, bool replace = false)
+		{
+			BuildResult r;
+			BuildReport rep = new BuildReport();
+			rep.Ok = Native.ugcc_project_import(g.Handle, index, style, Native.Utf8Z(projectsDir), name != null ? Native.Utf8Z(name) : null, replace ? 1 : 0, out r) != 0;
+			rep.Errors = r.Errors;
+			rep.Warnings = r.Warnings;
 			rep.Folder = Native.Utf8(r.Folder);
 			for (int i = 0; i < r.Issues; i++) {
 				Issue x;

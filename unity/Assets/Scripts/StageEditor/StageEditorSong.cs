@@ -49,7 +49,7 @@ namespace Ugcc
 
 			// the music
 			Label(new Rect(x, y, lw, rh), "Music", true);
-			string mus = audio.Clip != null ? string.Format("{0}   {1}:{2:00}", p.Music, (int)(audio.Length / 60), (int)(audio.Length % 60)) : p.Music + "   (not playable)";
+			string mus = audio.Clip != null ? string.Format("{0}   {1}:{2:00}", p.Music, (int)(audio.Length / 60), (int)(audio.Length % 60)) : p.Music + "   (can't be played)";
 			Ui.Fit(new Rect(x + lw, y, w - lw - 170 * u, rh), mus, 19 * u, audio.Clip != null ? Theme.PanelText : Theme.Error, TextAnchor.MiddleLeft);
 			if (Button(new Rect(x + w - 160 * u, y, 160 * u, rh), "Change...")) ChangeMusic();
 			y += rh + 12 * u;
@@ -67,9 +67,9 @@ namespace Ugcc
 			else { Ui.Fill(jr, Theme.JacketBack); Ui.Fit(jr, "none", 18 * u, Theme.PanelLabel, TextAnchor.MiddleCenter); }
 			Ui.Frame(jr, Theme.JacketFrame, 1.5f * u);
 			if (Button(new Rect(x + w - 160 * u, y, 160 * u, rh), "Choose...")) {
-				string f = FolderPicker.PickFile("A picture for the jacket", null, "Pictures (PNG, JPEG)", "*.png;*.jpg;*.jpeg");
+				string f = FolderPicker.PickFile("Choose a jacket picture", null, "Pictures (PNG, JPEG)", "*.png;*.jpg;*.jpeg");
 				if (!string.IsNullOrEmpty(f)) {
-					try { Changing(); p.SetJacket(f); Changed(); } catch (Exception e) { Say("Could not use it: " + e.Message, true); }
+					try { Changing(); p.SetJacket(f); Changed(); } catch (Exception e) { Say("Couldn't use that file: " + e.Message, true); }
 				}
 			}
 			y += js + 22 * u;
@@ -88,8 +88,9 @@ namespace Ugcc
 					if (Button(new Rect(x + w - 120 * u, y, 120 * u, rh), "Remove")) {
 						Changing();
 						p.Charts[d] = null;
+						p.ChartExtra[d] = null;
 						Changed();
-						Say(DiffName(d) + " removed (Ctrl+Z brings it back; saving keeps the old file as .json.removed).");
+						Say(DiffName(d) + " removed. Ctrl+Z brings it back; saving keeps the old file as .json.removed.");
 					}
 				} else if (Button(new Rect(x + w - 120 * u, y, 120 * u, rh), "Add")) {
 					Changing();
@@ -109,18 +110,18 @@ namespace Ugcc
 			if (Number(new Rect(x + 80 * u, y, 180 * u, rh), "pvfrom", pf, 4, -1000, 100000, "0.##", out nv)) { Changing(); p.PreviewFrom = nv; if (double.IsNaN(p.PreviewTo) || p.PreviewTo <= nv) p.PreviewTo = nv + 32; Changed(); }
 			Label(new Rect(x + 268 * u, y, 36 * u, rh), "to", true);
 			if (Number(new Rect(x + 304 * u, y, 180 * u, rh), "pvto", pt, 4, -1000, 100000, "0.##", out nv)) { Changing(); p.PreviewTo = nv; if (double.IsNaN(p.PreviewFrom)) p.PreviewFrom = Math.Max(0, nv - 32); Changed(); }
-			if (Button(new Rect(x + w - 150 * u, y, 150 * u, rh), "From cursor")) { Changing(); p.PreviewFrom = Math.Floor(cursorBeat); p.PreviewTo = p.PreviewFrom + 32; Changed(); }
+			if (Button(new Rect(x + w - 150 * u, y, 150 * u, rh), "From the cursor")) { Changing(); p.PreviewFrom = Math.Floor(cursorBeat); p.PreviewTo = p.PreviewFrom + 32; Changed(); }
 			y += rh + 22 * u;
 
 			// what it is made for: the real games' limits hold, or UGCC only
 			Ui.Text(new Rect(x, y, w, 34 * u), "Made for", 22 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
 			y += 42 * u;
-			if (Button(new Rect(x, y, 220 * u, rh), "The games too", !p.UgccOnly) && p.UgccOnly) { Changing(); p.UgccOnly = false; Changed(); }
+			if (Button(new Rect(x, y, 220 * u, rh), "Real games too", !p.UgccOnly) && p.UgccOnly) { Changing(); p.UgccOnly = false; Changed(); }
 			if (Button(new Rect(x + 230 * u, y, 220 * u, rh), "UGCC only", p.UgccOnly) && !p.UgccOnly) { Changing(); p.UgccOnly = true; Changed(); }
 			y += rh + 8 * u;
 			string verdict = report == null ? "" : p.UgccOnly
-				? (report.GameLimits > 0 ? "Past the real games' limits (see the checks): it plays in UGCC only." : "Bigger models and scenes are allowed; for now it would fit the real games too.")
-				: (report.GameLimits > 0 ? "Past the real games' limits: fix the errors, or make it UGCC only." : "Within the real games' limits (Wai Wai Party and the arcade).");
+				? (report.GameLimits > 0 ? "Goes past the real games' limits (see Checks), so it only plays in UGCC." : "Bigger models and scenes are allowed. Right now it would still fit the real games.")
+				: (report.GameLimits > 0 ? "Goes past the real games' limits. Fix the errors or switch to UGCC only." : "Within the real games' limits (Wai Wai Party and the arcade).");
 			Ui.Fit(new Rect(x, y, w, 30 * u), verdict, 17 * u, report != null && report.GameLimits > 0 && !p.UgccOnly ? Theme.Error : Theme.PanelLabel, TextAnchor.MiddleLeft);
 		}
 
@@ -128,7 +129,7 @@ namespace Ugcc
 
 		void ChangeMusic()
 		{
-			string f = FolderPicker.PickFile("The music", Path.GetDirectoryName(p.MusicPath), "Music (WAV)", "*.wav;*.opus");
+			string f = FolderPicker.PickFile("Choose the music", Path.GetDirectoryName(p.MusicPath), "Music (WAV)", "*.wav;*.opus");
 			if (string.IsNullOrEmpty(f)) return;
 			try {
 				string ext = f.EndsWith(".wav.opus", StringComparison.OrdinalIgnoreCase) ? ".wav.opus" : Path.GetExtension(f).ToLowerInvariant();
@@ -140,9 +141,9 @@ namespace Ugcc
 				p.Music = "audio/song" + ext;
 				LoadMusic();
 				Changed();
-				Say("The music is now " + Path.GetFileName(f) + ". Check the tempo against the metronome (Space).");
+				Say("Music changed to " + Path.GetFileName(f) + ". Press Space to check the tempo against the metronome.");
 			} catch (Exception e) {
-				Say("Could not use it: " + e.Message, true);
+				Say("Couldn't use that file: " + e.Message, true);
 			}
 		}
 
@@ -152,8 +153,8 @@ namespace Ugcc
 		{
 			Panel(r);
 			float x = r.x + 24 * u, w = r.width - 48 * u, y = r.y + 18 * u, rh = 46 * u;
-			Ui.Text(new Rect(x, y, w, 36 * u), "The beat", 26 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
-			Ui.Fit(new Rect(x + 160 * u, y, w - 160 * u, 36 * u), "Play it (Space) and listen: the metronome's clicks should land on the music's beats.", 18 * u, Theme.PanelLabel, TextAnchor.MiddleRight);
+			Ui.Text(new Rect(x, y, w, 36 * u), "Tempo", 26 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
+			Ui.Fit(new Rect(x + 160 * u, y, w - 160 * u, 36 * u), "Press Space and listen. The metronome should click on the music's beats.", 18 * u, Theme.PanelLabel, TextAnchor.MiddleRight);
 			y += 52 * u;
 			double nv;
 			Label(new Rect(x, y, 90 * u, rh), "BPM", true);
@@ -165,24 +166,24 @@ namespace Ugcc
 			float bx = x + 520 * u;
 			if (Button(new Rect(bx, y, 110 * u, rh), "−1 beat")) { Changing(); p.Offset -= beatMs; Changed(); }
 			if (Button(new Rect(bx + 120 * u, y, 110 * u, rh), "+1 beat")) { Changing(); p.Offset += beatMs; Changed(); }
-			if (Button(new Rect(bx - 520 * u + 0, y, 250 * u, rh), "Find it in the music", false, audio.Clip != null)) FindTempo();
+			if (Button(new Rect(bx - 520 * u + 0, y, 250 * u, rh), "Detect from the music", false, audio.Clip != null)) FindTempo();
 			if (Button(new Rect(bx - 260 * u, y, 240 * u, rh), st.editorMetronome ? "Metronome: on" : "Metronome: off", st.editorMetronome)) { st.editorMetronome = !st.editorMetronome; SaveSt(); }
 			y += rh + 18 * u;
 
 			// tapping
-			Ui.Fit(new Rect(x, y, w, 30 * u), "Or tap it: press T on every beat while the music plays (8 taps or more), then use the taps.", 19 * u, Theme.PanelText, TextAnchor.MiddleLeft);
+			Ui.Fit(new Rect(x, y, w, 30 * u), "Or tap along: press T on every beat while the music plays (at least 8 taps), then click Use the taps.", 19 * u, Theme.PanelText, TextAnchor.MiddleLeft);
 			y += 38 * u;
 			int tb;
 			double toff;
 			bool haveTaps = TapResult(out tb, out toff);
-			Ui.Fit(new Rect(x, y, w - 460 * u, rh), taps.Count == 0 ? "No taps." : haveTaps ? string.Format("{0} taps: {1} BPM, first beat at {2:0} ms", taps.Count, tb, toff) : taps.Count + " taps...", 20 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+			Ui.Fit(new Rect(x, y, w - 460 * u, rh), taps.Count == 0 ? "No taps yet." : haveTaps ? string.Format("{0} taps: {1} BPM, first beat at {2:0} ms", taps.Count, tb, toff) : taps.Count + " taps...", 20 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
 			if (Button(new Rect(x + w - 450 * u, y, 260 * u, rh), "Use the taps", false, haveTaps)) {
 				Changing();
 				p.TempoBpm[0] = tb;
 				p.Offset = Math.Round(toff, 1);
 				Changed();
 				taps.Clear();
-				Say("The beat is now " + tb + " BPM from " + StageProject.Fmt(p.Offset) + " ms.");
+				Say("Tempo set to " + tb + " BPM, first beat at " + StageProject.Fmt(p.Offset) + " ms.");
 			}
 			if (Button(new Rect(x + w - 180 * u, y, 180 * u, rh), "Clear taps", false, taps.Count > 0)) taps.Clear();
 			y += rh + 22 * u;
@@ -193,11 +194,11 @@ namespace Ugcc
 				double b = Math.Round(cursorBeat * 4) / 4;
 				int k = 1;
 				while (k < p.TempoBeat.Count && p.TempoBeat[k] < b) k++;
-				if (k < p.TempoBeat.Count && Math.Abs(p.TempoBeat[k] - b) < 1e-6) Say("There is a change at that beat already.", true);
+				if (k < p.TempoBeat.Count && Math.Abs(p.TempoBeat[k] - b) < 1e-6) Say("There's already a tempo change at that beat.", true);
 				else { Changing(); p.TempoBeat.Insert(k, b); p.TempoBpm.Insert(k, p.BpmAt(b)); Changed(); }
 			}
 			y += 44 * u;
-			if (p.TempoBeat.Count <= 1) { Ui.Fit(new Rect(x, y, w, 30 * u), "None: one tempo all through.", 18 * u, Theme.PanelLabel, TextAnchor.MiddleLeft); y += 36 * u; }
+			if (p.TempoBeat.Count <= 1) { Ui.Fit(new Rect(x, y, w, 30 * u), "None. The whole song uses one tempo.", 18 * u, Theme.PanelLabel, TextAnchor.MiddleLeft); y += 36 * u; }
 			for (int i = 1; i < p.TempoBeat.Count && y < r.yMax - 300 * u; i++) {
 				Label(new Rect(x, y, 140 * u, 40 * u), "from beat " + StageProject.Fmt(p.TempoBeat[i]), true);
 				if (Number(new Rect(x + 230 * u, y, 210 * u, 40 * u), "tc" + i, p.TempoBpm[i], 1, 1, 999, "0", out nv)) { Changing(); p.TempoBpm[i] = (int)Math.Round(nv); Changed(); }
@@ -222,8 +223,8 @@ namespace Ugcc
 			p.SetSingleTempo(res.Bpm);
 			p.Offset = Math.Round(res.OffsetMs, 1);
 			Changed();
-			Say(string.Format("It sounds like {0} BPM, the first beat at {1:0} ms{2}. Play it to check; −1 / +1 beat moves where the bars start.",
-			                  res.Bpm, res.OffsetMs, res.Confidence < 1.05f ? " (not sure: try tapping)" : ""), res.Confidence < 1.05f);
+			Say(string.Format("Detected {0} BPM with the first beat at {1:0} ms{2}. Play it to check; use −1 / +1 beat if the bars start in the wrong place.",
+			                  res.Bpm, res.OffsetMs, res.Confidence < 1.05f ? " (not certain, try tapping along)" : ""), res.Confidence < 1.05f);
 		}
 
 		void Tap()
@@ -231,7 +232,7 @@ namespace Ugcc
 			double t = audio.Playing ? audio.Now() : Time.realtimeSinceStartupAsDouble;
 			if (taps.Count > 0 && (t - taps[taps.Count - 1] > 2.0 || t < taps[taps.Count - 1])) taps.Clear();   // a pause starts again
 			taps.Add(t);
-			if (!audio.Playing) Say("Taps line up with the music only while it plays: Space first.", true);
+			if (!audio.Playing) Say("Start the music with Space first, then tap along.", true);
 		}
 
 		/// <summary>The taps' tempo (whole BPM) and the first beat in the music (ms).</summary>

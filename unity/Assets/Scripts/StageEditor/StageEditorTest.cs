@@ -28,6 +28,16 @@ namespace Ugcc
 		/// <summary>(The autotest) the song time a playtest is to be shot at (GameMain), -1 none.</summary>
 		public double TestShotAt = -1;
 		public string TestShotName = "";
+		readonly Queue<KeyValuePair<double, string>> tShots = new Queue<KeyValuePair<double, string>>();
+
+		/// <summary>(GameMain, a playtest's shot taken) the next one queued, if any.</summary>
+		public void TestShotTaken()
+		{
+			if (tShots.Count == 0) return;
+			KeyValuePair<double, string> k = tShots.Dequeue();
+			TestShotAt = k.Key;
+			TestShotName = k.Value;
+		}
 
 		public bool Testing { get { return tLog != null; } }
 
@@ -123,8 +133,329 @@ namespace Ugcc
 			}
 		}
 
+		int tImpView, tImpOwn = -1;
+		bool tImpReady;
+		static readonly double[] ImportShotSeconds = { 15, 40, 65, 90 };
+
+		/// <summary>(-editormusic import:short[:style]) a song of the game imported, each difficulty's chart, course and
+		/// stage shot, an edit to a difficulty's own stage saved and undone from another, then the hardest chart played
+		/// on autoplay with shots at ImportShotSeconds (to set beside the game's own: -autotest -song short -shotat ...).</summary>
+		void ImportStep()
+		{
+			string[] a = tMusic.Substring(7).Split(':');
+			int style = a.Length > 1 ? int.Parse(a[1]) : 0;
+			switch (tStep) {
+			case 0:
+				// the start page, then its song list searched for the song (a shot is taken as its frame is drawn)
+				if (p != null) { CloseProject(); tAt += 0.5; break; }
+				if (tImpView == 0) { tShot("i_start.png"); tImpView = 1; tAt += 0.3; break; }
+				impOpen = true;
+				impFilter = a[0];
+				impStyle = style;
+				if (tImpView == 1) { tImpView = 2; tAt += 1.5; break; }   // (its jackets decode)
+				tShot("i_pick.png");
+				tImpView = 0;
+				Next(0.2);
+				break;
+			case 1: {
+				Game g = game();
+				Song s = g == null ? null : Array.Find(g.Songs, x => !x.IsCustom && x.Short == a[0] && x.Info.HasStyle(style));
+				if (s == null) { tLog("FAILED: no song \"" + a[0] + "\" with style " + style + " in " + (g != null ? g.KindName : "no game")); tLog = null; tDone(); return; }
+				double t0 = Time.realtimeSinceStartupAsDouble;
+				ImportSong(s, style, true, Path.Combine(tDir, "Projects"));
+				if (p == null) { tLog("FAILED: " + status); tLog = null; tDone(); return; }
+				tLog(string.Format("imported {0} ({1}, style {2}) in {3:0} ms: {4}", s.Title, s.Short, style, (Time.realtimeSinceStartupAsDouble - t0) * 1000.0, status));
+				for (int d = 0; d < 4; d++)
+					tLog("  " + DiffName(d) + ": " + (p.Charts[d] != null ? p.Charts[d].Count + " notes, level " + p.Level[d] : "no chart") +
+					     (p.OwnFiles(d).Length > 0 ? "; its own " + p.OwnFiles(d) : ""));
+				tLog("  load notes: " + p.LoadNotes.Count + (p.LoadNotes.Count > 0 ? " (" + p.LoadNotes[0] + ")" : "") + "; jacket: " +
+				     (p.Jacket.Length > 0 && File.Exists(p.JacketPath) ? p.Jacket + ", " + new FileInfo(p.JacketPath).Length + " bytes" : "none"));
+				Next(0.5);
+				break;
+			}
+			case 2:
+				if (needBuild || report == null) { tAt += 0.2; break; }
+				tLog(string.Format("built: {0} errors, {1} warnings{2}", report.Errors, report.Warnings, buildError.Length > 0 ? " (" + buildError + ")" : ""));
+				for (int i = 0; i < report.Issues.Count && i < 6; i++)
+					tLog("  " + new[] { "note", "warning", "error" }[report.Issues[i].Severity] + " " + report.Issues[i].File + (report.Issues[i].HasBeat ? " beat " + StageProject.Fmt(report.Issues[i].Beat) : "") + ": " + report.Issues[i].Text);
+				tImpView = 0;
+				tImpReady = false;
+				Next(0.1);
+				break;
+			case 3: {
+				// each difficulty's chart (at beat 32), course and stage
+				List<int> ds = new List<int>();
+				for (int d = 0; d < 4; d++) if (p.Charts[d] != null) ds.Add(d);
+				int k = tImpView / 3, v = tImpView % 3;
+				if (k >= ds.Count) { Next(0.1); break; }
+				if (!tImpReady) {
+					diff = ds[k];
+					page = v == 0 ? Page.Chart : v == 1 ? Page.Course : Page.Stage;
+					cursorBeat = 32;
+					if (v == 0) ShowCursor();
+					tImpReady = true;
+					tAt += 0.8;
+					break;
+				}
+				tShot(string.Format("i{0:00}_{1}_{2}.png", tImpView, StageProject.DiffFiles[ds[k]], new[] { "chart", "course", "stage" }[v]));
+				if (v == 2) tLog("  " + DiffName(ds[k]) + ": stage of " + (StageD.SceneCount > 0 ? StageD.SceneCount + " game objects" : "no game objects") + ", " +
+				                 StageD.Background.Count + " background keys, " + StageD.Particles.Count + " particle cues" + (p.OwnFiles(ds[k]).Contains("stage") ? " (its own)" : ""));
+				tImpReady = false;
+				tImpView++;
+				tAt += 0.2;
+				break;
+			}
+			case 4: {
+				// a difficulty's own stage changed and saved (the song's stays as it is), then undone from another difficulty
+				tImpOwn = -1;
+				for (int d = 0; d < 4 && tImpOwn < 0; d++) if (p.OwnFiles(d).Contains("stage")) tImpOwn = d;
+				int od = tImpOwn >= 0 ? tImpOwn : 2;
+				diff = od;
+				page = Page.Stage;
+				string own = Path.Combine(p.Folder, StageProject.PartFile("stage", tImpOwn >= 0 ? od : 4)), song = Path.Combine(p.Folder, "stage.json");
+				string ownBefore = File.ReadAllText(own), songBefore = File.ReadAllText(song);
+				double was = StageD.FogDensity;
+				int scene = StageD.SceneCount;
+				Changing();
+				StageD.FogDensity = Math.Round(was * 2 + 0.001, 6);
+				StageChanged();
+				Save();
+				string ownAfter = File.ReadAllText(own);
+				tLog(string.Format("{0}'s {1}: fog density {2} -> {3}; written: {4}; stage.json as it was: {5}; the game's {6} scene objects written back: {7}",
+				                   DiffName(od), Path.GetFileName(own), Json.Num(was), Json.Num(StageD.FogDensity), ownAfter != ownBefore ? "yes" : "NO",
+				                   tImpOwn < 0 || File.ReadAllText(song) == songBefore ? "yes" : "NO", scene, StageData.Parse(ownAfter).SceneCount == scene ? "yes" : "NO"));
+				int other = od == 0 ? 1 : 0;
+				diff = other;
+				Undo();
+				tLog(string.Format("undone on {0}: back on {1} ({2}), fog density {3} ({4})", DiffName(other), DiffName(diff), diff == od ? "right" : "WRONG",
+				                   Json.Num(StageD.FogDensity), StageD.FogDensity == was ? "as it was" : "NOT as it was"));
+				Save();
+				double back = StageData.Parse(File.ReadAllText(own)).FogDensity;
+				tLog("saved after the undo: " + Path.GetFileName(own) + " has fog density " + Json.Num(back) + (back == was ? " (as it was)" : " (NOT as it was)"));
+				// a note of the game's own look keeps it; made another type, it takes that type's
+				EdNote ln = null;
+				for (int d = 0; d < 4 && ln == null; d++) if (p.Charts[d] != null) ln = p.Charts[d].Find(x => x.Extra != null && x.Extra.Has("look"));
+				if (ln != null) {
+					EdNote c = ln.Clone();
+					bool kept = StageProject.WriteChart(new List<EdNote> { c }).Contains("\"look\"");
+					c.Type = c.Type == EdType.Hold ? EdType.Hit : EdType.Hold;
+					c.Length = 1;
+					bool dropped = !StageProject.WriteChart(new List<EdNote> { c }).Contains("\"look\"");
+					tLog("a note's own look (beat " + StageProject.Fmt(ln.Beat) + "): kept " + (kept ? "yes" : "NO") + ", dropped when its type changes " + (dropped ? "yes" : "NO"));
+				} else tLog("no note with a look of its own");
+				Next(0.5);
+				break;
+			}
+			case 5: case 6: case 7: case 8: case 9: case 10: case 11:
+				ImportCameraStep();
+				break;
+			case 12: {
+				if (needBuild || report == null) { tAt += 0.2; break; }
+				// the hardest chart played on autoplay, shot at the times the game's own autotest is shot at
+				int hd = 3;
+				while (hd > 0 && p.Charts[hd] == null) hd--;
+				diff = hd;
+				page = Page.Chart;
+				tShots.Clear();
+				double len = audio.Clip != null ? audio.Length : 1e9;
+				foreach (double t in ImportShotSeconds) if (t < len - 2) tShots.Enqueue(new KeyValuePair<double, string>(t, string.Format("i_play_{0}_{1:000}s.png", StageProject.DiffFiles[hd], t)));
+				tPlayDone = false;
+				TestShotAt = -1;
+				TestShotTaken();
+				tLog("playtest " + DiffName(hd) + " on autoplay, shots at " + string.Join(", ", Array.ConvertAll(ImportShotSeconds, x => x + " s")));
+				StartPlaytest(double.NaN, true);
+				Next(0.5);
+				break;
+			}
+			case 13:
+				if (!tPlayDone) { tAt += 0.5; break; }
+				tLog("back from the playtest: " + status);
+				tLog("import test done");
+				tLog = null;
+				tDone();
+				break;
+			}
+		}
+
+		CamKey tKeyWas;
+		List<CoursePoint> tPointsWas;
+		int tKeysWas, tConv;
+		CameraKey[] tConvKeys;
+		RailPoint[] tConvRail;
+
+		static bool SameCore(CameraKey a, CameraKey b)
+		{
+			return a.TimeMs == b.TimeMs && a.Place == b.Place && a.Blend == b.Blend && a.Persp == b.Persp && a.Dist == b.Dist && a.YawDeg == b.YawDeg && a.ElevDeg == b.ElevDeg &&
+			       a.Off0 == b.Off0 && a.Off1 == b.Off1 && a.Off2 == b.Off2 && a.E0 == b.E0 && a.E1 == b.E1 && a.E2 == b.E2 && a.E3 == b.E3 && a.E4 == b.E4 && a.E5 == b.E5 && a.E6 == b.E6;
+		}
+
+		/// <summary>How many of the built keys differ from the keys the preview shows (-1: not as many).</summary>
+		int BuiltVsLive()
+		{
+			CameraKey[] live = ShownKeys();
+			if (live.Length != pvKeys.Length) return -1;
+			int d = 0;
+			for (int i = 0; i < live.Length; i++) if (!SameCore(live[i], pvKeys[i])) d++;
+			return d;
+		}
+
+		static double Off(double[] a, double[] b) { return CamMath.Length(CamMath.Sub(a, b)); }
+
+		/// <summary>(The import test, steps 5 to 11) the game's camera keys and course points edited: the preview's camera
+		/// against the build's, a key made another kind keeping its view, flown and put back, compared with the game's own
+		/// and put back from it, a key from the director's view, the course bent with the keys turning with it and undone,
+		/// a camera stop, the camera saved and read back.</summary>
+		void ImportCameraStep()
+		{
+			int hd = 3;
+			while (hd > 0 && p.Charts[hd] == null) hd--;
+			switch (tStep) {
+			case 5: {
+				if (diff != hd || page != Page.Course) { diff = hd; page = Page.Course; director = false; tAt += 0.5; break; }
+				if (needBuild || report == null || pvDiff != diff || pvChart == null) { tAt += 0.2; break; }
+				if (!KeysCamera) { tLog("FAILED: the import's camera is not keys"); tStep = 12; break; }
+				tLog(string.Format("COURSE & CAMERA on {0}: {1} camera keys; the course {2}", DiffName(diff), KeyList.Count,
+				                   PointsCourse ? CourseData.Points.Count + " points" + (CourseData.Extend ? "" : " (as the game has them)") : CourseData.Segments.Count + " segments"));
+				// the preview's camera (the keys as edited, evaluated here) against the built chart's own, over the song
+				int end = Math.Max(pvChart.Info.EndMs, pvChart.Info.RailEndMs), n = 600, differ = 0;
+				int[] times = new int[n];
+				for (int i = 0; i < n; i++) times[i] = (int)((long)end * i / (n - 1));
+				Ugcc.Core.Camera[] live = Chart.Eval(ShownKeys(), LiveRail, 1f, times);
+				for (int i = 0; i < n; i++) {
+					Ugcc.Core.Camera b = pvChart.CameraAt(times[i]), a = live[i];
+					if (a.EyeX != b.EyeX || a.EyeY != b.EyeY || a.EyeZ != b.EyeZ || a.TargetX != b.TargetX || a.TargetY != b.TargetY || a.TargetZ != b.TargetZ || a.UpY != b.UpY) differ++;
+				}
+				tLog("the preview's camera against the build's at " + n + " times: " + (differ == 0 ? "the same every time" : differ + " DIFFER") + "; built keys against the preview's: " +
+				     (BuiltVsLive() == 0 ? "the same" : "DIFFERENT (" + BuiltVsLive() + ")"));
+				selKey = Math.Min(4, KeyList.Count - 1);
+				while (selKey > 0 && KeyList[selKey].Place == CamKey.Hold) selKey--;
+				cursorBeat = KeyList[selKey].Beat;
+				viewStart = cursorBeat - 8;
+				viewBeats = 48;
+				keyPage = 0;
+				CamKey k = KeyList[selKey];
+				tLog("key " + (selKey + 1) + " (beat " + StageProject.Fmt(k.Beat) + ", " + CamKey.Places[k.Place] + "): " +
+				     CamMath.Sentence(k, selKey + 1 < KeyList.Count ? KeyList[selKey + 1] : null, Geom, KeyMs(k.Beat), 0));
+				Next(0.8);
+				break;
+			}
+			case 6: {
+				if (!tShotDone) { tShot("c01_key.png"); tShotDone = true; tAt += 0.2; break; }
+				CamKey k = KeyList[selKey];
+				tKeyWas = k.Clone();
+				double[] e0, t0, e1, t1;
+				KeyPose(selKey, out e0, out t0);
+				SetKind(selKey, CamKey.Tripod);
+				KeyPose(selKey, out e1, out t1);
+				tLog(string.Format("key {0} made a Tripod: its view kept {1} (off by {2:0.######})", selKey + 1, Off(e0, e1) + Off(t0, t1) < 1e-3 ? "yes" : "NO", Off(e0, e1) + Off(t0, t1)));
+				// flown round the rider, then Esc: as it was
+				Changing();
+				flyWas = KeyList[selKey].Clone();
+				flyKey = selKey;
+				fly = Fly.Orbit;
+				FlyBy(selKey, Fly.Orbit, new Vector2(80, -30), pvRect);
+				bool moved = !KeyList[selKey].SameView(flyWas);
+				CamKey before = flyWas;
+				CancelFly();
+				tLog("flown round the rider: moved " + (moved ? "yes" : "NO") + "; Esc put it back " + (KeyList[selKey].SameView(before) ? "yes" : "NO"));
+				// flown for real: one undo step
+				int undos = undo.Count;
+				Changing();
+				FlyBy(selKey, Fly.Orbit, new Vector2(80, -30), pvRect);
+				FlyBy(selKey, Fly.Orbit, new Vector2(40, 0), pvRect);
+				CameraChanged();
+				tLog("flown again: " + CamMath.Where(KeyList[selKey], Geom, KeyMs(KeyList[selKey].Beat)) + " (" + (undo.Count - undos) + " undo step)");
+				keyPage = 2;
+				Next(0.8);
+				break;
+			}
+			case 7:
+				if (needBuild || report == null) { tAt += 0.2; break; }
+				if (!tShotDone) { tShot("c02_key_numbers.png"); tShotDone = true; tAt += 0.2; break; }
+				tLog("built after the edits: " + report.Errors + " errors; the built keys against the preview's: " + (BuiltVsLive() == 0 ? "the same" : "DIFFERENT (" + BuiltVsLive() + ")"));
+				ToggleCompare();
+				tLog("compare with the game's camera: " + (compareOn && officialCam != null ? "on, " + officialCam.Keys.Count + " keys of the game's; key " + (selKey + 1) + " changed: " + (KeyChanged(KeyList[selKey]) ? "yes" : "NO") : "OFF (" + officialWhy + ")"));
+				keyPage = 0;
+				Next(0.8);
+				break;
+			case 8:
+				if (!tShotDone) { tShot("c03_game_camera.png"); tShotDone = true; tAt += 0.2; break; }
+				if (compareOn && officialCam != null) {
+					PutBackKey(selKey);
+					tLog("the game's key put back: changed " + (KeyChanged(KeyList[selKey]) ? "STILL" : "no longer") + "; the same as before the edits: " + (KeyList[selKey].SameView(tKeyWas) ? "yes" : "NO"));
+				}
+				compareOn = false;
+				director = true;
+				dirDist = 110;
+				dirYaw = 200;
+				dirPitch = 35;
+				Next(0.8);
+				break;
+			case 9: {
+				if (!tShotDone) { tShot("c04_director.png"); tShotDone = true; tAt += 0.2; break; }
+				tKeysWas = KeyList.Count;
+				cursorBeat = Math.Round(KeyList[selKey].Beat + 6);
+				CameraFromHere(CamKey.Fixed);
+				CamKey k = KeyList[selKey];
+				double[] de, dt, ke, kt;
+				DirectorView(KeyMs(k.Beat), out de, out dt);
+				KeyPose(selKey, out ke, out kt);
+				tLog(string.Format("a Stop key from the director's view at beat {0}: {1} keys now (was {2}); it sees what the director sees: {3}", StageProject.Fmt(k.Beat), KeyList.Count, tKeysWas,
+				                   Off(de, ke) + Off(dt, kt) < 1e-3 ? "yes" : "NO"));
+				director = false;
+				Next(0.8);
+				break;
+			}
+			case 10: {
+				if (needBuild || report == null) { tAt += 0.2; break; }
+				if (!tShotDone) { tShot("c05_stop_from_director.png"); tShotDone = true; tAt += 0.2; break; }
+				if (!PointsCourse) { tLog("the course is segments: no bend"); Next(0.1); break; }
+				List<CoursePoint> pts = CourseData.Points;
+				tPointsWas = pts.ConvertAll(q => q.Clone());
+				int i = pts.Count / 3;
+				PickPoint(i);
+				int keys = KeyList.FindAll(k => k.Beat >= pts[i].Beat - 1e-9).Count;
+				BendFrom(i, 15);
+				tLog(string.Format("the course bent left 15 degrees at point {0} of {1} (beat {2}): {3} later points moved, {4} camera keys turned", i + 1, pts.Count, StageProject.Fmt(pts[i].Beat),
+				                   pts.Count - i - 1, keys));
+				Next(0.8);
+				break;
+			}
+			case 11: {
+				if (needBuild || report == null) { tAt += 0.2; break; }
+				if (!tShotDone && tPointsWas != null) { tShot("c06_bent.png"); tShotDone = true; tAt += 0.2; break; }
+				if (tPointsWas != null) {
+					tLog("built bent: " + report.Errors + " errors, " + report.Warnings + " warnings");
+					Undo();
+					List<CoursePoint> pts = CourseData.Points;
+					bool same = pts.Count == tPointsWas.Count;
+					for (int i = 0; same && i < pts.Count; i++) same = pts[i].X == tPointsWas[i].X && pts[i].Y == tPointsWas[i].Y && pts[i].Z == tPointsWas[i].Z && pts[i].Beat == tPointsWas[i].Beat;
+					tLog("undone: the course as it was " + (same ? "yes" : "NO"));
+				}
+				// a camera stop of keys
+				cursorBeat = Math.Round(KeyList[Math.Min(KeyList.Count - 1, selKey + 2)].Beat + 2);
+				int was = KeyList.Count;
+				KeyStop(4);
+				tLog("a camera stop at beat " + StageProject.Fmt(Math.Round(cursorBeat * 4) / 4) + ": " + was + " -> " + KeyList.Count + " keys (" +
+				     string.Join(", ", KeyList.FindAll(k => k.Beat >= cursorBeat - 1e-6 && k.Beat <= cursorBeat + 4.01).ConvertAll(k => CamKey.Places[k.Place] + "@" + StageProject.Fmt(k.Beat)).ToArray()) + ")");
+				StepKey(1);
+				StepKey(-1);
+				tLog(", and . step to key " + (selKey + 1) + " at beat " + StageProject.Fmt(KeyList[selKey].Beat));
+				Save();
+				string file = Path.Combine(p.Folder, StageProject.PartFile("camera", p.OwnFiles(diff).Contains("camera") ? diff : 4));
+				CameraModel back = CameraModel.Parse(File.ReadAllText(file));
+				bool same2 = back.IsKeys && back.Keys.Count == KeyList.Count;
+				for (int i = 0; same2 && i < back.Keys.Count; i++) same2 = back.Keys[i].SameView(KeyList[i]) && Math.Abs(back.Keys[i].Beat - KeyList[i].Beat) < 1e-9;
+				tLog("saved " + Path.GetFileName(file) + " and read back: " + (same2 ? "the same " + back.Keys.Count + " keys" : "NOT the same"));
+				Next(0.6);
+				break;
+			}
+			}
+		}
+
 		void TestStep()
 		{
+			if (tMusic != null && tMusic.StartsWith("import:", StringComparison.Ordinal)) { ImportStep(); return; }
 			if (Directory.Exists(tMusic)) { ViewStep(); return; }
 			switch (tStep) {
 			case 0: {
@@ -184,6 +515,13 @@ namespace Ugcc
 				tShot("e03_chart.png");
 				tLog(string.Format("built: ok {0}, {1} errors, {2} warnings, preview chart {3}", report.Ok, report.Errors, report.Warnings, pvChart != null ? pvChart.Info.NoteCount + " notes" : "none"));
 				foreach (Ugcc.Core.BuildIssue x in report.Issues) tLog("  check: " + x.Severity + " " + x.File + (x.HasBeat ? " beat " + x.Beat : "") + ": " + x.Text);
+				if (pvChart != null) {
+					// the fly-in HIT at beat 47: where from, and when it lands (the game draws it on its way)
+					int at = (int)Math.Round(p.MsAt(47));
+					Note fn = Array.Find(pvChart.Notes(), x => Math.Abs(x.TimeMs - at) <= 1);
+					tLog(string.Format("the fly-in at beat 47: {0}", fn.FliesIn ? string.Format("from ({0:0.#}, {1:0.#}, {2:0.#}) off the rail, gliding in {3}..{4} ms (its time {5})",
+					                   fn.FlyX, fn.FlyY, fn.FlyZ, fn.FlyFromMs, fn.FlyToMs, fn.TimeMs) : "NOT FLYING"));
+				}
 				sel.Clear();
 				sel.Add(Notes.Find(x => Math.Abs(x.Beat - 32) < 1e-6));
 				cursorBeat = 32;
@@ -380,6 +718,45 @@ namespace Ugcc
 				break;
 			}
 			case 17:
+				// the shots made into keys and the segments into points: the same camera and course built, then undone
+				if (tConv != 2 && tConv != 3 && (needBuild || report == null || pvChart == null)) { tAt += 0.2; break; }
+				if (tConv == 0) {
+					tConvKeys = (CameraKey[])pvKeys.Clone();
+					tConvRail = (RailPoint[])pvRail.Clone();
+					ShotsToKeys();
+					SegmentsToPoints();
+					tLog("made into keys and points: " + (KeysCamera ? KeyList.Count + " keys" : "NOT keys") + ", " + (PointsCourse ? CourseData.Points.Count + " points" : "NOT points"));
+					tConv = 1;
+					tAt += 0.6;
+					break;
+				}
+				if (tConv == 1) {
+					bool keysSame = pvKeys.Length == tConvKeys.Length, railSame = pvRail.Length == tConvRail.Length;
+					for (int i = 0; keysSame && i < pvKeys.Length; i++) keysSame = SameCore(pvKeys[i], tConvKeys[i]);
+					for (int i = 0; railSame && i < pvRail.Length; i++) railSame = pvRail[i].TimeMs == tConvRail[i].TimeMs && pvRail[i].X == tConvRail[i].X && pvRail[i].Y == tConvRail[i].Y && pvRail[i].Z == tConvRail[i].Z;
+					tLog("built from the keys and points: the camera " + (keysSame ? "the same" : "DIFFERENT") + " (" + pvKeys.Length + " keys), the course " + (railSame ? "the same" : "DIFFERENT") + " (" + pvRail.Length + " points)");
+					selKey = Math.Min(3, KeyList.Count - 1);
+					cursorBeat = KeyList[selKey].Beat;
+					tConv = 2;
+					tAt += 0.4;
+					break;
+				}
+				if (tConv == 2) {
+					tShot("e12a_keys_and_points.png");
+					tConv = 3;
+					tAt += 0.2;
+					break;
+				}
+				if (tConv == 3) {
+					Undo();
+					Undo();
+					tLog("undone twice: " + (p.Camera.Shots.Count > 0 && !KeysCamera ? "shots" : "NOT shots") + " and " + (CourseData.Points == null ? "segments" : "NOT segments") + " again");
+					selSeg = 2;
+					tConv = 4;
+					tAt += 0.6;
+					break;
+				}
+				tConv = 0;
 				tShot("e12_segment.png");
 				tPlayDone = false;
 				TestShotAt = p.MsAt(36) / 1000.0;
@@ -687,9 +1064,50 @@ namespace Ugcc
 				Next(0.2);
 				break;
 			case 42: {
+				// the CHART tab's hit track panel (HARD made from the chart) and a fly-in note's settings, shot first
+				if (tPhase == 0) {
+					tPage = page;
+					p.SetShot(2, "make");
+					page = Page.Chart;
+					diff = 2;
+					sel.Clear();
+					tPhase = 1;
+					tAt += 0.4;
+					break;
+				}
+				if (tPhase == 1) { tShot("e23b_hit_track.png"); tPhase = 2; tAt += 0.2; break; }
+				if (tPhase == 2) {
+					EdNote fly = Notes.Find(x => x.FlyIn != null);
+					if (fly != null) { sel.Add(fly); cursorBeat = fly.Beat; SetFly(fly, "dist", 30); }
+					tPhase = 3;
+					tAt += 0.4;
+					break;
+				}
+				if (tPhase == 3) { tShot("e23c_fly_in.png"); tPhase = 4; tAt += 0.2; break; }
+				if (tPhase == 4) { sel.Clear(); page = tPage; tPhase = 5; tAt += 0.2; break; }
+				tPhase = 0;
+				// the hit tracks (SHOT.wav): HARD made from the chart, EXTRA a file of the author's (a click a beat)
+				int was = diff;
+				if (p.Charts[3] != null) {
+					string click = Path.Combine(tDir, "extra_click.wav");
+					int rate = 44100;
+					float[] pcm = new float[rate * 4 * 2];
+					for (int b = 0; b < 8; b++)
+						for (int i = 0; i < 800; i++) { float v = Mathf.Sin(i * 0.3f) * Mathf.Exp(-i / 200f) * 0.8f; int k = (b * rate / 2 + i) * 2; pcm[k] = pcm[k + 1] = v; }
+					ExportReport.WriteWav(click, pcm, 2, rate);
+					diff = 3;
+					UseShotFile(click);
+					diff = was;
+				}
 				// installed as a custom song of UGCC-PC (into the test's own Songs folder)
 				exTarget = ExTarget.Ugcc;
 				InstallUgcc();
+				if (exInstall != null && exInstall.Ok) {
+					string[] shots = Directory.GetFiles(exInstall.Folder, "*_shot.*");
+					string iniText = File.ReadAllText(Path.Combine(exInstall.Folder, "song.ini"));
+					tLog(string.Format("hit tracks: {0} in the song ({1}); song.ini names {2}", shots.Length, string.Join(", ", Array.ConvertAll(shots, Path.GetFileName)),
+					                   string.Join(", ", Array.FindAll(iniText.Split('\n'), l => l.StartsWith("Shot")))));
+				}
 				string ini = exInstall != null && exInstall.Ok ? Path.Combine(exInstall.Folder, "song.ini") : "";
 				tLog(string.Format("installed in UGCC-PC: ok {0}, {1} errors, {2} warnings, {3}", exInstall != null && exInstall.Ok, exInstall != null ? exInstall.Errors : -1,
 				                   exInstall != null ? exInstall.Warnings : -1, File.Exists(ini) ? Path.GetFileName(exInstall.Folder) + "/song.ini written, " + Directory.GetFiles(exInstall.Folder).Length + " files" : "NO song.ini"));
@@ -697,7 +1115,8 @@ namespace Ugcc
 				if (g != null && File.Exists(ini)) {
 					using (Game again = g.HasData ? Game.Open(g.Root, Path.GetDirectoryName(exInstall.Folder)) : Game.OpenNone(Path.GetDirectoryName(exInstall.Folder))) {
 						Song c = Array.Find(again.Songs, x => x.IsCustom && x.CustomDir.TrimEnd('/', '\\').EndsWith(p.Name, StringComparison.OrdinalIgnoreCase));
-						tLog("the game lists it: " + (c != null ? "\"" + c.Title + "\" under CUSTOM, " + (c.Info.HasChart(2) ? "HARD " + c.Info.Level(2) : "no HARD") : "NO"));
+						tLog("the game lists it: " + (c != null ? "\"" + c.Title + "\" under CUSTOM, " + (c.Info.HasChart(2) ? "HARD " + c.Info.Level(2) : "no HARD") +
+						     "; hit tracks HARD " + (c.HitTrack[2].Length > 0 ? Path.GetFileName(c.HitTrack[2]) : "none") + ", EXTRA " + (c.HitTrack[3].Length > 0 ? Path.GetFileName(c.HitTrack[3]) : "none") : "NO"));
 					}
 				}
 				tShot("e24_install.png");
@@ -715,6 +1134,8 @@ namespace Ugcc
 		/// <summary>(-editorarcade) the arcade game folder the export test uses.</summary>
 		public string TestArcade;
 		bool tArcadeUndo, tShotDone;
+		int tPhase;                                               // a step done over several frames (its shots taken between)
+		Page tPage;
 		string tOwnSmall, tOwnBig;
 
 		/// <summary>(The autotest) a torus (24 x 12, quads) and a ring of line segments around it, as an .obj.</summary>
