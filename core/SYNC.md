@@ -15,7 +15,7 @@ Groove Coaster Clone"), copied on 2026-09-29 from its working tree at commit
 | render_project.c/h | src/ | none |
 | items.c/h | new | EASY TARGET / ONE HAND: the mark types converted as a play begins (Wai Wai Party's chart loader 0x4feac..0x50300) |
 | input.h, porttypes.h, formats_stage.h, item_ids.h | src/ | none |
-| input_sides.c/h | new | `input_derive_sides` copied from wwp3ds src/input.c unchanged; the autoplay (`ap_*`) with its frame counts as milliseconds |
+| input_sides.c/h | new | `input_derive_sides` copied from wwp3ds src/input.c unchanged; the autoplay (`ap_*`) with its frame counts as milliseconds, and (2026-10-03) no SCRATCH / BEAT input past the mark's end and a SCRATCH or HOLD let go before a both-hands mark inside it (`ap_cut`). **For wwp3ds too**: its autoplay loses the mark after a SCRATCH / BEAT the same way |
 | rules.c/h | new | a game's system.cfg read (JudgTimeOffset, GameTimeOffset, GreatMinTime, the windows, Scratch / BeatEnableTime, LeverChatteringTime ...; Wai Wai Party's *Key variants), the charts' timing lists evaluated (docs/timing.md) |
 | src_chart.c/h | new | the main lane's four timing lists after the BPM map in section 0 (`SrcChart.lists`); the native chart reader: a game's .dat / .dat.gz (+ _ext) -> the .wch image, the rules of wwp3ds tools/chart2wch.py (byte-identical on all 740 GC1EX charts, tools/test_native_reader.py) |
 | gamedir.c/h, media.c/h, gz.c/h, ufile.c/h | new | game folder detection (the arcade; Wai Wai Party's base / update / DLC romfs merged) and song lists, WAV / Nintendo Opus / DDS / BNTX decoding, gzip, UTF-8 file access |

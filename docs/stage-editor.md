@@ -23,7 +23,8 @@ exports it to UGCC-PC, Wai Wai Party and the arcade. Steps E2 to E6 of
   the music and hit tracks stay in the game folder (the project plays where
   that folder is). Needs the game's data open.
 
-The editor reopens the last project next time.
+The editor opens on this start page; the project you had open last is first on the
+list (*Continue*), the others by when they were last changed.
 
 **An imported song** is edited like any project. Its course is the game's own
 points and its camera the game's own keys, both edited point by point and key
@@ -83,14 +84,25 @@ the checks; the timeline is along the bottom.
 | Shift + Left / Right | move the selection by the grid |
 | Alt + Left / Right | the selected sustains longer / shorter |
 | Ctrl + C / X / V | copy, cut, paste at the cursor |
-| Left / Right, Ctrl, Page Up / Down, Home, End | move the cursor |
+| Left / Right, Ctrl, Page Up / Down, End | move the marker (the yellow line: where notes are placed, and where Play from marker starts) |
+| Home | the marker to the song's very start (while playing: play from there) |
+| click the waveform or the ruler | move the marker (while playing: play from there) |
 | [ and ] | a coarser / finer grid |
 | mouse wheel, Ctrl + wheel, + and − | scroll, zoom |
-| click the ruler | move the cursor (while playing: play from there) |
-| Space | play from the cursor / stop (Shift + Space: stop and go back) |
+| Space | play / pause (paused, a white PAUSED line marks where it goes on from) |
+| Shift + Space | play from the marker (the yellow line), always |
+| Esc (playing or paused) | stop, back to the marker |
+| I / O, L | mark the start / end of a part to loop at the cursor (or Shift + drag on the ruler); L turns the loop on and off |
+
+Paused, the previews show the song where it was paused; *Show: PAUSE / MARKER*
+on the preview switches them to the marker.
 
 A slide's arrow is the direction **on screen**: whatever the course and the
 camera do, the build solves it so the game shows it pointing that way.
+
+**Colour**: the selected notes (one or many) in a colour of their own -- a swatch, or
+any `#rrggbb` typed in -- or *Its type's* again. The timeline, the preview and
+the game show them in it.
 
 **Fake notes**: *FAKE* on a selected note (or on a selection) makes it a
 fake: shown faded with an F on the timeline, not judged, and drawn in the
@@ -108,11 +120,12 @@ AHEAD, BEHIND. The playtest shows it (the official charts' fly-ins too).
 **Hit track** (no note selected, below the chart's numbers): the arcade's
 `SHOT.wav` for this chart -- every note's sound in one track that plays with
 the music and is muted by a miss until the next hit. *None* (the player's own
-hit sounds play), *Made from it* (rendered from the chart at each build, with
-the skin's sounds or a sound pack's: *Sounds*), or *Your file...* (a WAV of
+hit sounds play), *Generate* (made from the chart at each build, with
+the skin's sounds or a sound pack's: *Sounds*), or *Use a file...* (a WAV of
 your own, copied into the project's `audio` folder). In UGCC it plays as the
 arcade's do, with the chosen tap set's (or UGCC's) ad-lib and free-tap sounds
 over it.
+The editor plays it with the music too, in place of the note ticks.
 
 **Recording**: RECORD (or Tab) plays the song from a bar before the cursor;
 play the notes with the game's controls and they land on the grid. A press
@@ -171,7 +184,9 @@ finer control (and Ctrl+Z turns them back).
   them on the right.
 - The **map** shows the course from above (click: the cursor to that point),
   the **profile** its height along the song, the square on the left the chart
-  through the camera at the cursor.
+  through the camera at the cursor. The mouse wheel zooms the map and the
+  profile and right-drag moves them; *Fit* shows the whole course again, and
+  the profile's *Timeline* shows the part of the song the timeline does.
 - On the timeline, the COURSE lane and the CAMERA lane: click a block to
   change it on the right (a segment: beats, turn, climb, speed, quick turns,
   insert, split at the cursor, delete; a shot: its kind, the blend, its own
@@ -263,6 +278,17 @@ The scenery, made of the game's own models (the stage names them; nothing is
 copied). The square on the left is the stage at the cursor, in 3D, through the
 chart's camera.
 
+- **Make the stage from the music** (with nothing selected; GENTLE, LIVELY or
+  WILD, *Again* for another one): a stage laid on the song's sections, as the
+  course and the camera are -- background colours dark and calm where the music
+  is quiet and brighter, pulsing on the beat, where it is loud, the fog, a
+  screen effect on the loud parts, particles, and scenery kits: rings and
+  arches the rider goes through (UGCC's hollow ring and frame), and pillars,
+  floaters and stars of a few small models of the game, sized to fit (UGCC's
+  own shapes without game data). It replaces only what it made before (its objects
+  are named *auto ...*); your own objects and an import's scene stay, and
+  Ctrl+Z takes it back.
+
 - **+ Object** opens the **library**: every model of the game data, filtered by
   name, turning in a preview with its size and counts. Pick one and it stands
   on the course at the cursor's beat.
@@ -282,6 +308,9 @@ chart's camera.
 - **Kits** place a pattern of the model you pick over the cursor's section:
   PILLARS either side on every other beat, RINGS round the course, a FLOOR
   under it, ARCHES over it, FLOATERS bobbing by, STARS scattered in the sky.
+  The model is sized to fit the kit, whatever its own size (a game's model or
+  your own; UGCC's shapes are made to fit already); its scale in the inspector
+  changes it from there.
 - The **object list** in the middle; the **inspector** on the right: where
   (a beat on the course and an offset right, up, ahead; repeated every so many
   beats to a beat; mirrored; or a place in the world, scattered), its size,

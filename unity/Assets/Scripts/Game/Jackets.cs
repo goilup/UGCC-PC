@@ -228,7 +228,8 @@ namespace Ugcc
 			if (t != null) {
 				if (UnityEngine.Event.current.type == EventType.Repaint) GUI.DrawTexture(r, t, ScaleMode.StretchToFill, false);
 			} else {
-				Ui.VGrad(r, Theme.JacketBack, Theme.JacketBack * 0.5f);
+				// (a GUI texture, so a list that scrolls moves it too: the UI's own shapes it does not)
+				if (UnityEngine.Event.current.type == EventType.Repaint) GUI.DrawTexture(r, Hud.White, ScaleMode.StretchToFill, true, 0, Theme.JacketBack, 0, 0);
 				Ui.Text(r, "?", r.height * 0.5f, Theme.A(Theme.PanelText, 0.35f), TextAnchor.MiddleCenter, true);
 			}
 		}

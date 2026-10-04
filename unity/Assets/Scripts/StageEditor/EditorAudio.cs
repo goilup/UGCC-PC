@@ -23,8 +23,12 @@ namespace Ugcc
 		public float[] Peaks = new float[0];
 		public const int PeakRate = 200;
 		public float MusicVolume = 0.8f, TickVolume = 0.7f;
+		/// <summary>The chart's hit track (the arcade's SHOT sound), played with the music from where it plays; null none.</summary>
+		public AudioClip Track;
+		public float TrackVolume = 0.7f;
 
 		readonly AudioSource music;
+		readonly AudioSource track;
 		readonly AudioSource[] pool = new AudioSource[24];
 		int next;
 		readonly AudioClip[] tickClips = new AudioClip[4];
@@ -35,6 +39,8 @@ namespace Ugcc
 		{
 			music = host.AddComponent<AudioSource>();
 			music.playOnAwake = false;
+			track = host.AddComponent<AudioSource>();
+			track.playOnAwake = false;
 			for (int i = 0; i < pool.Length; i++) {
 				pool[i] = host.AddComponent<AudioSource>();
 				pool[i].playOnAwake = false;
@@ -125,7 +131,14 @@ namespace Ugcc
 			Clock.LatencySeconds = latencySeconds;
 			music.volume = MusicVolume;
 			double from = Math.Max(0.0, seconds), lead = 0.06 + Math.Max(0.0, -seconds);
-			Clock.Resume(music, from, lead);
+			double start = Clock.Resume(music, from, lead, true);           // (from anywhere, earlier too: the clock goes back to it)
+			if (Track != null && from < Track.length) {
+				// the hit track from the same point, on the same sample of the mixer
+				track.clip = Track;
+				track.volume = TrackVolume;
+				track.timeSamples = Mathf.Clamp((int)(from * Track.frequency), 0, Math.Max(0, Track.samples - 1));
+				track.PlayScheduled(start);
+			}
 			// the clock counts from where the music starts; a negative start is the lead before it
 			playFrom = seconds;
 			scheduledTo = seconds;
@@ -136,6 +149,7 @@ namespace Ugcc
 		{
 			if (!Playing) return;
 			music.Stop();
+			track.Stop();
 			foreach (AudioSource a in pool) a.Stop();
 			Playing = false;
 		}
@@ -174,6 +188,7 @@ namespace Ugcc
 			if (Clip != null) UnityEngine.Object.Destroy(Clip);
 			foreach (AudioClip c in tickClips) if (c != null) UnityEngine.Object.Destroy(c);
 			UnityEngine.Object.Destroy(music);
+			UnityEngine.Object.Destroy(track);
 			foreach (AudioSource a in pool) UnityEngine.Object.Destroy(a);
 		}
 	}

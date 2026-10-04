@@ -16,7 +16,7 @@ from test_wwp_reader import load_dll, GameInfo, SLOTS  # noqa: E402
 
 class Song(C.Structure):
     _fields_ = [('id', C.c_int32), ('genre', C.c_int32), ('level', C.c_int32 * SLOTS), ('has_chart', C.c_int32 * SLOTS),
-                ('pv0', C.c_int32), ('pv1', C.c_int32), ('has_jacket', C.c_int32), ('dist', C.c_float), ('se_set', C.c_int32)]
+                ('pv0', C.c_int32), ('pv1', C.c_int32), ('has_jacket', C.c_int32), ('dist', C.c_float), ('se_set', C.c_int32), ('fx_skin', C.c_int32)]
 
 
 class StageInfo(C.Structure):

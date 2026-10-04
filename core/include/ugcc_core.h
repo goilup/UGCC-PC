@@ -489,7 +489,8 @@ UGCC_API void       ugcc_stage_info(const UgccStage* s, UgccStageInfo* out);
 UGCC_API int32_t    ugcc_stage_model_info(const UgccStage* s, int32_t model, UgccModelInfo* out);
 /* Copy a model's vertices (xyz) and index lists (any may be NULL); 1 if it has any. */
 UGCC_API int32_t    ugcc_stage_model_data(const UgccStage* s, int32_t model, float* verts, int32_t* tris, int32_t* lines, int32_t* edges);
-/* The objects to draw at t, in the game's order; returns the count (<= max). */
+/* The objects to draw at t, in the game's order; returns the count (<= max).  A time before 0 (a lead-in)
+ * shows the scene as it is at 0. */
 UGCC_API int32_t    ugcc_stage_eval(UgccStage* s, int32_t t_ms, UgccStageItem* out, int32_t max);
 UGCC_API void       ugcc_stage_env(const UgccStage* s, int32_t t_ms, UgccStageEnv* out);
 /* A model of the game by its name (model/<name>.tumo, the stage editor's library), or a .tumo by its path

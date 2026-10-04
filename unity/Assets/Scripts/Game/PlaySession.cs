@@ -144,6 +144,11 @@ namespace Ugcc
 				Clock.Begin(source, LeadSeconds);
 				Hits.Schedule(Clock.StartDsp, 0.0);
 			}
+			// the frame the play starts on is drawn before its first Update: at the lead's start, not at 0 (which
+			// showed the stage as it is at the song's start -- every object on -- for that one frame)
+			NowSeconds = Math.Max(0.0, fromSeconds) - LeadSeconds + VisualLeadMs / 1000.0;
+			NowMs = (int)Math.Floor(NowSeconds * 1000.0);
+			judgeNowMs = (int)Math.Floor((Math.Max(0.0, fromSeconds) - LeadSeconds) * 1000.0) + JudgeOffsetMs;
 			lastReal = Time.realtimeSinceStartup;
 			if (!autoplay) input.Enable();
 		}

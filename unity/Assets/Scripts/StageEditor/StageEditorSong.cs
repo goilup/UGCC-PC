@@ -267,7 +267,6 @@ namespace Ugcc
 			if (e.keyCode == KeyCode.T) { Tap(); e.Use(); }
 			else if (e.keyCode == KeyCode.LeftArrow) { cursorBeat = Math.Floor(cursorBeat - 1e-6) - (e.control ? 3 : 0); e.Use(); }
 			else if (e.keyCode == KeyCode.RightArrow) { cursorBeat = Math.Floor(cursorBeat + 1e-6) + (e.control ? 4 : 1); e.Use(); }
-			else if (e.keyCode == KeyCode.Home) { cursorBeat = Math.Ceiling(p.BeatAt(0)); e.Use(); }
 		}
 	}
 }

@@ -38,7 +38,7 @@ namespace Ugcc
 		string ChartLegend()
 		{
 			return recording ? "RECORDING: play the notes with your game controls. Esc stops." :
-			       "1-9, 0: note type    V: select    QWE AD ZXC: arrow    Enter: place    Del: delete    [ ]: grid    Space: play    Tab: record    F5: playtest    Ctrl+wheel: zoom";
+			       "Click the waveform: move the marker    Space: play / pause    Shift+Space: play from the marker    Esc: stop    1-9, 0: note type    V: select    QWE AD ZXC: arrow    Tab: record";
 		}
 
 		// ---- the tab ---------------------------------------------------------------------------------
@@ -72,7 +72,7 @@ namespace Ugcc
 			Preview(pv);
 			Inspector(side);
 			double from = viewStart;
-			Timeline(tl, from, viewBeats, true);
+			Timeline(Transport(tl), from, viewBeats, true);
 		}
 
 		void Toolbar(Rect r)
@@ -161,7 +161,7 @@ namespace Ugcc
 
 		void GlyphShape(EdNote n, Vector2 c, float s)
 		{
-			Color col = TypeColor(n.Type, n.Adlib);
+			Color col = NoteColor(n);
 			if (n.Adlib) {
 				Ui.Ring(c, s * 0.8f, 2f * u, Theme.A(col, 0.75f), 20);
 				Ui.Text(new Rect(c.x - s, c.y - s, 2 * s, 2 * s), "A", s * 0.9f, Theme.A(col, 0.9f), TextAnchor.MiddleCenter, true);
@@ -194,7 +194,7 @@ namespace Ugcc
 
 		// ---- the timeline --------------------------------------------------------------------------------
 
-		enum Drag { None, Place, Move, Length, Box, Pan, Seek }
+		enum Drag { None, Place, Move, Length, Box, Pan, Seek, Loop }
 		Drag drag;
 		Vector2 dragFrom;
 		double dragBeat0;
@@ -263,6 +263,8 @@ namespace Ugcc
 				if (isBar && pxPerBeat * 4 > 40 * u && x + 34 * u < r.xMax)
 					Ui.Text(new Rect(x + 4 * u, r.y, 80 * u, rulerH), (Math.Round(b) / 4 + 1).ToString("0"), 15 * u, Theme.A(Color.white, 0.8f), TextAnchor.MiddleLeft, true);
 			}
+			DrawLoop(r, rulerH);
+
 			// tempo changes
 			for (int i = 1; i < p.TempoBeat.Count; i++) {
 				float x = BeatX(p.TempoBeat[i]);
@@ -273,15 +275,20 @@ namespace Ugcc
 
 			if (edit && Notes != null) DrawNotes(r);
 
-			// the cursor and the playhead
-			float cx = BeatX(cursorBeat);
+			// the marker (yellow: where Play from marker starts), and the playhead -- or, paused, where Space goes on
+			// from (white) -- each named by a tag under the ruler
+			float cx = BeatX(cursorBeat), tagY = r.y + rulerH + 2 * u;
 			if (cx >= r.x && cx <= r.xMax) {
 				Ui.Fill(new Rect(cx - 1.5f * u, r.y, 3 * u, r.height), Theme.A(Theme.Accent, 0.95f));
 				Ui.Triangle(new Vector2(cx - 8 * u, r.y), new Vector2(cx + 8 * u, r.y), new Vector2(cx, r.y + 12 * u), Theme.Accent);
+				LineTag(new Rect(cx + 3 * u, tagY, 74 * u, 17 * u), "MARKER", Theme.Accent, r);
 			}
-			if (audio.Playing) {
-				float px = BeatX(playBeat);
-				if (px >= r.x && px <= r.xMax) Ui.Fill(new Rect(px - 1f, r.y, 2f, r.height), recording ? Theme.Error : Color.white);
+			if (audio.Playing || Paused) {
+				float px = BeatX(audio.Playing ? playBeat : playPos);
+				if (px >= r.x && px <= r.xMax) {
+					Ui.Fill(new Rect(px - 1f, r.y, 2f, r.height), recording ? Theme.Error : Color.white);
+					if (!audio.Playing) LineTag(new Rect(px + 3 * u, tagY + 20 * u, 74 * u, 17 * u), "PAUSED", Color.white, r);
+				}
 			}
 			if (drag == Drag.Box) {
 				Rect box = BoxRect(Ev.current.mousePosition);
@@ -300,7 +307,7 @@ namespace Ugcc
 			foreach (EdNote n in notes) {
 				if (!n.Sustained || n.EndBeat < tlFrom || n.Beat > tlFrom + tlBeats) continue;
 				float a = Mathf.Max(r.x, BeatX(n.Beat)), b = Mathf.Min(r.xMax, BeatX(n.EndBeat));
-				Color col = TypeColor(n.Type, n.Adlib);
+				Color col = NoteColor(n);
 				float bh = n.Type == EdType.DualHold ? s * 1.1f : s * 0.7f;
 				Ui.Fill(new Rect(a, y - bh * 0.5f, b - a, bh), Theme.A(col, 0.55f));
 				if (n.Type == EdType.DualHold) Ui.Fill(new Rect(a, y - 1f, b - a, 2f), Theme.A(Color.black, 0.5f));
@@ -358,7 +365,17 @@ namespace Ugcc
 				dragFrom = m;
 				dragChanged = false;
 				if (e.button == 2) { drag = Drag.Pan; dragBeat0 = viewStart; e.Use(); return; }
-				if (ruler.Contains(m) || !edit) {
+				if (ruler.Contains(m) && e.shift && e.button == 0) {
+					// Shift+drag on the ruler: the part to loop
+					drag = Drag.Loop;
+					loopAnchor = SnapBeat(XBeat(m.x));
+					loopFrom = loopTo = loopAnchor;
+					e.Use();
+					return;
+				}
+				// the ruler, and anywhere off the notes' lane (the waveform): the cursor there (Space plays from it)
+				bool onLane = Mathf.Abs(m.y - LaneY) <= Mathf.Max(2.5f * GlyphS, 26 * u);
+				if (ruler.Contains(m) || !edit || !onLane) {
 					drag = Drag.Seek;
 					Seek(SnapBeat(XBeat(m.x)));
 					e.Use();
@@ -414,6 +431,12 @@ namespace Ugcc
 				case Drag.Seek:
 					Seek(SnapBeat(XBeat(m.x)));
 					break;
+				case Drag.Loop: {
+					double b = SnapBeat(XBeat(m.x));
+					loopFrom = Math.Min(loopAnchor, b);
+					loopTo = Math.Max(loopAnchor, b);
+					break;
+				}
 				case Drag.Place:
 				case Drag.Length: {
 					double len = Math.Max(1.0 / Snap, SnapBeat(XBeat(m.x)) - dragNote.Beat);
@@ -440,13 +463,26 @@ namespace Ugcc
 				if (drag == Drag.None) return;
 				if (drag == Drag.Box) {
 					Rect box = BoxRect(m);
-					foreach (EdNote n2 in Notes) if (box.Contains(new Vector2(BeatX(n2.Beat), LaneY))) sel.Add(n2);
+					if (box.width < 4 * u && box.height < 4 * u) Seek(SnapBeat(XBeat(m.x)));   // a click, not a drag: the cursor there
+					else foreach (EdNote n2 in Notes) if (box.Contains(new Vector2(BeatX(n2.Beat), LaneY))) sel.Add(n2);
 				}
 				if (drag == Drag.Move && dragChanged) { MergeSameBeat(); StageProject.SortNotes(Notes); }
+				if (drag == Drag.Loop) {
+					if (HasLoop) { loopOn = true; Say("The loop is " + BarBeat(loopFrom) + " to " + BarBeat(loopTo) + ". L turns it off."); }
+					else loopFrom = loopTo = double.NaN;
+				}
 				drag = Drag.None;
 				e.Use();
 				return;
 			}
+		}
+
+		/// <summary>A line's name in a small tag beside it (kept inside the timeline: to the line's left near the right edge).</summary>
+		void LineTag(Rect t, string s, Color c, Rect r)
+		{
+			if (t.xMax > r.xMax - 2 * u) t.x -= t.width + 6 * u;
+			Ui.Fill(t, Theme.A(c, 0.92f));
+			Ui.Fit(t, s, 11 * u, new Color(0.08f, 0.06f, 0.18f), TextAnchor.MiddleCenter, true);
 		}
 
 		/// <summary>After a move: a note landing on another's beat replaces it (one note per time).</summary>
@@ -474,8 +510,10 @@ namespace Ugcc
 
 		void FollowPlayhead()
 		{
-			if ((page != Page.Chart && page != Page.Course) || drag != Drag.None) return;
-			if (playBeat > viewStart + viewBeats * 0.75 || playBeat < viewStart) viewStart = playBeat - viewBeats * 0.25;
+			if ((page != Page.Chart && page != Page.Course && page != Page.Stage) || drag != Drag.None) return;
+			// a page at a time: the playhead crosses the view, which turns over as it nears the right edge -- nothing
+			// moves as play starts, so the cursor stays where it was put
+			if (playBeat > viewStart + viewBeats * 0.95 || playBeat < viewStart - 0.5) viewStart = playBeat - viewBeats * 0.05;
 		}
 
 		void ShowCursor()
@@ -531,7 +569,6 @@ namespace Ugcc
 			}
 			case KeyCode.PageUp: cursorBeat -= 16; ShowCursor(); e.Use(); return;
 			case KeyCode.PageDown: cursorBeat += 16; ShowCursor(); e.Use(); return;
-			case KeyCode.Home: cursorBeat = Math.Ceiling(p.BeatAt(0)); ShowCursor(); e.Use(); return;
 			case KeyCode.End: cursorBeat = Notes.Count > 0 ? Notes[Notes.Count - 1].Beat : 0; ShowCursor(); e.Use(); return;
 			case KeyCode.Return:
 			case KeyCode.KeypadEnter:
@@ -693,7 +730,7 @@ namespace Ugcc
 			List<EdNote> one = new List<EdNote>(sel);
 			if (one.Count == 1) {
 				EdNote n = one[0];
-				Ui.Text(new Rect(x, y, w, 34 * u), n.Label, 26 * u, TypeColor(n.Type, n.Adlib), TextAnchor.MiddleLeft, true, 1.5f * u, Theme.TextShadow);
+				Ui.Text(new Rect(x, y, w, 34 * u), n.Label, 26 * u, NoteColor(n), TextAnchor.MiddleLeft, true, 1.5f * u, Theme.TextShadow);
 				Ui.Fit(new Rect(x + w * 0.45f, y, w * 0.55f, 34 * u), string.Format("bar {0}  beat {1}   {2:0.000} s", Math.Floor(n.Beat / 4) + 1, StageProject.Fmt(Mod(n.Beat, 4) + 1), p.MsAt(n.Beat) / 1000.0), 18 * u, Theme.PanelLabel, TextAnchor.MiddleRight);
 				y += 46 * u;
 				double v;
@@ -723,6 +760,7 @@ namespace Ugcc
 				if (Button(new Rect(x + 360 * u, y, 170 * u, 38 * u), "FAKE", n.Fake)) { Changing(); n.Fake = !n.Fake; Changed(); }
 				if (Button(new Rect(x + w - 150 * u, y, 150 * u, 38 * u), "Delete")) { Changing(); Notes.Remove(n); sel.Clear(); Changed(); return; }
 				y += 52 * u;
+				y = NoteColorRow(x, y, w, one);
 				if (n.FlyIn != null && !EdType.IsSlide(n.Type)) y = FlyInPanel(n, x, y, w, rh);
 				if (EdType.IsSlide(n.Type)) {
 					float wr = Mathf.Min(70 * u, (r.yMax - y - 200 * u) / 2.4f);
@@ -731,7 +769,7 @@ namespace Ugcc
 						if (n.Dual) Wheel(new Vector2(x + wr * 4f, y + wr * 1.3f), wr, n.Dir2, true);
 						Ui.Para(new Rect(x + wr * (n.Dual ? 5.6f : 3f), y, w - wr * (n.Dual ? 5.6f : 3f), wr * 2.6f),
 						       "The arrow points this way on screen, whatever the camera does. Set it with QWE / AD / ZXC (hold Shift for the second arrow).", 17 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
-						y += wr * 2.6f + 10 * u;
+						y += Mathf.Max(wr * 2.6f, wr * 2.3f + 34 * u) + 10 * u;   // (the wheels' captions under them)
 					}
 				}
 			} else if (one.Count > 1) {
@@ -742,6 +780,7 @@ namespace Ugcc
 				if (Button(new Rect(x + 320 * u, y, 150 * u, 40 * u), "AD-LIB")) { Changing(); bool all = one.TrueForAll(q => q.Adlib); foreach (EdNote n in sel) n.Adlib = !all; Changed(); }
 				if (Button(new Rect(x + 480 * u, y, 150 * u, 40 * u), "FAKE")) { Changing(); bool all = one.TrueForAll(q => q.Fake); foreach (EdNote n in sel) n.Fake = !all; Changed(); }
 				y += 52 * u;
+				y = NoteColorRow(x, y, w, one);
 				Ui.Fit(new Rect(x, y, w, 30 * u), "Shift+← / → moves them one grid step. Alt+← / → changes hold lengths. Ctrl+C copies.", 17 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
 				y += 40 * u;
 			} else {
@@ -753,10 +792,58 @@ namespace Ugcc
 				y += 36 * u;
 				y = ShotPanel(x, y, w);
 				y += HelpBlock(x, y, w);
-				Ui.Para(new Rect(x, y, w, 60 * u), "Pick a note type above, then click the timeline or press Enter to place one at the cursor. RECORD plays the song while you play the notes in.", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
+				Ui.Para(new Rect(x, y, w, 60 * u), "Pick a note type above, then click the row of notes on the timeline, or press Enter to place one at the marker. RECORD plays the song while you play the notes in.", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
 				y += 64 * u;
 			}
 			Checks(new Rect(r.x + 12 * u, y + 6 * u, r.width - 24 * u, r.yMax - y - 18 * u));
+		}
+
+		/// <summary>A note's colour as drawn: its own (project "color"), else its type's.</summary>
+		static Color NoteColor(EdNote n)
+		{
+			uint c;
+			if (n.Color != null && pj_color(n.Color, out c)) return new Color(((c >> 24) & 255) / 255f, ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, 1f);
+			return TypeColor(n.Type, n.Adlib);
+		}
+
+		static readonly string[] NotePalette = { "#ffffff", "#ff4040", "#ff9a20", "#ffe040", "#50ff60", "#30f0ff", "#4080ff", "#a050ff", "#ff50d0", "#303040" };
+
+		/// <summary>The colour of the selected notes: its type's (none of their own), a swatch, or any "#rrggbb"; returns
+		/// the y under it.</summary>
+		float NoteColorRow(float x, float y, float w, List<EdNote> notes)
+		{
+			float h = 34 * u, gap = 6 * u, lw = 90 * u;
+			Label(new Rect(x, y, lw, h), "Colour", true);
+			bool none = notes.TrueForAll(q => string.IsNullOrEmpty(q.Color));
+			float bx = x + lw;
+			if (Button(new Rect(bx, y, 150 * u, h), "Its type's", none)) SetNoteColor(notes, null);
+			bx += 150 * u + gap;
+			string cur = notes.Count > 0 ? notes[0].Color : null;
+			bool same = notes.TrueForAll(q => q.Color == cur);
+			float sw = Mathf.Min(h, (w - lw - 150 * u - 120 * u - 3 * gap) / NotePalette.Length - 4 * u);
+			foreach (string hex in NotePalette) {
+				Rect s = new Rect(bx, y + (h - sw) * 0.5f, sw, sw);
+				uint c;
+				pj_color(hex, out c);
+				Ui.Fill(s, new Color(((c >> 24) & 255) / 255f, ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, 1f));
+				bool on = same && string.Equals(cur, hex, StringComparison.OrdinalIgnoreCase);
+				Ui.Frame(s, on ? Color.white : Theme.PanelFrame, (on ? 3f : 1f) * u);
+				if (GUI.Button(s, GUIContent.none, GUIStyle.none)) SetNoteColor(notes, hex);
+				bx += sw + 4 * u;
+			}
+			// any colour: "#rrggbb" (or "#rrggbbaa")
+			string typed = HexField(new Rect(Mathf.Min(bx + gap, x + w - 120 * u), y, 120 * u, h), same && cur != null ? cur : "", "ncol");
+			if (typed != null) SetNoteColor(notes, typed);
+			return y + h + 10 * u;
+		}
+
+		void SetNoteColor(List<EdNote> notes, string hex)
+		{
+			if (notes.TrueForAll(q => q.Color == hex)) return;
+			Changing();
+			foreach (EdNote q in notes) q.Color = hex;
+			Changed();
+			Say(hex == null ? "The type's own colour again." : notes.Count == 1 ? "The note is " + hex + " now (in the game too)." : notes.Count + " notes are " + hex + " now (in the game too).");
 		}
 
 		void Wheel(Vector2 c, float rad, float dir, bool second)
@@ -771,7 +858,7 @@ namespace Ugcc
 				if (GUI.Button(b, GUIContent.none, GUIStyle.none)) SetDirection(deg, second);
 			}
 			Arrow(c, dir, rad * 0.7f, second ? Theme.A(Color.white, 0.8f) : Color.white, 3f * u);
-			Ui.Text(new Rect(c.x - rad, c.y + rad + 12 * u, 2 * rad, 20 * u), second ? "second arrow" : DirName(dir), 15 * u, Theme.PanelLabel, TextAnchor.MiddleCenter);
+			Ui.Fit(new Rect(c.x - 1.3f * rad, c.y + rad + 12 * u, 2.6f * rad, 20 * u), second ? "second arrow" : DirName(dir), 15 * u, Theme.PanelLabel, TextAnchor.MiddleCenter);   // (as wide as the space between the wheels)
 		}
 
 		Vector2 checksScroll;
@@ -779,20 +866,43 @@ namespace Ugcc
 		void Checks(Rect r)
 		{
 			if (r.height < 60 * u) return;
-			Ui.Text(new Rect(r.x + 8 * u, r.y, r.width, 30 * u), "Checks", 21 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
-			float y = r.y + 34 * u;
-			if (report == null) { Ui.Fit(new Rect(r.x + 8 * u, y, r.width, 28 * u), "Building...", 17 * u, Theme.PanelLabel, TextAnchor.MiddleLeft); return; }
+			if (report == null) {
+				Ui.Text(new Rect(r.x + 8 * u, r.y, r.width, 30 * u), "Checks", 21 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
+				Ui.Fit(new Rect(r.x + 8 * u, r.y + 34 * u, r.width, 28 * u), "Building...", 17 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+				return;
+			}
+			// this chart's checks and the song's, each wrapped to its whole text, in a list that scrolls
 			string file = "charts/" + StageProject.DiffFiles[diff] + ".json";
-			int shown = 0;
+			List<BuildIssue> list = new List<BuildIssue>();
 			foreach (BuildIssue x in report.Issues) {
 				if (x.File.StartsWith("charts/") && x.File != file) continue;
 				if (x.Severity == 0 && x.Text.StartsWith("no AD-LIB") && Notes.TrueForAll(q => q.Adlib)) continue;
-				if (y > r.yMax - 28 * u) { Ui.Fit(new Rect(r.x + 8 * u, y, r.width, 26 * u), "...", 16 * u, Theme.PanelLabel, TextAnchor.MiddleLeft); break; }
-				Rect row = new Rect(r.x, y, r.width, 28 * u);
-				Color c = x.Severity == 2 ? Theme.Error : x.Severity == 1 ? Theme.Accent : Theme.PanelLabel;
-				Ui.Disc(new Vector2(row.x + 12 * u, row.center.y), 5 * u, c, 12);
+				list.Add(x);
+			}
+			Ui.Text(new Rect(r.x + 8 * u, r.y, r.width, 30 * u), list.Count > 0 ? "Checks (" + list.Count + ")" : "Checks", 21 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
+			float top = r.y + 34 * u;
+			if (list.Count == 0) { Ui.Fit(new Rect(r.x + 8 * u, top, r.width, 28 * u), "No problems found.", 17 * u, Theme.PanelLabel, TextAnchor.MiddleLeft); return; }
+			Rect view = new Rect(r.x, top, r.width, r.yMax - top);
+			float tw = view.width - 20 * u - 30 * u, ts = 16 * u, gap = 4 * u;
+			string[] texts = new string[list.Count];
+			float[] hs = new float[list.Count];
+			float total = 0;
+			for (int i = 0; i < list.Count; i++) {
+				BuildIssue x = list[i];
 				string where = x.HasBeat ? "beat " + StageProject.Fmt(x.Beat) + ": " : x.File.StartsWith("charts/") ? "" : x.File.Length > 0 ? x.File + ": " : "";
-				Ui.Fit(new Rect(row.x + 26 * u, row.y, row.width - 30 * u, row.height), where + x.Text, 16 * u, row.Contains(Ev.current.mousePosition) && x.HasBeat ? Color.white : Theme.PanelText, TextAnchor.MiddleLeft);
+				texts[i] = where + x.Text;
+				hs[i] = Mathf.Max(28 * u, Ui.ParaHeight(texts[i], ts, tw) + 6 * u);
+				total += hs[i] + gap;
+			}
+			checksScroll = GUI.BeginScrollView(view, checksScroll, new Rect(0, 0, view.width - 20 * u, total), GUIStyle.none, GUI.skin.verticalScrollbar);
+			float y = 0;
+			for (int i = 0; i < list.Count; i++) {
+				BuildIssue x = list[i];
+				Rect row = new Rect(0, y, view.width - 20 * u, hs[i]);
+				Color c = x.Severity == 2 ? Theme.Error : x.Severity == 1 ? Theme.Accent : Theme.PanelLabel;
+				if (Ev.current.type == EventType.Repaint)                       // (a GUI texture: the scroll view moves it, as it does not the UI's own shapes)
+					GUI.DrawTexture(new Rect(row.x + 7 * u, row.y + 9 * u, 10 * u, 10 * u), Hud.White, ScaleMode.StretchToFill, true, 0, c, 0, 5 * u);
+				Ui.Para(new Rect(row.x + 26 * u, row.y + 3 * u, tw, hs[i]), texts[i], ts, row.Contains(Ev.current.mousePosition) && x.HasBeat ? Color.white : Theme.PanelText);
 				if (x.HasBeat && GUI.Button(row, GUIContent.none, GUIStyle.none)) {
 					cursorBeat = x.Beat;
 					ShowCursor();
@@ -800,10 +910,9 @@ namespace Ugcc
 					EdNote n = Notes.Find(q => Math.Abs(q.Beat - x.Beat) < 1e-3);
 					if (n != null) sel.Add(n);
 				}
-				y += 30 * u;
-				shown++;
+				y += hs[i] + gap;
 			}
-			if (shown == 0) Ui.Fit(new Rect(r.x + 8 * u, y, r.width, 28 * u), "No problems found.", 17 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+			GUI.EndScrollView();
 		}
 
 		// ---- the preview ---------------------------------------------------------------------------------
@@ -868,7 +977,7 @@ namespace Ugcc
 			}
 			if (!Draw3D(r)) Ui.VGrad(r, new Color(0.02f, 0.03f, 0.08f), new Color(0.06f, 0.08f, 0.18f));
 			Ui.Frame(r, Theme.PanelFrame, 1.5f * u);
-			double beat = audio.Playing ? playBeat : cursorBeat, ms = p.MsAt(beat);
+			double beat = ShownBeat, ms = p.MsAt(beat);
 			if (pvChart == null || pvRail.Length < 2) {
 				Ui.Fit(new Rect(r.x + 20 * u, r.y, r.width - 40 * u, r.height), buildError.Length > 0 ? buildError : report != null && report.Errors > 0 ? "This chart has errors. See Checks." : "Building...",
 				       20 * u, Theme.PanelLabel, TextAnchor.MiddleCenter);
@@ -909,7 +1018,7 @@ namespace Ugcc
 				double a = Math.Max(p.MsAt(n.Beat), ms - behind), b = Math.Min(p.MsAt(n.EndBeat), ms + ahead);
 				Vector2 q0 = Vector2.zero;
 				bool h0 = false;
-				Color col = Theme.A(TypeColor(n.Type, n.Adlib), 0.75f);
+				Color col = Theme.A(NoteColor(n), 0.75f);
 				for (double t = a; t <= b + 1e-6; t += Math.Max(10.0, (b - a) / 24)) {
 					Vector2 q;
 					bool ok = Project(RailAt(t), out q);
@@ -936,6 +1045,13 @@ namespace Ugcc
 			string view = page != Page.Course ? "1:1 view" : director ? "Director's view" : compareOn && official != null ? "The game's own camera" : pvTall ? "9:16 view" : "1:1 view";
 			Ui.Fit(new Rect(r.x + 10 * u, r.y + 6 * u, r.width - 20 * u, 24 * u),
 			       string.Format("{0}   bar {1}, beat {2}", view, Math.Floor(beat / 4) + 1, (Mod(beat, 4) + 1).ToString("0.00")), 16 * u, Theme.A(Color.white, 0.7f), TextAnchor.MiddleLeft);
+			// paused: show the pause (where Space goes on from) or the marker
+			if (Paused) {
+				float bw = 96 * u, bh = 26 * u, ty = r.y + (page == Page.Course && director ? 74 : 32) * u;
+				Ui.Fit(new Rect(r.xMax - 2 * bw - 70 * u, ty, 60 * u, bh), "Show:", 14 * u, Theme.A(Color.white, 0.8f), TextAnchor.MiddleRight);
+				if (Button(new Rect(r.xMax - 2 * bw - 8 * u, ty, bw, bh), "PAUSE", !pvAtMarker)) pvAtMarker = false;
+				if (Button(new Rect(r.xMax - bw - 4 * u, ty, bw, bh), "MARKER", pvAtMarker)) pvAtMarker = true;
+			}
 		}
 
 		// ---- recording ---------------------------------------------------------------------------------

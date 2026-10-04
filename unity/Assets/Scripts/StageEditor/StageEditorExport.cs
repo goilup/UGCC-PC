@@ -389,14 +389,24 @@ namespace Ugcc
 			int files = ugcc ? 0 : exReport.Files.Count;
 			float rh = 26 * u;
 			Rect view = new Rect(r.x + 8 * u, y, r.width - 16 * u, r.yMax - y - 12 * u);
-			float contentH = (issues.Count + files + 2) * rh;
-			exReportScroll = GUI.BeginScrollView(view, exReportScroll, new Rect(0, 0, view.width - 20 * u, contentH), GUIStyle.none, GUI.skin.verticalScrollbar);
 			float ly = 0, lx = 12 * u, lw = view.width - 40 * u;
-			foreach (BuildIssue x0 in issues) {
+			// each check wrapped to its whole text
+			string[] lines = new string[issues.Count];
+			float[] lh = new float[issues.Count];
+			float contentH = (files + 2) * rh;
+			for (int i = 0; i < issues.Count; i++) {
+				BuildIssue x0 = issues[i];
 				string sev = x0.Severity == 2 ? "ERROR  " : x0.Severity == 1 ? "warning  " : "";
 				string where = x0.HasBeat ? "beat " + StageProject.Fmt(x0.Beat) + ": " : "";
-				Ui.Fit(new Rect(lx, ly, lw, rh), sev + where + x0.Text, 15 * u, x0.Severity == 2 ? Theme.Error : x0.Severity == 1 ? Theme.Accent : Theme.PanelLabel, TextAnchor.MiddleLeft);
-				ly += rh;
+				lines[i] = sev + where + x0.Text;
+				lh[i] = Mathf.Max(rh, Ui.ParaHeight(lines[i], 15 * u, lw) + 4 * u);
+				contentH += lh[i];
+			}
+			exReportScroll = GUI.BeginScrollView(view, exReportScroll, new Rect(0, 0, view.width - 20 * u, contentH), GUIStyle.none, GUI.skin.verticalScrollbar);
+			for (int i = 0; i < issues.Count; i++) {
+				BuildIssue x0 = issues[i];
+				Ui.Para(new Rect(lx, ly + 2 * u, lw, lh[i]), lines[i], 15 * u, x0.Severity == 2 ? Theme.Error : x0.Severity == 1 ? Theme.Accent : Theme.PanelLabel);
+				ly += lh[i];
 			}
 			if (files > 0) {
 				ly += rh * 0.5f;

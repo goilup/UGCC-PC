@@ -1192,6 +1192,10 @@ int32_t ugcc_stage_eval(UgccStage* s, int32_t t_ms, UgccStageItem* out, int32_t 
 	u32 n, i;
 	float pulse;
 	if (!s || !out || max <= 0) return 0;
+	/* before the song (the play's lead-in, a cursor before the music): the scene as it is at its start -- the
+	 * visibility keys begin at 0, and before them every object reads as shown, which flashed the whole
+	 * scene up through the lead-in (the games never draw a time before 0) */
+	if (t_ms < 0) t_ms = 0;
 	pulse = stage_pulse(&s->c->chart, t_ms);
 	n = stage_eval(&s->sc, t_ms, pulse, s->items, (u32)max < s->cap ? (u32)max : s->cap);
 	for (i = 0; i < n; i++) {

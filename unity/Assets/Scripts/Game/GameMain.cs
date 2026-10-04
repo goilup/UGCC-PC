@@ -1338,11 +1338,15 @@ namespace Ugcc
 					if (StateTime >= 0.6f && !atShot.Contains("groove")) { atShot.Add("groove"); Shot("02_groove.png"); }
 				} else if (state == State.HowTo) {
 					if (StateTime >= 1.5f && !atShot.Contains("howto")) { atShot.Add("howto"); Shot("03_howto.png"); }
-					if (StateTime >= 2.0f) BeginPlay();
+					if (StateTime >= 2.0f) {
+						BeginPlay();
+						if (state == State.Play) Shot("04_first_frame.png");          // the play's first frame, drawn before its first Update
+					}
 				} else if (state == State.Play && play != null) {
 					Log(string.Format("play {0} ({1}) {2}: {3} notes, end {4} ms; hit sounds: {5}", lastSong.Title, lastSong.Short, ChartName(lastSlot),
 						play.Notes.Length, play.Chart.Info.EndMs, play.Hits.Label));
 					Log(stage != null ? string.Format("stage: {0} objects, {1} of {2} model slots read", stage.Info.ObjectCount, stage.Info.ModelsLoaded, stage.Info.ModelCount) : "stage: " + stageNote);
+					if (stageR != null) Log("stage objects drawn on the play's first frame (before the song): " + stageR.Drawn);
 					if (atSynth && play.Hits.TrackClip != null) SaveWav(play.Hits.TrackClip, Path.Combine(atShots, "synth_track.wav"));
 					if (stageR != null) Log(string.Format("stage effects: {0} spawner records, {1} particles planned", stage.Spawners().Length, stageR.ParticlesPlanned));
 					Log("items: " + PlayItems.Name(play.Mods.Slot) + (play.Mods.Toggles != 0 ? " + toggles 0x" + play.Mods.Toggles.ToString("x") : "") +

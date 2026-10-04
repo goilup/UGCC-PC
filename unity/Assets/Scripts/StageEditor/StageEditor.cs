@@ -95,11 +95,14 @@ namespace Ugcc
 
 		// ---- opening and closing --------------------------------------------------------------
 
-		/// <summary>Into the editor: the last project if there is one, else the start page.</summary>
+		/// <summary>Into the editor: the start page (a project left open is saved and closed; the last one is first
+		/// on the list, to continue it).</summary>
 		public void Enter()
 		{
-			if (p == null && !string.IsNullOrEmpty(st.editorProject) && File.Exists(Path.Combine(st.editorProject, "project.json"))) OpenProject(st.editorProject);
-			else if (p == null) { page = Page.Start; ScanProjects(); }
+			if (p != null) { if (dirty && Persist) Save(); CloseProject(); }
+			page = Page.Start;
+			impOpen = false;
+			ScanProjects();
 		}
 
 		public void OpenProject(string folder)
@@ -150,6 +153,9 @@ namespace Ugcc
 			pvKeys = new CameraKey[0];
 			liveRail = null;
 			FreeOfficial();
+			FreeTrack();
+			loopFrom = loopTo = double.NaN;
+			loopOn = false;
 			compareOn = false;
 			selKey = selPoint = -1;
 			fly = Fly.None;
@@ -366,6 +372,7 @@ namespace Ugcc
 				pvRail = pvChart.Rail();
 				float scale;
 				pvKeys = pvChart.CameraKeys(out scale);
+				PrepareTrack();                                  // (a made hit track ready before Space is pressed)
 				pvDiff = diff;
 			} catch (Exception e) {
 				buildError = e.Message;
@@ -437,8 +444,9 @@ namespace Ugcc
 				playBeat = p.BeatAt(t * 1000.0);
 				if (recording) RecordFrame();
 				audio.Schedule(Ticks);
-				if (audio.Clip != null && t > audio.Length + 0.5) StopPlayback(false);
+				if (audio.Clip != null && t > audio.Length + 0.5) StopPlayback(true);
 				FollowPlayhead();
+				LoopUpdate();
 			}
 			if (page == Page.Course) CourseUpdate();
 		}
@@ -454,7 +462,7 @@ namespace Ugcc
 				for (double b = b0; b <= b1; b++)
 					list.Add(new KeyValuePair<double, EditorAudio.Tick>(p.MsAt(b) / 1000.0, Mod(b, 4) == 0 ? EditorAudio.Tick.Bar : EditorAudio.Tick.Beat));
 			List<EdNote> notes = page == Page.Chart ? p.Charts[diff] : null;
-			if (st.editorTicks && notes != null && !recording) {
+			if (st.editorTicks && notes != null && !recording && audio.Track == null) {     // (a hit track plays the notes itself)
 				double fb = p.BeatAt(from * 1000.0);
 				foreach (EdNote n in notes) {
 					if (n.Beat >= fb - 1e-9 && n.Beat <= b1 && !n.Adlib && !n.Fake) list.Add(new KeyValuePair<double, EditorAudio.Tick>(p.MsAt(n.Beat) / 1000.0, EditorAudio.Tick.Note));
@@ -473,6 +481,8 @@ namespace Ugcc
 			if (p == null || audio.Clip == null) { Say("There's no music yet. Choose it on the SONG tab.", true); return; }
 			audio.MusicVolume = st.musicVolume;
 			audio.TickVolume = Mathf.Clamp01(st.hitVolume);
+			audio.Track = PlaybackTrack();                         // the chart's hit track, as the game plays it
+			audio.TrackVolume = Mathf.Clamp01(st.hitVolume);
 			playStartBeat = fromBeat;
 			audio.Play(p.MsAt(fromBeat) / 1000.0, Latency);
 			playBeat = fromBeat;
@@ -480,13 +490,16 @@ namespace Ugcc
 
 		double playStartBeat;
 
+		/// <summary>Playback stopped: paused where it got to (Space goes on from there), or (`back`) back to the marker. The
+		/// marker (the yellow line) stays where it was put either way.</summary>
 		void StopPlayback(bool back)
 		{
 			if (!audio.Playing) return;
 			double at = playBeat;
 			audio.Stop();
 			if (recording) StopRecording();
-			cursorBeat = back ? playStartBeat : at;
+			if (back) playPos = double.NaN;
+			else { playPos = at; pausedMarker = cursorBeat; }
 		}
 
 		// ---- drawing -------------------------------------------------------------------------------
@@ -496,6 +509,9 @@ namespace Ugcc
 		public void Draw()
 		{
 			u = Ui.Unit;
+			// a click anywhere lets go of a text field (it takes its focus back if the click is on it): Space and the other
+			// keys work again after a field was used
+			if (Ev.current.type == EventType.MouseDown) GUIUtility.keyboardControl = 0;
 			W = Screen.width;
 			H = Screen.height;
 			Ui.Page(Time.realtimeSinceStartup);
@@ -556,9 +572,9 @@ namespace Ugcc
 			Ui.VGrad(r, Theme.HelpTop, Theme.HelpBottom);
 			Ui.Fill(new Rect(0, r.y, W, 1.5f * u), Theme.HelpFrame);
 			double age = Time.realtimeSinceStartupAsDouble - statusAt;
-			string legend = page == Page.Chart ? ChartLegend() : page == Page.Song ? "Space: play / stop     T: tap the beat     Ctrl+S: save     Ctrl+Z: undo"
+			string legend = page == Page.Chart ? ChartLegend() : page == Page.Song ? "Space: play / pause     T: tap the beat     Ctrl+S: save     Ctrl+Z: undo"
 			              : page == Page.Course ? CourseLegend()
-			              : page == Page.Stage ? "Add scenery with + Object or a kit     Click a cue on the timeline to edit it, right-click to delete it     Space: play     F5: playtest"
+			              : page == Page.Stage ? "Add scenery with + Object or a kit     Click a cue on the timeline to edit it, right-click to delete it     Space: play / pause     F5: playtest"
 			              : page == Page.Export ? "Choose the game and the song to replace, then Export. Nothing is written if the checks find an error." : "";
 			if (age < 12 && status.Length > 0) Ui.Fit(new Rect(16 * u, r.y, W * 0.62f, h), status, 19 * u, statusBad ? Theme.Error : Theme.HelpText, TextAnchor.MiddleLeft, true);
 			else Ui.Fit(new Rect(16 * u, r.y, W * 0.62f, h), legend, 17 * u, Theme.HelpTextDim, TextAnchor.MiddleLeft);
@@ -583,7 +599,20 @@ namespace Ugcc
 				foreach (string d in Directory.GetDirectories(root))
 					if (File.Exists(Path.Combine(d, "project.json")) && !projects.Contains(d)) projects.Add(d);
 			}
-			projects.Sort((a, b) => string.Compare(Path.GetFileName(a), Path.GetFileName(b), StringComparison.OrdinalIgnoreCase));
+			// the last opened first, then the most recently changed
+			Dictionary<string, DateTime> when = new Dictionary<string, DateTime>();
+			foreach (string d in projects) {
+				DateTime t;
+				try { t = Directory.GetLastWriteTimeUtc(d); DateTime pj = File.GetLastWriteTimeUtc(Path.Combine(d, "project.json")); if (pj > t) t = pj; } catch (IOException) { t = DateTime.MinValue; }
+				when[d] = t;
+			}
+			string last = st.editorProject ?? "";
+			projects.Sort((a, b) => {
+				bool la = SameFolder(a, last), lb = SameFolder(b, last);
+				if (la != lb) return la ? -1 : 1;
+				int c = when[b].CompareTo(when[a]);
+				return c != 0 ? c : string.Compare(Path.GetFileName(a), Path.GetFileName(b), StringComparison.OrdinalIgnoreCase);
+			});
 		}
 
 		void StartPage(Rect area)
@@ -619,13 +648,46 @@ namespace Ugcc
 			Ui.Text(new Rect(right.x + 24 * u, ry, right.width - 48 * u, 40 * u), "Projects", 30 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
 			ry += 56 * u;
 			if (projects.Count == 0) Ui.Fit(new Rect(right.x + 24 * u, ry, right.width - 48 * u, 34 * u), "No projects yet.", 20 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
-			foreach (string d in projects) {
-				if (ry > right.yMax - 70 * u) break;
-				Rect row = new Rect(right.x + 20 * u, ry, right.width - 40 * u, 56 * u);
-				string name = Path.GetFileName(d);
-				if (Button(row, name.EndsWith(".ugcproj", StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - 8) : name)) { OpenProject(d); return; }
-				ry += 64 * u;
+			// every project (scrolls), the last one opened first, to continue it
+			Rect listR = new Rect(right.x + 20 * u, ry, right.width - 40 * u, right.yMax - ry - 16 * u);
+			float rowH = 64 * u;
+			projScroll = GUI.BeginScrollView(listR, projScroll, new Rect(0, 0, listR.width - 24 * u, projects.Count * rowH), GUIStyle.none, GUI.skin.verticalScrollbar);
+			string pick = null;
+			for (int i = 0; i < projects.Count; i++) {
+				float yy = i * rowH;
+				if (yy + rowH < projScroll.y || yy > projScroll.y + listR.height) continue;
+				string d = projects[i], name = Path.GetFileName(d);
+				if (name.EndsWith(".ugcproj", StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - 8);
+				bool last = i == 0 && SameFolder(d, st.editorProject);
+				// (a row drawn as GUI textures: the scroll view moves them, as it does not the UI's own shapes)
+				if (ListButton(new Rect(0, yy, listR.width - 28 * u, 56 * u), last ? "Continue: " + name : name, last)) pick = d;
 			}
+			GUI.EndScrollView();
+			if (pick != null) OpenProject(pick);
+		}
+
+		Vector2 projScroll;
+
+		/// <summary>A button as the editor's others look, made of GUI textures and text: in a list that scrolls, the scroll
+		/// view moves it (it does not move the UI's own shapes).</summary>
+		bool ListButton(Rect r, string label, bool on)
+		{
+			bool hover = r.Contains(Ev.current.mousePosition);
+			if (Ev.current.type == EventType.Repaint) {
+				Color top = on ? Theme.TabOnTop : Theme.TabOffTop;
+				if (hover) top = Color.Lerp(top, Color.white, 0.18f);
+				GUI.DrawTexture(r, Hud.White, ScaleMode.StretchToFill, true, 0, top, 0, 6 * u);
+				GUI.DrawTexture(r, Hud.White, ScaleMode.StretchToFill, true, 0, Theme.TabFrame, 1.5f * u, 6 * u);
+			}
+			Ui.Fit(new Rect(r.x + 14 * u, r.y, r.width - 28 * u, r.height), label, Mathf.Min(22 * u, r.height * 0.42f), on ? Theme.TabOnText : Theme.TabOffText, TextAnchor.MiddleLeft, true);
+			return GUI.Button(r, GUIContent.none, GUIStyle.none);
+		}
+
+		static bool SameFolder(string a, string b)
+		{
+			if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+			try { return string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase); }
+			catch (Exception) { return false; }
 		}
 
 		void NewProject()
@@ -734,8 +796,12 @@ namespace Ugcc
 
 		// ---- keys common to the tabs ----------------------------------------------------------------
 
+		bool spaceHeld;
+		double spaceAt;
+
 		void Keys(Ev e)
 		{
+			if (e.type == EventType.KeyUp && e.keyCode == KeyCode.Space) spaceHeld = false;
 			if (e.type != EventType.KeyDown) return;
 			bool ctrl = e.control || e.command;
 			if (recording) {
@@ -753,10 +819,14 @@ namespace Ugcc
 				return;
 			}
 			if (e.keyCode == KeyCode.Space) {
-				if (audio.Playing) StopPlayback(e.shift); else StartPlayback(page == Page.Chart ? cursorBeat : songCursorBeat);
-				e.Use();
-				return;
+				// Space held down repeats: one press is one play or stop (a lost key-up lets go after a moment)
+				double now = Time.realtimeSinceStartupAsDouble;
+				bool repeat = spaceHeld && now - spaceAt < 0.6;
+				spaceHeld = true;
+				spaceAt = now;
+				if (repeat) { e.Use(); return; }
 			}
+			if (TransportKeys(e)) return;                         // Space, Home, the loop (StageEditorTransport.cs)
 			if (page == Page.Song) SongKeys(e);
 			else if (page == Page.Chart) ChartKeys(e, ctrl);
 			else if (page == Page.Course) CourseKeys(e);
@@ -771,6 +841,7 @@ namespace Ugcc
 			Dispose3D();
 			DisposeExport();
 			FreeOfficial();
+			FreeTrack();
 			if (pvChart != null) pvChart.Dispose();
 		}
 	}

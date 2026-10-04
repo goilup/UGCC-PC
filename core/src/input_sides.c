@@ -9,13 +9,24 @@
  * update rate: a PRESS is held UGCC_AP_PRESS_MS, a flick keeps its direction
  * UGCC_AP_DIR_MS (the 3DS's one frame and IN_AUTOPLAY_DIR_FRAMES frames at 60
  * Hz).  Everything else -- which side, the lead, the SCRATCH / BEAT cadence,
- * theta as the direction -- is the 3DS logic.
+ * theta as the direction -- is the 3DS logic, with two UGCC fixes that make
+ * 7,225 of the 7,226 official charts GREAT throughout (tools/test_all_charts_game.py;
+ * GC4MAX's tellyour NORMAL keeps one COOL: its SCRATCH cannot be held 80 % and
+ * let go in time for the DUAL HOLD inside it):
+ *   - a SCRATCH or BEAT makes no new input from its own end on (the 3DS's
+ *     ran on 8 ms past it, and the next mark took that last wiggle or press
+ *     as its own, early: 16 GC4MAX charts lost a GOOD or a MISS to it);
+ *   - a SCRATCH or HOLD with a mark inside it that needs both hands (a
+ *     CRITICAL, a DUAL HOLD, a DUAL SLIDE) lets go early enough to be graded
+ *     before it, as a player does (ap_cut): the lane is the sustained mark's
+ *     until then.  It is graded on what was held; the ticks after are lost.
  */
 #include <math.h>
 #include <string.h>
 
 #include "input_sides.h"
 #include "judge.h"
+#include "config.h"
 
 #define IN_PI                3.14159265358979323846f
 #define IN_AUTOPLAY_SLOTS    8
@@ -144,6 +155,8 @@ typedef struct {
 	u8    kind, side, phase, started;
 	s32   start_ms;   /* judge time the slot opened */
 	s32   end_ms;     /* sustained kinds: release at */
+	s32   mark_end_ms;   /* the mark's own end: SCRATCH and BEAT make no new input from it on */
+	s32   cut_ms;        /* let go here, so the run is graded before a both-hands mark (ap_cut; INT32_MAX: no cut) */
 	s32   next_ms;    /* SCRATCH / BEAT: next toggle */
 	float deg;
 } ApSlot;
@@ -192,11 +205,11 @@ static u8 ap_pick_side(void)
 	return side;
 }
 
-static void ap_open(ApKind kind, u8 side, const WchNote* n, s32 t)
+static ApSlot* ap_open(ApKind kind, u8 side, const WchNote* n, s32 t)
 {
 	ApSlot* s = ap_alloc();
 	float th;
-	if (!s) return;
+	if (!s) return NULL;
 	memset(s, 0, sizeof *s);
 	s->kind = (u8)kind;
 	s->side = side;
@@ -204,8 +217,31 @@ static void ap_open(ApKind kind, u8 side, const WchNote* n, s32 t)
 	th = (kind == AP_DIR || kind == AP_DIR_HOLD) ? judge_slide_theta_deg(n) : n->fB_deg;
 	s->deg = in_wrap_deg(th == th ? th : n->fB_deg);
 	s->end_ms = (s32)n->end_ms + IN_AUTOPLAY_LEAD_MS;
+	s->mark_end_ms = (s32)n->end_ms;
+	s->cut_ms = INT32_MAX;
 	s->next_ms = t + ap_cadence_ms(n->type);
 	if (kind == AP_SCRATCH) s->deg = 90.0f;
+	return s;
+}
+
+/* A sustained mark holds its side's lane until it is graded, so a mark that needs both hands inside it
+ * (a CRITICAL, a DUAL HOLD, a DUAL SLIDE) could not be taken: the slot lets go early enough for the run
+ * to be graded first -- `gap` before that mark (a SCRATCH: ScratchEnableTime of no wiggle; a HOLD: a
+ * release) -- what a player does; the run is graded on what was held (GREAT from 80 %). */
+static void ap_cut(ApSlot* s, s32 gap)
+{
+	const Chart* c = A.chart;
+	u32 i;
+	for (i = A.cursor; i < c->note_count; i++) {
+		const WchNote* n = &c->notes[i];
+		s32 press = (s32)n->time_ms - IN_AUTOPLAY_LEAD_MS;
+		if (press >= s->mark_end_ms) break;
+		if (n->type == WCH_TYPE_CRITICAL || n->type == WCH_TYPE_DUAL_HOLD ||
+		    (n->type == WCH_TYPE_SLIDE && n->dual != WCH_DUAL_NONE && n->dual < c->dual_count)) {
+			s->cut_ms = press - gap;
+			break;
+		}
+	}
 }
 
 static void ap_trigger(s32 t)
@@ -220,10 +256,17 @@ static void ap_trigger(s32 t)
 			ap_open(AP_PRESS, ap_pick_side(), n, t); break;
 		case WCH_TYPE_CRITICAL:
 			ap_open(AP_PRESS, IN_SIDE_LEFT, n, t); ap_open(AP_PRESS, IN_SIDE_RIGHT, n, t); break;
-		case WCH_TYPE_HOLD:
-			ap_open(AP_HOLD, ap_pick_side(), n, t); break;
-		case WCH_TYPE_DUAL_HOLD:
-			ap_open(AP_HOLD, IN_SIDE_LEFT, n, t); ap_open(AP_HOLD, IN_SIDE_RIGHT, n, t); break;
+		case WCH_TYPE_HOLD: {
+			ApSlot* s = ap_open(AP_HOLD, ap_pick_side(), n, t);
+			if (s) ap_cut(s, 1);
+			break;
+		}
+		case WCH_TYPE_DUAL_HOLD: {
+			ApSlot* a = ap_open(AP_HOLD, IN_SIDE_LEFT, n, t), *b = ap_open(AP_HOLD, IN_SIDE_RIGHT, n, t);
+			if (a) ap_cut(a, 1);
+			if (b) ap_cut(b, 1);
+			break;
+		}
 		case WCH_TYPE_SLIDE:
 			if (n->dual != WCH_DUAL_NONE && n->dual < c->dual_count) {
 				ap_open(AP_DIR, IN_SIDE_LEFT, n, t);
@@ -232,10 +275,16 @@ static void ap_trigger(s32 t)
 				ap_open(AP_DIR, ap_pick_side(), n, t);
 			}
 			break;
-		case WCH_TYPE_SLIDE_HOLD:
-			ap_open(AP_DIR_HOLD, ap_pick_side(), n, t); break;
-		case WCH_TYPE_SCRATCH:
-			ap_open(AP_SCRATCH, ap_pick_side(), n, t); break;
+		case WCH_TYPE_SLIDE_HOLD: {
+			ApSlot* s = ap_open(AP_DIR_HOLD, ap_pick_side(), n, t);
+			if (s) ap_cut(s, 1);
+			break;
+		}
+		case WCH_TYPE_SCRATCH: {
+			ApSlot* s = ap_open(AP_SCRATCH, ap_pick_side(), n, t);
+			if (s) ap_cut(s, CFG_SCRATCH_ENABLE_TIME_MS + 2);
+			break;
+		}
 		case WCH_TYPE_BEAT:
 			ap_open(AP_BEAT, ap_pick_side(), n, t); break;
 		default: break;
@@ -265,6 +314,7 @@ void autoplay_input(s32 t, InputFrame* out, const InputFrame* prev)
 			done = (t - s->start_ms >= UGCC_AP_PRESS_MS);
 			break;
 		case AP_HOLD:
+			if (!first && t >= s->cut_ms) { done = true; break; }        /* let go (ap_cut): up this very step */
 			pressing[sd] = true;
 			if (first) edge[sd] = true;
 			done = (t >= s->end_ms);
@@ -275,12 +325,18 @@ void autoplay_input(s32 t, InputFrame* out, const InputFrame* prev)
 			done = (t - s->start_ms >= UGCC_AP_DIR_MS);
 			break;
 		case AP_DIR_HOLD:
+			if (!first && t >= s->cut_ms) { done = true; break; }
 			pressing[sd] = true; if (first) edge[sd] = true;
 			dvalid[sd] = true; ddeg[sd] = s->deg; if (first) dedge[sd] = true;
 			done = (t >= s->end_ms);
 			break;
-		case AP_SCRATCH:
-			if (!first && t >= s->next_ms) {
+		case AP_SCRATCH: {
+			/* no new edge from the mark's end on: the judge has moved the side on to the next mark by then,
+			 * which would take a late wiggle as its own early input (a run alive at the end is graded whole);
+			 * a run cut short (ap_cut) wiggles once more at the last moment it can, to be held the longest */
+			s32 stop = s->cut_ms < s->mark_end_ms ? s->cut_ms : s->mark_end_ms;
+			bool last = s->cut_ms < s->mark_end_ms && t == stop - 1;
+			if (!first && ((t >= s->next_ms && t < stop) || last)) {
 				s->phase ^= 1;
 				s->next_ms += ap_cadence_ms(WCH_TYPE_SCRATCH);
 				if (s->next_ms <= t) s->next_ms = t + ap_cadence_ms(WCH_TYPE_SCRATCH);
@@ -289,11 +345,12 @@ void autoplay_input(s32 t, InputFrame* out, const InputFrame* prev)
 			if (first) dedge[sd] = true;
 			dvalid[sd] = true;
 			ddeg[sd] = in_wrap_deg(s->deg + (s->phase ? 180.0f : 0.0f));
-			done = (t >= s->end_ms);
+			done = !first && t >= stop;                              /* (the stick let go: a release is no edge) */
 			break;
+		}
 		case AP_BEAT:
 			/* a press edge every cadence: pressed for UGCC_AP_PRESS_MS each time */
-			if (first || t >= s->next_ms) {
+			if (first || (t >= s->next_ms && t < s->mark_end_ms)) {          /* (as SCRATCH: no press from the end on) */
 				if (!first) {
 					s->next_ms += ap_cadence_ms(WCH_TYPE_BEAT);
 					if (s->next_ms <= t) s->next_ms = t + ap_cadence_ms(WCH_TYPE_BEAT);
@@ -305,7 +362,7 @@ void autoplay_input(s32 t, InputFrame* out, const InputFrame* prev)
 				s->phase = 0;
 			}
 			if (s->phase) pressing[sd] = true;
-			done = (t >= s->end_ms);
+			done = !first && t >= s->mark_end_ms;
 			break;
 		default:
 			done = true;

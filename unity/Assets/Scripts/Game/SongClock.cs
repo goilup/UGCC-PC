@@ -53,10 +53,13 @@ namespace Ugcc
 
 		/// <summary>After a pause: play `source` again from `mixerPos` (seconds into the clip)
 		/// `lead` seconds from now.  The origin moves by the pause, so the song time carries on
-		/// from where it stopped (and holds still through the lead).  Returns the dsp start.</summary>
-		public double Resume(AudioSource source, double mixerPos, double lead)
+		/// from where it stopped (and holds still through the lead).  `jump`: playing from another point (the stage
+		/// editor's), maybe an earlier one -- the time may go back to it (else it never goes back, and would hold at
+		/// where it was until the song caught up).  Returns the dsp start.</summary>
+		public double Resume(AudioSource source, double mixerPos, double lead, bool jump = false)
 		{
 			double real = Time.realtimeSinceStartupAsDouble, dsp = AudioSettings.dspTime;
+			if (jump) lastSong = double.NegativeInfinity;
 			double start = dsp + lead;
 			StartDsp = start - mixerPos;
 			source.Stop();

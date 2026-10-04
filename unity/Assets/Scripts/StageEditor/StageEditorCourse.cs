@@ -79,7 +79,7 @@ namespace Ugcc
 			CourseMap(new Rect(mapArea.x, mapArea.y, mapArea.width, mapArea.height * 0.68f));
 			CourseProfile(new Rect(mapArea.x, mapArea.y + mapArea.height * 0.68f + 10 * u, mapArea.width, mapArea.height * 0.32f - 10 * u));
 			CourseInspector(insp);
-			CourseTimeline(tl);
+			CourseTimeline(Transport(tl));
 		}
 
 		/// <summary>Over the preview, when a difficulty has course, camera or stage files of its own (an import's): the
@@ -173,18 +173,31 @@ namespace Ugcc
 			return -1;
 		}
 
+		bool mapFree, mapPan, profFree, profPan;      // the map / the height view zoomed or moved by hand (else fitted)
+		Vector2 mapVc0, mapPanFrom, profPanFrom;      // (the map's origin from its corner)
+		float mapVsc;
+		double profV0, profV1;                        // the height view's span (ms) when free
+
+		/// <summary>A line of the map or the height view, the part inside r.</summary>
+		void ViewLine(Rect r, Vector2 a, Vector2 b, Color c, float t)
+		{
+			if (Clip(ref a, ref b, r)) Ui.Line(a, b, c, t);
+		}
+
 		void CourseMap(Rect r)
 		{
 			Ui.VGrad(r, new Color(0.03f, 0.04f, 0.1f), new Color(0.06f, 0.07f, 0.16f));
 			Ui.Frame(r, Theme.PanelFrame, 1.5f * u);
-			Ui.Fit(new Rect(r.x + 10 * u, r.y + 6 * u, r.width - 20 * u, 22 * u), PointsCourse ? "The course from above: drag a point to move it" : "The course from above",
+			Ui.Fit(new Rect(r.x + 10 * u, r.y + 6 * u, r.width - 120 * u, 22 * u), PointsCourse ? "The course from above: drag a point to move it, the wheel zooms" : "The course from above: the wheel zooms, right-drag moves",
 			       15 * u, Theme.A(Color.white, 0.6f), TextAnchor.MiddleLeft);
 			RailPoint[] rail = LiveRail;
 			if (rail.Length < 2) { Ui.Fit(r, "Building...", 20 * u, Theme.PanelLabel, TextAnchor.MiddleCenter); return; }
-			// fit (x, z) in, x to the left (the rider's right is the screen's right); held while a point is dragged
+			// fit (x, z) in, x to the left (the rider's right is the screen's right); held while a point is dragged,
+			// or as zoomed and moved by hand
 			Vector2 c0;
 			float sc;
 			if (pointDrag == PointDrag.Map) { c0 = mapC0; sc = mapSc; }
+			else if (mapFree) { c0 = r.position + mapVc0; sc = mapVsc; }
 			else {
 				float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
 				foreach (RailPoint q in rail) { minX = Mathf.Min(minX, -q.X); maxX = Mathf.Max(maxX, -q.X); minZ = Mathf.Min(minZ, q.Z); maxZ = Mathf.Max(maxZ, q.Z); }
@@ -192,31 +205,61 @@ namespace Ugcc
 				sc = Mathf.Min((r.width - 2 * pad) / Mathf.Max(1f, maxX - minX), (r.height - 2 * pad - 20 * u) / Mathf.Max(1f, maxZ - minZ));
 				c0 = new Vector2(r.center.x - (minX + maxX) * 0.5f * sc, r.center.y + 10 * u + (minZ + maxZ) * 0.5f * sc);
 			}
+			double cur = ShownBeat;
+			Vector3 rd = RailAt(p.MsAt(cur));
+			if (mapFree && audio.Playing && pointDrag == PointDrag.None && !mapPan) {
+				// zoomed in and playing: the rider kept in view
+				Vector2 s = new Vector2(c0.x - rd.x * sc, c0.y - rd.z * sc);
+				if (!r.Contains(s)) { c0 += r.center - s; mapVc0 = c0 - r.position; }
+			}
 			Vector2 cc0 = c0;
 			float csc = sc;
 			Func<float, float, Vector2> at = (x, z) => new Vector2(cc0.x - x * csc, cc0.y - z * csc);
-			double cur = audio.Playing ? playBeat : cursorBeat;
 			for (int i = 1; i < rail.Length; i++) {
 				RailPoint a = rail[i - 1], b = rail[i];
 				int seg = SegAtBeat(p.BeatAt(0.5 * (a.TimeMs + b.TimeMs)));
 				Color col = seg == selSeg && seg >= 0 ? Theme.Accent : seg % 2 == 0 ? Theme.A(Theme.RailAhead, 0.9f) : Theme.A(new Color(0.55f, 0.85f, 1f), 0.7f);
-				Ui.Line(at(a.X, a.Z), at(b.X, b.Z), col, (seg == selSeg && seg >= 0 ? 4f : 2.5f) * u);
+				ViewLine(r, at(a.X, a.Z), at(b.X, b.Z), col, (seg == selSeg && seg >= 0 ? 4f : 2.5f) * u);
 			}
 			if (PointsCourse) {
 				// where the course jumps or runs much faster than it usually goes: red
 				List<CoursePoint> pts = CourseData.Points;
-				foreach (int i in FastPoints()) Ui.Line(at((float)pts[i - 1].X, (float)pts[i - 1].Z), at((float)pts[i].X, (float)pts[i].Z), Theme.Error, 3.5f * u);
+				foreach (int i in FastPoints()) ViewLine(r, at((float)pts[i - 1].X, (float)pts[i - 1].Z), at((float)pts[i].X, (float)pts[i].Z), Theme.Error, 3.5f * u);
 				PointHandles(r, at);
 			}
 			// the segment boundaries, the rider at the cursor
 			for (int k = 1; k < CourseData.Segments.Count && CourseData.Points == null; k++) {
 				Vector3 q = RailAt(p.MsAt(SegStart(k)));
-				Ui.Disc(at(q.x, q.z), 3.5f * u, Theme.A(Color.white, 0.6f), 10);
+				if (r.Contains(at(q.x, q.z))) Ui.Disc(at(q.x, q.z), 3.5f * u, Theme.A(Color.white, 0.6f), 10);
 			}
-			Vector3 rd = RailAt(p.MsAt(cur));
-			Ui.Sprite(at(rd.x, rd.z), 18 * u, 0f, Art.Glow, Theme.RiderGlow, true);
-			Ui.Disc(at(rd.x, rd.z), 5 * u, Theme.Rider, 14);
+			if (r.Contains(at(rd.x, rd.z))) {
+				Ui.Sprite(at(rd.x, rd.z), 18 * u, 0f, Art.Glow, Theme.RiderGlow, true);
+				Ui.Disc(at(rd.x, rd.z), 5 * u, Theme.Rider, 14);
+			}
+			if (mapFree && Button(new Rect(r.xMax - 96 * u, r.y + 4 * u, 90 * u, 28 * u), "Fit")) { mapFree = false; return; }
 			Ev e = Ev.current;
+			// the wheel zooms round the mouse; right-drag (or the middle button) moves the map
+			if (e.type == EventType.ScrollWheel && r.Contains(e.mousePosition)) {
+				float f = e.delta.y > 0 ? 1f / 1.2f : 1.2f;
+				Vector2 m = e.mousePosition;
+				float wx = (c0.x - m.x) / sc, wz = (c0.y - m.y) / sc;
+				sc = Mathf.Clamp(sc * f, 0.01f, 400f);
+				c0 = new Vector2(m.x + wx * sc, m.y + wz * sc);
+				mapFree = true;
+				mapVc0 = c0 - r.position;
+				mapVsc = sc;
+				e.Use();
+				return;
+			}
+			if (e.type == EventType.MouseDown && (e.button == 1 || e.button == 2) && r.Contains(e.mousePosition)) {
+				if (!mapFree) { mapFree = true; mapVc0 = c0 - r.position; mapVsc = sc; }
+				mapPan = true;
+				mapPanFrom = e.mousePosition;
+				e.Use();
+				return;
+			}
+			if (mapPan && e.type == EventType.MouseDrag) { mapVc0 += e.mousePosition - mapPanFrom; mapPanFrom = e.mousePosition; e.Use(); return; }
+			if (mapPan && e.type == EventType.MouseUp) { mapPan = false; e.Use(); return; }
 			if (PointsCourse && PointMapMouse(e, r, at, c0, sc)) return;
 			// click: the cursor to the nearest point of the course
 			if (e.type == EventType.MouseDown && e.button == 0 && r.Contains(e.mousePosition)) {
@@ -226,7 +269,7 @@ namespace Ugcc
 					float d = (at(rail[i].X, rail[i].Z) - e.mousePosition).sqrMagnitude;
 					if (d < best) { best = d; bi = i; }
 				}
-				if (bi >= 0) { cursorBeat = Math.Round(p.BeatAt(rail[bi].TimeMs)); selSeg = SegAtBeat(cursorBeat); selShot = selPoint = -1; }
+				if (bi >= 0) { cursorBeat = Math.Round(p.BeatAt(rail[bi].TimeMs)); selSeg = SegAtBeat(cursorBeat); selShot = selPoint = -1; ShowCursor(); }
 				e.Use();
 			}
 		}
@@ -237,26 +280,72 @@ namespace Ugcc
 		{
 			Ui.VGrad(r, new Color(0.03f, 0.04f, 0.1f), new Color(0.06f, 0.07f, 0.16f));
 			Ui.Frame(r, Theme.PanelFrame, 1.5f * u);
-			Ui.Fit(new Rect(r.x + 10 * u, r.y + 4 * u, r.width - 20 * u, 20 * u), PointsCourse ? "Height along the song: drag a point up or down" : "Height along the song", 14 * u, Theme.A(Color.white, 0.6f), TextAnchor.MiddleLeft);
+			float bw = 110 * u;
+			Ui.Fit(new Rect(r.x + 10 * u, r.y + 4 * u, r.width - 2 * bw - 30 * u, 20 * u), PointsCourse ? "Height along the song: drag a point up or down, the wheel zooms" : "Height along the song: the wheel zooms, right-drag moves",
+			       14 * u, Theme.A(Color.white, 0.6f), TextAnchor.MiddleLeft);
 			RailPoint[] rail = LiveRail;
 			if (rail.Length < 2) return;
 			float pad = 12 * u;
 			if (pointDrag != PointDrag.Height) {
-				// (held while a point is dragged)
+				// the span shown: the whole song, or as zoomed; the heights fitted to what is in it (held while a point is dragged)
+				profT0 = profFree ? (float)profV0 : rail[0].TimeMs;
+				profT1 = profFree ? (float)profV1 : rail[rail.Length - 1].TimeMs;
 				float minY = float.MaxValue, maxY = float.MinValue;
-				foreach (RailPoint q in rail) { minY = Mathf.Min(minY, q.Y); maxY = Mathf.Max(maxY, q.Y); }
+				for (int i = 0; i < rail.Length; i++) {
+					bool inside = rail[i].TimeMs >= profT0 && rail[i].TimeMs <= profT1;
+					bool edge = (i + 1 < rail.Length && rail[i].TimeMs < profT0 && rail[i + 1].TimeMs > profT0) || (i > 0 && rail[i].TimeMs > profT1 && rail[i - 1].TimeMs < profT1);
+					if (!inside && !edge) continue;
+					minY = Mathf.Min(minY, rail[i].Y);
+					maxY = Mathf.Max(maxY, rail[i].Y);
+				}
+				if (minY > maxY) { Vector3 q = RailAt(profT0); minY = maxY = q.y; }
 				if (maxY - minY < 1f) { minY -= 1f; maxY += 1f; }
 				profMinY = minY;
 				profMaxY = maxY;
-				profT0 = rail[0].TimeMs;
-				profT1 = rail[rail.Length - 1].TimeMs;
 			}
 			float t0 = profT0, t1 = profT1, y0 = profMinY, ys = (r.height - 2 * pad - 20 * u) / (profMaxY - profMinY);
 			Func<double, double, Vector2> at = (t, y) => new Vector2(r.x + pad + (float)((t - t0) / Mathf.Max(1f, t1 - t0)) * (r.width - 2 * pad), r.yMax - pad - (float)(y - y0) * ys);
-			for (int i = 1; i < rail.Length; i++) Ui.Line(at(rail[i - 1].TimeMs, rail[i - 1].Y), at(rail[i].TimeMs, rail[i].Y), Theme.A(Theme.RailAhead, 0.85f), 2f * u);
-			float cx = at(p.MsAt(audio.Playing ? playBeat : cursorBeat), 0).x;
+			for (int i = 1; i < rail.Length; i++) {
+				if (rail[i].TimeMs < t0 || rail[i - 1].TimeMs > t1) continue;
+				ViewLine(r, at(rail[i - 1].TimeMs, rail[i - 1].Y), at(rail[i].TimeMs, rail[i].Y), Theme.A(Theme.RailAhead, 0.85f), 2f * u);
+			}
+			float cx = at(p.MsAt(ShownBeat), 0).x;
 			if (cx >= r.x && cx <= r.xMax) Ui.Fill(new Rect(cx - 1, r.y, 2, r.height), Theme.Accent);
 			if (PointsCourse) PointHeights(r, at, t0, t1 - t0, y0, ys);
+			// the timeline's span, or the whole song again
+			if (Button(new Rect(r.xMax - 2 * bw - 10 * u, r.y + 3 * u, bw, 24 * u), "Timeline")) {
+				profFree = true;
+				profV0 = p.MsAt(viewStart);
+				profV1 = p.MsAt(viewStart + viewBeats);
+				return;
+			}
+			if (profFree && Button(new Rect(r.xMax - bw - 5 * u, r.y + 3 * u, bw, 24 * u), "Fit")) { profFree = false; return; }
+			Ev e = Ev.current;
+			if (e.type == EventType.ScrollWheel && r.Contains(e.mousePosition)) {
+				double f = e.delta.y > 0 ? 1.25 : 0.8, tm = t0 + (e.mousePosition.x - r.x - pad) / Mathf.Max(1f, r.width - 2 * pad) * (t1 - t0);
+				double span = Math.Max(400.0, (t1 - t0) * f);
+				profV0 = tm - (tm - t0) * (span / Math.Max(1.0, t1 - t0));
+				profV1 = profV0 + span;
+				profFree = true;
+				e.Use();
+				return;
+			}
+			if (e.type == EventType.MouseDown && (e.button == 1 || e.button == 2) && r.Contains(e.mousePosition)) {
+				if (!profFree) { profFree = true; profV0 = t0; profV1 = t1; }
+				profPan = true;
+				profPanFrom = e.mousePosition;
+				e.Use();
+				return;
+			}
+			if (profPan && e.type == EventType.MouseDrag) {
+				double d = -(e.mousePosition.x - profPanFrom.x) / Mathf.Max(1f, r.width - 2 * pad) * (profV1 - profV0);
+				profV0 += d;
+				profV1 += d;
+				profPanFrom = e.mousePosition;
+				e.Use();
+				return;
+			}
+			if (profPan && e.type == EventType.MouseUp) { profPan = false; e.Use(); }
 		}
 
 		// ---- the timeline's lanes ---------------------------------------------------------------------
@@ -636,7 +725,7 @@ namespace Ugcc
 		{
 			if (director) return "Drag: look round     Right-drag: move across     Wheel: nearer or further     Drag a course point to move it (Shift: up and down)";
 			if (KeysCamera) return "Click a key to change it     Drag in the preview to fly it     , and . : the key before or after     L: loop it     K: a key at the cursor";
-			return "Click a segment or shot to change it     Drag a segment's end or a shot's start     Right-click a shot to delete it     Space: play";
+			return "Click a segment or shot to change it     Drag a segment's end or a shot's start     Right-click a shot to delete it     Space: play / pause";
 		}
 
 		void CourseKeys(Ev e)
@@ -645,7 +734,7 @@ namespace Ugcc
 			switch (e.keyCode) {
 			case KeyCode.LeftArrow: cursorBeat = Math.Round(cursorBeat) - (e.control ? 4 : 1); ShowCursor(); e.Use(); break;
 			case KeyCode.RightArrow: cursorBeat = Math.Round(cursorBeat) + (e.control ? 4 : 1); ShowCursor(); e.Use(); break;
-			case KeyCode.Escape: selSeg = selShot = selKey = selPoint = -1; keyLoop = false; e.Use(); break;
+			case KeyCode.Escape: selSeg = selShot = selKey = selPoint = -1; e.Use(); break;
 			case KeyCode.Delete:
 				if (selShot > 0) { Changing(); CameraData.Shots.RemoveAt(selShot); selShot = -1; CameraChanged(); }
 				else if (selSeg >= 0 && CourseData.Points == null) { Changing(); CourseData.Segments.RemoveAt(selSeg); selSeg = -1; CourseChanged(); }

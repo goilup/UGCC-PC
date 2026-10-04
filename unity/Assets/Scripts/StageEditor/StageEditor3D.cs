@@ -92,7 +92,7 @@ namespace Ugcc
 				pvRT = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { name = "stage editor preview", antiAliasing = 4 };
 				pvCam.targetTexture = pvRT;
 			}
-			int ms = (int)p.MsAt(audio.Playing ? playBeat : cursorBeat);
+			int ms = (int)p.MsAt(ShownBeat);
 			CoreCamera cc = ViewCamera(ms);
 			Matrix4x4 view = ViewFraming.View(cc);
 			Rect vp;

@@ -44,6 +44,10 @@ namespace Ugcc
 		void StageChanged() { p.StageEdited = true; Changed(); }
 
 		static readonly string[] Kits = { "PILLARS", "RINGS", "FLOOR", "ARCHES", "FLOATERS", "STARS" };
+		// each kit's size: the model's longest side before the kit's own scale (UGCC's shapes are made to these; any other
+		// model is sized to fit by MakeKit)
+		static readonly float[] KitSize = { 6f, 3f, 3f, 3f, 1.5f, 2f };
+		bool kitFitted;                                           // the last MakeKit sized its model to fit
 
 		// ---- the tab ---------------------------------------------------------------------------------
 
@@ -53,7 +57,7 @@ namespace Ugcc
 			if (libOpen && Ev.current.type != EventType.Repaint && Ev.current.type != EventType.Layout) { Library(area); return; }
 			float bar = 52 * u;
 			StageToolbar(new Rect(area.x, area.y, area.width, bar));
-			float tlH = Mathf.Min(220 * u, area.height * 0.3f);
+			float tlH = Mathf.Min(250 * u, area.height * 0.33f);                 // (the transport's row takes its top)
 			Rect tl = new Rect(area.x, area.yMax - tlH, area.width, tlH);
 			float midY = area.y + bar + 14 * u, midH = tl.y - midY - 12 * u;
 			float pvS = Mathf.Min(midH, area.width * 0.34f);
@@ -66,7 +70,7 @@ namespace Ugcc
 			OwnPartBar(pv, "stage");
 			ObjectList(list);
 			StageInspector(insp);
-			StageTimeline(tl);
+			StageTimeline(Transport(tl));
 			if (libOpen) Library(area);
 		}
 
@@ -113,6 +117,17 @@ namespace Ugcc
 			double a, b;
 			SectionAt(cursorBeat, out a, out b);
 			Changing();
+			StageObject o = MakeKit(kit, model, a, b);
+			StageD.Objects.Add(o);
+			selObj = StageD.Objects.Count - 1;
+			selCue = -1;
+			StageChanged();
+			Say(Kits[kit] + " from bar " + (Math.Floor(a / 4) + 1) + " to " + (Math.Floor(o.Until / 4) + 1) + ": " + o.Copies + " copies of " + model + (kitFitted ? ", sized to fit." : "."));
+		}
+
+		/// <summary>A kit of `model` over beats a to b (the generator's too).</summary>
+		StageObject MakeKit(int kit, string model, double a, double b)
+		{
 			StageObject o = new StageObject { Name = Kits[kit].ToLowerInvariant(), Model = model, At = a, Until = Math.Max(a, b - 1) };
 			switch (kit) {
 			case 0:   // pillars either side, every two beats, on the beat
@@ -145,11 +160,32 @@ namespace Ugcc
 				break;
 			}
 			}
-			StageD.Objects.Add(o);
-			selObj = StageD.Objects.Count - 1;
-			selCue = -1;
-			StageChanged();
-			Say(Kits[kit] + " from bar " + (Math.Floor(a / 4) + 1) + " to " + (Math.Floor(o.Until / 4) + 1) + ": " + o.Copies + " copies of " + model + ".");
+			// sized to fit: the model's longest side made the kit's size (a game's model can be anything from a speck to a
+			// building; UGCC's shapes are made to the kits already)
+			float side = KitModelSide(model);
+			kitFitted = side > 0f;
+			if (kitFitted) {
+				double f = Math.Max(0.001, Math.Round(KitSize[kit] / side, 3));
+				for (int i = 0; i < 3; i++) o.Scale[i] = Math.Max(0.001, Math.Round(o.Scale[i] * f, 3));
+			}
+			return o;
+		}
+
+		/// <summary>A model's longest side as the stage draws it (an own model's with its import scale), or 0: one of
+		/// UGCC's shapes (made to the kits' sizes) or a model that can't be read.</summary>
+		float KitModelSide(string model)
+		{
+			ModelInfo mi;
+			OwnModel own = StageD.Own(model);
+			if (own != null) {
+				if (Array.IndexOf(UgccShapes.Names, own.Name) >= 0 && own.File == "models/" + own.Name + ".obj") return 0f;
+				if (!OwnMade(own).Ok || !Game.FileModelInfo(OwnPreviewPath(own), out mi)) return 0f;
+			} else {
+				Game g = game();
+				if (g == null || !g.ModelInfo(model, out mi)) return 0f;
+			}
+			float side = Mathf.Max(mi.MaxX - mi.MinX, Mathf.Max(mi.MaxY - mi.MinY, mi.MaxZ - mi.MinZ));
+			return side > 1e-4f ? side : 0f;
 		}
 
 		void AddCue(CueLane lane)
@@ -245,7 +281,14 @@ namespace Ugcc
 			GUI.color = Color.white;
 			if (Ev.current.type == EventType.Repaint) {
 				GUI.DrawTexture(r, Hud.White, ScaleMode.StretchToFill, true, 0, on ? Theme.A(Theme.TabOnTop, 0.95f) : hover ? Theme.A(Theme.TabOffTop, 0.9f) : Theme.A(Theme.TabOffBottom, 0.6f), 0, 6 * u);
-				GUI.Label(new Rect(r.x + 10 * u, r.y, r.width - 20 * u, r.height), label, RowStyle(on));
+				// one line, smaller if it is too long for the row
+				GUIStyle st = RowStyle(on);
+				Rect lr = new Rect(r.x + 10 * u, r.y, r.width - 20 * u, r.height);
+				int keep = st.fontSize;
+				float tw = st.CalcSize(new GUIContent(label)).x;
+				if (tw > lr.width) st.fontSize = Mathf.Max(8, Mathf.FloorToInt(keep * lr.width / tw));
+				GUI.Label(lr, label, st);
+				st.fontSize = keep;
 			}
 			return GUI.Button(r, GUIContent.none, GUIStyle.none);
 		}
@@ -256,7 +299,7 @@ namespace Ugcc
 		{
 			int size = (int)(17 * u);
 			if (rowStyle == null || rowStyle.fontSize != size) {
-				rowStyle = new GUIStyle(GUI.skin.label) { fontSize = size, alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip, font = Ui.SansFont };
+				rowStyle = new GUIStyle(GUI.skin.label) { fontSize = size, alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip, wordWrap = false, font = Ui.SansFont };
 				rowStyle.normal.textColor = Theme.TabOffText;
 				rowStyleOn = new GUIStyle(rowStyle);
 				rowStyleOn.normal.textColor = Theme.TabOnText;
@@ -313,8 +356,24 @@ namespace Ugcc
 			Rect sw = new Rect(r.x + 130 * u, r.y + 4 * u, r.height - 8 * u, r.height - 8 * u);
 			if (pj_color(value, out c)) Ui.Fill(sw, new Color(((c >> 24) & 255) / 255f, ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, 1f));
 			Ui.Frame(sw, Theme.PanelFrame, 1f);
-			string v = Field(new Rect(sw.xMax + 8 * u, r.y, r.width - 130 * u - r.height - 8 * u, r.height), value, id);
-			return pj_color(v, out c) ? v : value;
+			string v = HexField(new Rect(sw.xMax + 8 * u, r.y, r.width - 130 * u - r.height - 8 * u, r.height), value, id);
+			return v ?? value;
+		}
+
+		/// <summary>A colour typed as "#rrggbb" or "#rrggbbaa": what is typed is kept while it is typed (a half-typed colour
+		/// is not lost); returns the colour once it reads as one and differs from `value`, else null.</summary>
+		string HexField(Rect r, string value, string id)
+		{
+			string shown;
+			if (GUI.GetNameOfFocusedControl() != id || !numText.TryGetValue(id, out shown)) shown = value ?? "";
+			string typed = Field(r, shown, id);
+			if (GUI.GetNameOfFocusedControl() != id) { numText.Remove(id); return null; }
+			numText[id] = typed;
+			uint c;
+			string t = typed.Trim();
+			if (t.Length == 0 || !pj_color(t, out c)) return null;
+			if (!t.StartsWith("#")) t = "#" + t;
+			return string.Equals(t, value, StringComparison.OrdinalIgnoreCase) ? null : t;
 		}
 
 		static bool pj_color(string s, out uint c)
@@ -553,6 +612,16 @@ namespace Ugcc
 			double v;
 			Ui.Text(new Rect(x, y, w, 30 * u), "The stage", 22 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
 			y += 40 * u;
+			// the stage from the music (StageEditorStageGen.cs): a style, then made (Again: another one)
+			float lw0 = 150 * u, sw0 = (w - lw0 - 2 * gap) / 3;
+			Label(new Rect(x, y, lw0, rh), "From the music", true);
+			string[] styles = { "GENTLE", "LIVELY", "WILD" };
+			for (int i = 0; i < 3; i++)
+				if (Button(new Rect(x + lw0 + i * (sw0 + gap), y, sw0, rh), styles[i], (int)shapeStyle == i)) shapeStyle = (MusicShape.Style)i;
+			y += rh + gap;
+			if (Button(new Rect(x, y, w * 0.68f, rh), "Make the stage from the music", false, audio.Clip != null)) StageFromMusic(false);
+			if (Button(new Rect(x + w * 0.68f + gap, y, w * 0.32f - gap, rh), "Again", false, audio.Clip != null)) StageFromMusic(true);
+			y += rh + gap * 3;
 			if (Toggle(new Rect(x, y, 120 * u, rh), "Fog", StageD.FogOn)) { Changing(); StageD.FogOn = !StageD.FogOn; StageChanged(); }
 			if (Number(new Rect(x + 128 * u, y, w * 0.6f - 136 * u, rh), "fogd", StageD.FogDensity, 0.002, 0, 5, "0.####", out v)) { Changing(); StageD.FogDensity = v; StageChanged(); }
 			string fc = Field(new Rect(x + w * 0.6f, y, w * 0.4f, rh), StageD.FogColor, "fogc");
@@ -630,7 +699,7 @@ namespace Ugcc
 				uint c0, c2;
 				pj_color(k.Colors[0], out c0);
 				pj_color(k.Colors[2], out c2);
-				Rect sw = new Rect(x, BackLaneY - lh * 0.5f, 18 * u, lh);
+				Rect sw = new Rect(Mathf.Min(x, r.xMax - 18 * u), BackLaneY - lh * 0.5f, 18 * u, lh);   // (kept inside the timeline at its end)
 				Ui.VGrad(sw, new Color(((c0 >> 24) & 255) / 255f, ((c0 >> 16) & 255) / 255f, ((c0 >> 8) & 255) / 255f), new Color(((c2 >> 24) & 255) / 255f, ((c2 >> 16) & 255) / 255f, ((c2 >> 8) & 255) / 255f));
 				Ui.Frame(sw, selLane == CueLane.Back && selCue == i ? Color.white : Theme.A(Color.white, 0.4f), 1.5f * u);
 			}
@@ -645,7 +714,9 @@ namespace Ugcc
 			float x = BeatX(beat), lh = 18 * u;
 			if (x < tlRect.x - 4 || x > tlRect.xMax) return;
 			Ui.Fill(new Rect(x - 1.5f * u, y - lh * 0.5f, 3 * u, lh), sel ? Color.white : col);
-			Ui.Text(new Rect(x + 4 * u, y - lh * 0.5f, 140 * u, lh), label, 12 * u, sel ? Color.white : col, TextAnchor.MiddleLeft, true);
+			// the label after the mark, or before it where it would run past the timeline's end
+			if (x + 4 * u + Ui.TextWidth(label, 12 * u, true) <= tlRect.xMax) Ui.Text(new Rect(x + 4 * u, y - lh * 0.5f, 140 * u, lh), label, 12 * u, sel ? Color.white : col, TextAnchor.MiddleLeft, true);
+			else Ui.Text(new Rect(x - 144 * u, y - lh * 0.5f, 140 * u, lh), label, 12 * u, sel ? Color.white : col, TextAnchor.MiddleRight, true);
 		}
 
 		void StageLaneMouse(Ev e)

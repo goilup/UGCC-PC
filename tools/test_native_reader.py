@@ -33,11 +33,13 @@ TEXT_TITLE, TEXT_SHORT, TEXT_MUSIC, TEXT_JACKET, TEXT_CHART, TEXT_STEM = 0, 3, 6
 class Song(C.Structure):
     _fields_ = [('id', C.c_int32), ('genre', C.c_int32), ('level', C.c_int32 * 8), ('has_chart', C.c_int32 * 8),
                 ('preview_start_ms', C.c_int32), ('preview_end_ms', C.c_int32), ('has_jacket', C.c_int32),
-                ('cam_dist_scale', C.c_float)]
+                ('cam_dist_scale', C.c_float), ('se_set', C.c_int32), ('fx_skin', C.c_int32)]
 
 
 class GameInfo(C.Structure):
-    _fields_ = [('kind', C.c_int32), ('song_count', C.c_int32), ('skipped', C.c_int32), ('layers', C.c_int32)]
+    _fields_ = [('kind', C.c_int32), ('song_count', C.c_int32), ('skipped', C.c_int32), ('layers', C.c_int32),
+                ('fx_skin_count', C.c_int32), ('judg_time_offset_ms', C.c_int32), ('game_time_offset_ms', C.c_int32),
+                ('lever_chattering_ms', C.c_int32)]
 
 
 class AudioInfo(C.Structure):

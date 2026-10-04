@@ -231,6 +231,18 @@ namespace Ugcc
 			Text(r, s, size, c, anchor, bold, outline, rim);
 		}
 
+		/// <summary>The height `s` takes wrapped to `width` at `size` (what Para draws, for a list of such texts).</summary>
+		public static float ParaHeight(string s, float size, float width, bool bold = false)
+		{
+			if (string.IsNullOrEmpty(s)) return 0f;
+			GUIStyle g = Style(size, bold, false, TextAnchor.UpperLeft);
+			content.text = s;
+			g.wordWrap = true;
+			float h = g.CalcHeight(content, width);
+			g.wordWrap = false;
+			return h;
+		}
+
 		/// <summary>Text wrapped at the spaces to `r`'s width (and at its own line breaks), shrunk only when
 		/// its lines would not fit `r`'s height (to three quarters of `size` at the most).  Returns the height
 		/// it takes, for what goes under it.</summary>
@@ -277,6 +289,12 @@ namespace Ugcc
 		static void Begin(int which, int mode)
 		{
 			Init();                                  // before the material is chosen: the first draw creates them
+			if (CheckOverflow) {
+				// (the autotests) a shape is drawn in screen terms: inside a GUI scroll view or clip it would not move with
+				// the GUI's text, and lands at the screen's corner -- such a list draws its shapes as GUI textures
+				Vector2 o = GUIUtility.GUIToScreenPoint(Vector2.zero), l = moved ? (Vector2)xf.MultiplyPoint(Vector3.zero) : Vector2.zero;
+				if ((o - l).sqrMagnitude > 0.25f) Overflow("a shape drawn in a scroll view (it would not move with it)", "");
+			}
 			Material m = which == SpriteMat ? spriteMat : which == SpriteAdd ? spriteAdd : colorMat;
 			m.SetPass(0);
 			GL.PushMatrix();

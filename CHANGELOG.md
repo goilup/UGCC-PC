@@ -2,6 +2,56 @@
 
 The versions given out, newest first ([docs/releasing.md](docs/releasing.md)).
 
+## 0.1.2 -- unreleased
+
+From the 0.1.1 testers' feedback.
+
+* Fixed: **autoplay** was not PERFECT on some songs. On 16 GC4MAX charts it
+  took the note right after a SCRATCH or BEAT too early (its last wiggle or
+  press ran past the mark's end), and it could not take a CRITICAL or DUAL
+  HOLD that comes during a long SCRATCH or HOLD. Now autoplay gets every note
+  GREAT on every official chart of GC4MAX, GC1EX and Wai Wai Party (7,226),
+  but for one COOL on GC4MAX's tellyour NORMAL, whose SCRATCH can't be held
+  long enough and let go in time for the DUAL HOLD inside it.
+* Fixed: the whole 3D stage showed for a moment before the song started
+  (right after HOW TO PLAY): before the song's first moment the scene is now
+  the one it starts with.
+* Stage editor: it opens on its start page; the project you had open last is
+  first on the list (*Continue*), and the list scrolls.
+* Fixed: in the stage editor, playing from a point earlier than the last one
+  played stalled, then went on from where it had been (the play's clock never
+  went back). It now plays from where you start it, at once.
+* Stage editor: playing is like a video editor, with a row of buttons over the
+  timeline (each with its key). The yellow line is the **marker**: it moves
+  only when you move it (click the waveform or the ruler, Home, the arrow
+  keys). **Play from marker** (Shift + Space) always starts there; **Play /
+  Pause** (Space) pauses where the song got to (a white PAUSED line) and goes
+  on from there; **Stop** (Esc) goes back to the marker; **To the start**
+  (Home). **I** and **O** mark a part to loop (or Shift + drag on the ruler)
+  and **L** turns the loop on and off. Clicking the waveform no longer paints a
+  note (only the notes' lane does), and holding Space no longer toggles play
+  and stop over and over.
+* Stage editor: a chart's hit track (the SHOT sound, your own file or one made
+  from the chart) now plays while you edit, not only in a playtest.
+* Stage editor: the Checks list scrolls and shows each check in full (the
+  EXPORT tab's too).
+* Stage editor: the course map and the height view zoom (mouse wheel) and
+  move (right-drag); *Fit* shows the whole course again, and *Timeline* shows
+  the part of the song the timeline does.
+* Stage editor: paused, the previews show the song where it was paused (not at
+  the marker); *Show: PAUSE / MARKER* on the preview switches them.
+* Stage editor: notes can have a **colour** of their own (the CHART inspector,
+  on one note or a selection: a swatch or any `#rrggbb`); the timeline, the
+  preview and the game show it.
+* Stage editor: **Make the stage from the music** (the STAGE tab, GENTLE /
+  LIVELY / WILD, *Again* for another one) lays a whole stage on the song's
+  sections, as the course and the camera are made: background colours, fog,
+  screen effects, particles, rings and arches to ride through, and scenery of
+  the game's small models. It keeps
+  your own objects, and Ctrl+Z takes it back.
+* Stage editor: the kits (PILLARS, RINGS, ...) size the model you pick to fit
+  them: a big model of the game no longer fills the view.
+
 ## 0.1.1 -- 2026-10-03
 
 From the 0.1.0 testers' feedback.

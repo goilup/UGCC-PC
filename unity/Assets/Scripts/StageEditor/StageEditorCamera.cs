@@ -28,7 +28,6 @@ namespace Ugcc
 		CamKey keyClip;                         // Ctrl+C: a key's view, for Ctrl+V
 		double keyClipHeading;                  // the course's heading where it was copied (a paste turns it to the new place)
 		int keyPage;                            // the inspector's controls: 0 simple, 1 presets, 2 every number
-		bool keyLoop;                           // L: playback loops the selected key's shot
 
 		// the preview's camera and course: the build's, and the edits made since it
 		CameraKey[] pvKeys = new CameraKey[0];  // the built chart's keys (shots made into keys by the build)
@@ -335,7 +334,7 @@ namespace Ugcc
 			if (Button(new Rect(x + aw + 4 * u, y, aw, bh), "Paste", false, keyClip != null)) PasteKey();
 			if (compareOn && officialCam != null) {
 				if (Button(new Rect(x + 2 * (aw + 4 * u), y, aw, bh), "The game's", false, KeyChanged(k))) PutBackKey(selKey);
-			} else if (Button(new Rect(x + 2 * (aw + 4 * u), y, aw, bh), keyLoop ? "Stop looping" : "Loop it", keyLoop, audio.Clip != null)) ToggleLoop();
+			} else if (Button(new Rect(x + 2 * (aw + 4 * u), y, aw, bh), LoopingKey ? "Stop looping" : "Loop it", LoopingKey, audio.Clip != null)) ToggleLoop();
 		}
 
 		void KeySimple(CamKey k, double h, float x, float y, float w, float yMax)
@@ -728,7 +727,7 @@ namespace Ugcc
 			CamKey k = KeyList[selKey];
 			if (e.type == EventType.MouseDown && (e.button == 0 || e.button == 1)) {
 				if (k.Place == CamKey.Hold) { Say("A hold keeps the view before it. Make it another kind to set a view here.", true); e.Use(); return; }
-				if (audio.Playing) StopPlayback(false);
+				if (audio.Playing) StopPlayback(true);
 				cursorBeat = k.Beat;                         // the view is set where the key starts
 				Changing();
 				flyWas = k.Clone();
@@ -801,25 +800,41 @@ namespace Ugcc
 			ShowCursor();
 		}
 
-		void ToggleLoop()
+		/// <summary>The selected key's shot, from a beat before it to the next key (the transport's loop).</summary>
+		void KeySpan(out double from, out double to)
 		{
-			keyLoop = !keyLoop;
-			if (keyLoop && selKey < 0) selKey = Math.Max(0, KeyAt(cursorBeat));
-			if (keyLoop && !audio.Playing && selKey >= 0) StartPlayback(Math.Max(Math.Ceiling(p.BeatAt(0)), KeyList[selKey].Beat - 1));
-			Say(keyLoop ? "Looping key " + (selKey + 1) + "'s shot (L again stops)." : "Not looping.");
+			List<CamKey> ks = KeyList;
+			from = Math.Max(SongStartBeat, ks[selKey].Beat - 1);
+			to = selKey + 1 < ks.Count ? ks[selKey + 1].Beat : MusicEndBeat;
 		}
 
-		/// <summary>Each frame on COURSE &amp; CAMERA: while playing, the inspector shows the key in view (or the loop
-		/// goes round).</summary>
+		/// <summary>Whether the loop is on round the selected key's shot.</summary>
+		bool LoopingKey
+		{
+			get {
+				if (!loopOn || !HasLoop || selKey < 0 || selKey >= KeyList.Count) return false;
+				double a, b;
+				KeySpan(out a, out b);
+				return Math.Abs(loopFrom - a) < 1e-6 && Math.Abs(loopTo - b) < 1e-6;
+			}
+		}
+
+		/// <summary>L on a camera key: the loop round its shot, on (or off again).</summary>
+		void ToggleLoop()
+		{
+			if (selKey < 0) selKey = Math.Max(0, KeyAt(cursorBeat));
+			if (LoopingKey) { loopOn = false; Say("Not looping."); return; }
+			double a, b;
+			KeySpan(out a, out b);
+			LoopSpan(a, b);
+			Say("Looping key " + (selKey + 1) + "'s shot (L again stops).");
+		}
+
+		/// <summary>Each frame on COURSE &amp; CAMERA: while playing, the inspector shows the key in view (not while a
+		/// loop goes round).</summary>
 		void CourseUpdate()
 		{
-			if (!KeysCamera || !audio.Playing || fly != Fly.None) return;
-			List<CamKey> ks = KeyList;
-			if (keyLoop && selKey >= 0 && selKey < ks.Count) {
-				double a = ks[selKey].Beat, b = selKey + 1 < ks.Count ? ks[selKey + 1].Beat : MusicEndBeat;
-				if (playBeat >= b) StartPlayback(Math.Max(Math.Ceiling(p.BeatAt(0)), a - 1));
-				return;
-			}
+			if (!KeysCamera || !audio.Playing || fly != Fly.None || loopOn) return;
 			if (selKey >= 0) { int i = KeyAt(playBeat); if (i >= 0) selKey = i; }
 		}
 

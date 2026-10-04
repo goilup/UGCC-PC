@@ -148,7 +148,7 @@ namespace Ugcc
 			case 0:
 				// the start page, then its song list searched for the song (a shot is taken as its frame is drawn)
 				if (p != null) { CloseProject(); tAt += 0.5; break; }
-				if (tImpView == 0) { tShot("i_start.png"); tImpView = 1; tAt += 0.3; break; }
+				if (tImpView == 0) { Enter(); tShot("i_start.png"); tImpView = 1; tAt += 0.3; break; }   // (the start page as a player opens it: the projects listed)
 				impOpen = true;
 				impFilter = a[0];
 				impStyle = style;
@@ -280,6 +280,9 @@ namespace Ugcc
 		CamKey tKeyWas;
 		List<CoursePoint> tPointsWas;
 		int tKeysWas, tConv;
+		int tSeek;
+		int tStageWas;
+		double tSeekWas, tSeekAt;
 		CameraKey[] tConvKeys;
 		RailPoint[] tConvRail;
 
@@ -480,8 +483,29 @@ namespace Ugcc
 				Next(1.6);
 				break;
 			case 2:
-				tShot("e02_song_playing.png");
-				tLog(string.Format("playing with the metronome: beat {0:0.00} after 1.6 s (expect about {1:0.00})", playBeat, p.BeatAt(p.MsAt(0) + 1600 - 60)));
+				if (tSeek == 0) {
+					tShot("e02_song_playing.png");
+					tLog(string.Format("playing with the metronome: beat {0:0.00} after 1.6 s (expect about {1:0.00})", playBeat, p.BeatAt(p.MsAt(0) + 1600 - 60)));
+					// played on from a later point, then from an earlier one (the marker moved back): it plays from there at once
+					StartPlayback(16);
+					tSeek = 1;
+					tAt += 0.8;
+					break;
+				}
+				if (tSeek == 1) {
+					tSeekWas = playBeat;
+					StartPlayback(4);
+					tSeekAt = Time.realtimeSinceStartupAsDouble;
+					tSeek = 2;
+					tAt += 0.5;
+					break;
+				}
+				{
+					double heard = (Time.realtimeSinceStartupAsDouble - tSeekAt) * 1000.0, want = p.BeatAt(p.MsAt(4) + heard - 60);
+					tLog(string.Format("played from beat 16 (at {0:0.00} after 0.8 s), then from beat 4: at {1:0.00} {2:0} ms later (expect about {3:0.00}){4}", tSeekWas, playBeat, heard, want,
+					                   Math.Abs(playBeat - want) < 0.5 ? "" : " -- WRONG: it did not go back"));
+				}
+				tSeek = 0;
 				StopPlayback(false);
 				Next(0.2);
 				break;
@@ -528,7 +552,9 @@ namespace Ugcc
 				Next(0.8);
 				break;
 			case 5: {
-				tShot("e04_inspector.png");
+				// the dual slide's inspector, the note coloured from the palette (the Colour row), then undone
+				if (!tShotDone) { SetNoteColor(new List<EdNote>(sel), NotePalette[6]); tShot("e04_inspector.png"); tShotDone = true; tAt += 0.3; break; }
+				Undo();
 				int n0 = Notes.Count;
 				TestPlace(EdType.Hit, 49);
 				int n1 = Notes.Count;
@@ -721,6 +747,41 @@ namespace Ugcc
 				// the shots made into keys and the segments into points: the same camera and course built, then undone
 				if (tConv != 2 && tConv != 3 && (needBuild || report == null || pvChart == null)) { tAt += 0.2; break; }
 				if (tConv == 0) {
+					// the transport: Home to the song's very start; a loop marked with I and O, L turning it off
+					cursorBeat = 20;
+					TestKey(KeyCode.Home);
+					bool home = Math.Abs(cursorBeat - p.BeatAt(0)) < 1e-9;
+					cursorBeat = 8;
+					TestKey(KeyCode.I);
+					cursorBeat = 12;
+					TestKey(KeyCode.O);
+					string lp = HasLoop && loopOn ? BarBeat(loopFrom) + " to " + BarBeat(loopTo) : "NONE";
+					TestKey(KeyCode.L);
+					tLog("transport: Home to the song's start " + (home ? "yes" : "NO") + "; I and O mark the loop " + lp + "; L turns it off " + (!loopOn ? "yes" : "NO"));
+					loopFrom = loopTo = double.NaN;
+					// play from the marker, pause (the marker stays), Space goes on from the pause, Esc back to the marker
+					cursorBeat = 20;
+					PlayFromMarker();
+					playBeat = 22;                                   // (as if two beats had played)
+					PlayPause();
+					bool paused = Paused && Math.Abs(playPos - 22) < 1e-9 && cursorBeat == 20;
+					// paused, the previews show the pause; Show: MARKER shows the marker
+					bool shownPause = Math.Abs(ShownBeat - 22) < 1e-9;
+					pvAtMarker = true;
+					bool shownMarker = Math.Abs(ShownBeat - 20) < 1e-9;
+					pvAtMarker = false;
+					PlayPause();
+					bool resumed = audio.Playing && Math.Abs(playStartBeat - 22) < 1e-9;
+					PlayPause();
+					TestKey(KeyCode.Escape);
+					bool back = !audio.Playing && !Paused && cursorBeat == 20;
+					PlayFromMarker();
+					bool fromMarker = Math.Abs(playStartBeat - 20) < 1e-9;
+					StopToMarker();
+					tLog("play / pause: paused with the marker where it was " + (paused ? "yes" : "NO") + "; Space goes on from the pause " + (resumed ? "yes" : "NO") +
+					     "; Esc back to the marker " + (back ? "yes" : "NO") + "; Play from marker starts there " + (fromMarker ? "yes" : "NO") +
+					     "; paused, the previews show the pause " + (shownPause ? "yes" : "NO") + " (the marker with Show: MARKER " + (shownMarker ? "yes" : "NO") + ")");
+					cursorBeat = 20;
 					tConvKeys = (CameraKey[])pvKeys.Clone();
 					tConvRail = (RailPoint[])pvRail.Clone();
 					ShotsToKeys();
@@ -794,6 +855,17 @@ namespace Ugcc
 				cursorBeat = 32;
 				AddKit(1, small[1]);
 				AddKit(5, small[2]);
+				// the kits sized to fit: the model's longest side times its scale is the kit's size (UGCC's shapes as made)
+				int[] kitsMade = { 0, 1, 5 };
+				string fits = "";
+				for (int i = 0; i < 3; i++) {
+					StageObject ko = StageD.Objects[StageD.Objects.Count - 3 + i];
+					float side = KitModelSide(ko.Model);
+					fits += (i > 0 ? "; " : "") + Kits[kitsMade[i]].ToLowerInvariant() + " " +
+					        (side > 0 ? StageProject.Fmt(side) + " long at scale " + StageProject.Fmt(ko.Scale[0]) + ": " + StageProject.Fmt(side * ko.Scale[0]) + " across"
+					                  : "one of UGCC's shapes, scale " + StageProject.Fmt(ko.Scale[0]));
+				}
+				tLog("the kits sized to fit: " + fits);
 				AddCue(CueLane.Back);
 				StageD.Background[0].Colors = new[] { "#200830", "#200830", "#401060", "#401060" };
 				AddCue(CueLane.Fx);
@@ -819,7 +891,31 @@ namespace Ugcc
 				Next(0.6);
 				break;
 			case 21:
-				tShot("e15_stage_overview.png");
+				if (tPhase == 0) {
+					if (!tShotDone) { tShot("e15_stage_overview.png"); tShotDone = true; tAt += 0.3; break; }   // (the stage as it was, then)
+					// the stage from the music (shot once built), then undone: the steps after use the stage made above
+					tStageWas = StageD.Objects.Count;
+					shapeStyle = MusicShape.Style.Wild;
+					StageFromMusic(false);
+					int autoKits = 0, autoObjects = 0;
+					foreach (StageObject o in StageD.Objects) if (o.Name.StartsWith("auto ")) { autoKits++; autoObjects += o.Copies; }
+					tLog(string.Format("the stage from the music (wild): {0} background keys, {1} fog keys, {2} effects, {3} particle cues, {4} scenery kits of {5} objects",
+					                   StageD.Background.Count, StageD.FogKeys.Count, StageD.Effects.Count, StageD.Particles.Count, autoKits, autoObjects));
+					tPhase = 1;
+					tAt += 1.0;
+					break;
+				}
+				if (tPhase == 1) {
+					if (needBuild || report == null) { tAt += 0.2; break; }
+					tLog(string.Format("built: {0} errors, {1} warnings; budget: {2} objects, at most {3} drawn at once", report.Errors, report.Warnings, budget.Objects, budget.MaxDrawn));
+					tShot("e15a_stage_from_music.png");
+					tPhase = 2;
+					tAt += 0.3;
+					break;
+				}
+				tPhase = 0;
+				Undo();
+				tLog("undone: the stage as it was " + (StageD.Objects.Count == tStageWas && !StageD.Objects.Exists(o => o.Name.StartsWith("auto ")) ? "yes" : "NO"));
 				OpenLibrary(m => { });
 				libPick = StageD.Objects[0].Model;
 				Next(0.8);
@@ -1098,6 +1194,37 @@ namespace Ugcc
 					diff = 3;
 					UseShotFile(click);
 					diff = was;
+				}
+				{
+					// the hit tracks while editing: played with the music as in a playtest (in place of the note ticks)
+					Page pg = page;
+					int dd = diff;
+					page = Page.Chart;
+					string made = "not built", mine = "no EXTRA";
+					if (pvChart != null && pvDiff == 2) {
+						diff = 2;
+						FreeTrack();
+						double t0 = Time.realtimeSinceStartupAsDouble;
+						AudioClip c = PlaybackTrack();
+						double made1 = (Time.realtimeSinceStartupAsDouble - t0) * 1000.0;
+						t0 = Time.realtimeSinceStartupAsDouble;
+						PlaybackTrack();
+						double again = (Time.realtimeSinceStartupAsDouble - t0) * 1000.0;
+						made = c != null ? c.length.ToString("0.0") + " s (made in " + made1.ToString("0") + " ms; the next Space waits " + again.ToString("0.0") + " ms)" : "NONE";
+					}
+					if (p.Charts[3] != null) { diff = 3; AudioClip c = PlaybackTrack(); mine = c != null ? c.length.ToString("0.0") + " s" : "NONE"; }
+					tLog("the hit tracks while editing: HARD made from the chart " + made + ", EXTRA the author's file " + mine);
+					// a note's own colour, from the palette: drawn in it, and written to the chart
+					EdNote cn = p.Charts[2] != null ? p.Charts[2].Find(q => !q.Fake && q.Type == EdType.Hit) : null;
+					if (cn != null) {
+						diff = 2;
+						SetNoteColor(new List<EdNote> { cn }, NotePalette[1]);
+						bool drawn = NoteColor(cn) != TypeColor(cn.Type, cn.Adlib);
+						bool written = StageProject.WriteChart(p.Charts[2]).Contains("\"color\": \"" + NotePalette[1] + "\"");
+						tLog("a HIT at beat " + StageProject.Fmt(cn.Beat) + " coloured " + NotePalette[1] + ": drawn so " + (drawn ? "yes" : "NO") + ", in the chart " + (written ? "yes" : "NO"));
+					}
+					page = pg;
+					diff = dd;
 				}
 				// installed as a custom song of UGCC-PC (into the test's own Songs folder)
 				exTarget = ExTarget.Ugcc;
