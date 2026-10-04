@@ -414,6 +414,7 @@ namespace Ugcc
 				}
 				double from = double.IsNaN(fromBeat) ? 0.0 : Math.Max(0.0, p.MsAt(fromBeat) / 1000.0);
 				playtestFrom = fromBeat;
+				playtestAuto = auto;
 				if (Playtest != null) Playtest(s, diff, auto, from);
 			} catch (Exception e) {
 				Say("Couldn't start the playtest: " + e.Message, true);
@@ -421,12 +422,24 @@ namespace Ugcc
 		}
 
 		double playtestFrom = double.NaN;
+		bool playtestAuto;
+
+		/// <summary>Whether a playtest plays itself: AUTO (top right, kept in the settings), Shift+F5 the other way.</summary>
+		bool PlaytestAuto(bool shift) { return st.editorAuto != shift; }
+
+		void ToggleAuto()
+		{
+			st.editorAuto = !st.editorAuto;
+			SaveSt();
+			Say(st.editorAuto ? "AUTO is on: playtests play themselves, to record footage. Click AUTO again to play them yourself."
+			                  : "AUTO is off: you play the playtests yourself.");
+		}
 
 		/// <summary>Back from a playtest: what it scored.</summary>
 		public void PlaytestDone(Result r, bool finished)
 		{
 			tPlayDone = true;
-			string where = double.IsNaN(playtestFrom) ? "" : " from beat " + StageProject.Fmt(playtestFrom);
+			string where = (double.IsNaN(playtestFrom) ? "" : " from beat " + StageProject.Fmt(playtestFrom)) + (playtestAuto ? " on AUTO" : "");
 			if (finished) Say(string.Format("Playtest{0}: {1:N0}   GREAT {2}  COOL {3}  GOOD {4}  MISS {5}   max chain {6}", where, r.Total, r.Great, r.Cool, r.Good, r.Miss, r.MaxChain));
 			else Say("Playtest" + where + " stopped.");
 		}
@@ -560,7 +573,9 @@ namespace Ugcc
 				bx -= 136 * u;
 				if (Button(new Rect(bx, 10 * u, 130 * u, h - 20 * u), "Save", dirty)) Save();
 				bx -= 186 * u;
-				if (Button(new Rect(bx, 10 * u, 180 * u, h - 20 * u), "Playtest  F5", false, p.Charts[diff] != null)) StartPlaytest(page == Page.Chart ? Math.Max(0, Math.Floor(cursorBeat)) : double.NaN, false);
+				if (Button(new Rect(bx, 10 * u, 180 * u, h - 20 * u), "Playtest  F5", false, p.Charts[diff] != null)) StartPlaytest(page == Page.Chart ? Math.Max(0, Math.Floor(cursorBeat)) : double.NaN, PlaytestAuto(false));
+				bx -= 106 * u;
+				if (Button(new Rect(bx, 10 * u, 100 * u, h - 20 * u), "AUTO", st.editorAuto)) ToggleAuto();
 			}
 			return h;
 		}
@@ -814,7 +829,7 @@ namespace Ugcc
 			if (ctrl && e.keyCode == KeyCode.Z) { if (e.shift) Redo(); else Undo(); e.Use(); return; }
 			if (ctrl && e.keyCode == KeyCode.Y) { Redo(); e.Use(); return; }
 			if (e.keyCode == KeyCode.F5) {
-				StartPlaytest(ctrl ? double.NaN : Math.Max(0, Math.Floor(cursorBeat)), e.shift);
+				StartPlaytest(ctrl ? double.NaN : Math.Max(0, Math.Floor(cursorBeat)), PlaytestAuto(e.shift));
 				e.Use();
 				return;
 			}

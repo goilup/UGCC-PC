@@ -282,6 +282,7 @@ namespace Ugcc
 		int tKeysWas, tConv;
 		int tSeek;
 		int tStageWas;
+		bool tAutoWas;
 		double tSeekWas, tSeekAt;
 		CameraKey[] tConvKeys;
 		RailPoint[] tConvRail;
@@ -553,8 +554,17 @@ namespace Ugcc
 				break;
 			case 5: {
 				// the dual slide's inspector, the note coloured from the palette (the Colour row), then undone
-				if (!tShotDone) { SetNoteColor(new List<EdNote>(sel), NotePalette[6]); tShot("e04_inspector.png"); tShotDone = true; tAt += 0.3; break; }
+				// (AUTO lit in the shot: the playtests play themselves)
+				if (!tShotDone) { SetNoteColor(new List<EdNote>(sel), NotePalette[6]); tAutoWas = st.editorAuto; st.editorAuto = true; tShot("e04_inspector.png"); tShotDone = true; tAt += 0.3; break; }
 				Undo();
+				// AUTO: the button turns it on and off; F5 plays on it, Shift+F5 the other way
+				st.editorAuto = false;
+				ToggleAuto();
+				bool autoOn = st.editorAuto && PlaytestAuto(false) && !PlaytestAuto(true);
+				ToggleAuto();
+				bool autoOff = !st.editorAuto && !PlaytestAuto(false) && PlaytestAuto(true);
+				st.editorAuto = tAutoWas;
+				tLog("AUTO: on, the playtests play themselves (Shift+F5 not) " + (autoOn ? "yes" : "NO") + "; off, played by hand (Shift+F5 on autoplay) " + (autoOff ? "yes" : "NO"));
 				int n0 = Notes.Count;
 				TestPlace(EdType.Hit, 49);
 				int n1 = Notes.Count;

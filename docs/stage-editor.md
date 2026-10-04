@@ -359,11 +359,15 @@ The details, and what is not done yet: [stage-project.md](stage-project.md),
 
 ## Playtest
 
-**F5** plays the chart in the game from the cursor's beat; **Shift+F5** on
-autoplay; **Ctrl+F5** from the start. It is the real game with the real
-chart, judged as a play; Esc pauses, *Back to the editor* returns, and the
-score shows in the editor's status line. Playtests are never recorded.
-A playtest needs the game data open (as for playing).
+**F5** plays the chart in the game from the cursor's beat; **Ctrl+F5** from
+the start. **AUTO** (top right, beside *Playtest*) makes the playtests play
+themselves, on autoplay with AUTO on the screen, to record footage; it stays
+on (kept with your settings) until you click it again. **Shift+F5** plays the
+other way for once (on autoplay with AUTO off, by hand with it on).
+It is the real game with the real chart, judged as a play; Esc pauses, *Back
+to the editor* returns, and the score shows in the editor's status line.
+Playtests are never recorded. A playtest needs the game data open (as for
+playing).
 
 ## Saving
 

@@ -51,6 +51,8 @@ From the 0.1.1 testers' feedback.
   your own objects, and Ctrl+Z takes it back.
 * Stage editor: the kits (PILLARS, RINGS, ...) size the model you pick to fit
   them: a big model of the game no longer fills the view.
+* Stage editor: an **AUTO** toggle beside *Playtest* (top right): playtests
+  play themselves, to record footage. It stays on until you turn it off.
 
 ## 0.1.1 -- 2026-10-03
 
