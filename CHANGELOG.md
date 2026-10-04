@@ -2,9 +2,9 @@
 
 The versions given out, newest first ([docs/releasing.md](docs/releasing.md)).
 
-## 0.1.2 -- unreleased
+## 0.1.2 -- 2026-10-03
 
-From the 0.1.1 testers' feedback.
+From the 0.1.1 testers' feedback, and new things for the stage editor.
 
 * Fixed: **autoplay** was not PERFECT on some songs. On 16 GC4MAX charts it
   took the note right after a SCRATCH or BEAT too early (its last wiggle or
@@ -47,8 +47,8 @@ From the 0.1.1 testers' feedback.
   LIVELY / WILD, *Again* for another one) lays a whole stage on the song's
   sections, as the course and the camera are made: background colours, fog,
   screen effects, particles, rings and arches to ride through, and scenery of
-  the game's small models. It keeps
-  your own objects, and Ctrl+Z takes it back.
+  the game's small models. It keeps your own objects, and Ctrl+Z takes it
+  back.
 * Stage editor: the kits (PILLARS, RINGS, ...) size the model you pick to fit
   them: a big model of the game no longer fills the view.
 * Stage editor: an **AUTO** toggle beside *Playtest* (top right): playtests
