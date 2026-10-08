@@ -79,7 +79,32 @@ typedef struct {
 	bool   has_fx_color;
 	u32    fx_color;          /* the hit effect's tint (color2) */
 	u8     flags;             /* the AD-LIB flag as the chart has it (0: 2 for an AD-LIB) */
+	/* the bounce (GC4MAX's BOUND notes, game.decrypted.exe 0x5e8f40): a fly-in that bounces in, this many whole hops
+	 * (small), from bounce_at (g43, as the game has it: the bounce point is that much of the fly-in's distance out,
+	 * above 1 counted down from 2; 1.4 the games' default) */
+	u32    bounces;
+	float  bounce_at;
+	/* the note's own arrow (fA, fB, fC: its length, yaw and elevation), as an import keeps it where the games use more of
+	 * it than the build makes: a slide's (its fly-in path and guide line in 3D; used while it still points `dir` on
+	 * screen), a guide line's without a fly-in, a MULTI's */
+	bool   has_arrow;
+	float  arrow[3];
+	u8     flag_18;           /* the chart's flag 18, as an import keeps it (the arcade copies it into a judge field nothing reads:
+	                           * game.decrypted.exe 0x5d07a0; no effect) */
+	bool   has_spin;
+	float  spin;              /* a MULTI's turn (g4f; the build's 112.5 when not given) */
+	/* a DUAL SLIDE's second arrow's own values, where the game's chart has them differ from the note's (an import's):
+	 * PJ_PART_* says which; the arrow used while it still points dir2 */
+	u32    part_mask;
+	s16    part_s[9];
+	u8     part_flag_18, part_flag_25, part_flag_26;
+	float  part_arrow[3], part_fD, part_fE, part_fF, part_length, part_g43;
+	u32    part_color, part_color2, part_small;
 } PjNote;
+
+enum { PJ_PART_ARROW = 1u << 0, PJ_PART_LOOK = 1u << 1, PJ_PART_FLAG18 = 1u << 2, PJ_PART_FLY = 1u << 3, PJ_PART_GUIDE = 1u << 4,
+       PJ_PART_APPEAR = 1u << 5, PJ_PART_FLY_FROM = 1u << 6, PJ_PART_FLY_END = 1u << 7, PJ_PART_LENGTH = 1u << 8, PJ_PART_COLOR = 1u << 9,
+       PJ_PART_COLOR2 = 1u << 10, PJ_PART_SMALL = 1u << 11, PJ_PART_G43 = 1u << 12 };
 
 /* a chart's own timing lists (section 0: Miss, Unmute, Limit, Mute), kept by an import */
 typedef struct { u32 time, kind; float value; } PjTiming;
@@ -94,6 +119,9 @@ typedef struct {
 	u32       ntiming[4];
 	u32*      tempo_ms;           /* the chart's own BPM records [ms, bpm] pairs (an import's chart whose tempo differs from the song's) */
 	u32       ntempo_ms;
+	/* the chart's own ends (section 0's p0 the song's, p1 the rail's, p2 the course's: seconds), as an import keeps them
+	 * where they are not the project's end; NaN: the build's (the project's end) */
+	float     ends[3];
 } PjChart;
 
 /* the course: segments from the music's start, or the points as they are */
@@ -185,9 +213,14 @@ typedef struct {
 typedef struct {
 	char   name[26];          /* what objects call it */
 	char   game_name[32];     /* in the chart and the song's model/ folder: u<tag>_<name>, never one of the games' */
-	char*  file;              /* in the project folder: .obj .gltf .glb .tumo */
+	char*  file;              /* in the project folder: .obj .gltf .glb .tumo, or a .png picture */
 	float  scale;
 	bool   z_up, mirror;
+	/* a picture (picture.c): made into one flat model per colour, u<tag>_<name>_<1..n>, its objects one per colour;
+	 * at most pic_colors colours and pic_triangles triangles, pic_pixels across, on both sides unless pic_one_side */
+	bool   picture;
+	u32    pic_colors, pic_triangles, pic_pixels;
+	bool   pic_one_side;
 } PjModel;
 
 /* the way's lookahead and the fog over the song (stage.json "way" / "fog" "keys": section 1 and its extension blocks) */
@@ -217,6 +250,7 @@ typedef struct {
 	s32         custom;               /* the project's own model it names, -1: the game's */
 	s32         b;                    /* its table-B entry, -1 none */
 	bool        wire, pulse, nofade;
+	bool        hidden;               /* the editor's: kept (its children move with it) but never drawn */
 	float       f[16];                /* T 0..2, S 3..5, R 6..8 (the game's angles), RGBA 9..12, 13..15 */
 	s16         parent;               /* the scene object it moves with, -1 none */
 	u8          tag3;                 /* its byte in the sidecar's tag-3 block */

@@ -6,8 +6,9 @@
 // list (a wireframe object draws that instead).  Everything is recorded into
 // a command buffer on the play camera before its opaque pass, so it draws
 // first, in exactly this order, under the marks (which do not test depth).
-// The game dims its stage target by 0.92 before the play layer: the colours
-// are scaled by that here.
+// The colours are the chart's as they are: the arcade does not dim its stage
+// (game.decrypted.exe draws it straight to the frame; Wai Wai Party's 0.92 is
+// its own), and its lines are one pixel of its 720 x 1280 frame.
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -19,8 +20,6 @@ namespace Ugcc
 {
 	public sealed class StageRenderer : IDisposable
 	{
-		const float Brightness = 0.92f;
-
 		readonly Stage stage;
 		readonly UCamera cam;
 		readonly Mesh[] meshes;
@@ -33,7 +32,12 @@ namespace Ugcc
 		readonly StageItem[] items;
 		readonly ScreenFx fx = new ScreenFx();
 		readonly Particles particles;                            // section 5 (null: none)
-		readonly Color[] bgColors = new Color[4];
+		readonly Color[] bgColors = new Color[9];                // the 3 x 3 grid's points, row by row from the top left
+		// the four corners, split from the top right to the bottom left (0x5796f0); the grid's four quarters, each
+		// split from the centre to its corner (0x57a9b0 at 0x642693..0x642975)
+		static readonly int[] QuadTris = { 0, 2, 6, 6, 2, 8 };
+		static readonly int[] GridTris = { 0, 1, 4, 0, 4, 3, 1, 2, 4, 2, 5, 4, 3, 4, 6, 4, 7, 6, 4, 5, 8, 4, 8, 7 };
+		bool bgGrid;
 		static readonly int ColorId = Shader.PropertyToID("_Color");
 		static readonly int FogColorId = Shader.PropertyToID("_UgccFogColor");
 		static readonly int FogDensityId = Shader.PropertyToID("_UgccFogDensity");
@@ -82,9 +86,10 @@ namespace Ugcc
 			lineMat = new Material(Resources.Load<Shader>("UgccStageLine"));
 			bgMat = new Material(Resources.Load<Shader>("UgccStageBg"));
 			bgQuad = new Mesh { name = "stage background" };
-			bgQuad.vertices = new[] { new Vector3(-1, 1, 0), new Vector3(1, 1, 0), new Vector3(-1, -1, 0), new Vector3(1, -1, 0) };
-			bgQuad.triangles = new[] { 0, 1, 2, 2, 1, 3 };
+			bgQuad.vertices = new[] { new Vector3(-1, 1, 0), new Vector3(0, 1, 0), new Vector3(1, 1, 0), new Vector3(-1, 0, 0), new Vector3(0, 0, 0),
+			                          new Vector3(1, 0, 0), new Vector3(-1, -1, 0), new Vector3(0, -1, 0), new Vector3(1, -1, 0) };
 			bgQuad.colors = bgColors;
+			bgQuad.triangles = QuadTris;
 			bgQuad.bounds = new Bounds(Vector3.zero, Vector3.one * 1.0e6f);
 			bgQuad.MarkDynamic();
 			items = new StageItem[Math.Max(1, s.Info.ObjectCount)];
@@ -126,19 +131,26 @@ namespace Ugcc
 		{
 			cb.Clear();
 			if (env.HasBg != 0) {
-				bgColors[0] = new Color(env.Bg00, env.Bg01, env.Bg02, 1f) * Brightness;
-				bgColors[1] = new Color(env.Bg10, env.Bg11, env.Bg12, 1f) * Brightness;
-				bgColors[2] = new Color(env.Bg20, env.Bg21, env.Bg22, 1f) * Brightness;
-				bgColors[3] = new Color(env.Bg30, env.Bg31, env.Bg32, 1f) * Brightness;
+				bool grid = env.BgGrid != 0;
+				bgColors[0] = new Color(env.Bg00, env.Bg01, env.Bg02, 1f);
+				bgColors[2] = new Color(env.Bg10, env.Bg11, env.Bg12, 1f);
+				bgColors[6] = new Color(env.Bg20, env.Bg21, env.Bg22, 1f);
+				bgColors[8] = new Color(env.Bg30, env.Bg31, env.Bg32, 1f);
+				bgColors[1] = new Color(env.BgT0, env.BgT1, env.BgT2, 1f);
+				bgColors[3] = new Color(env.BgL0, env.BgL1, env.BgL2, 1f);
+				bgColors[4] = new Color(env.BgC0, env.BgC1, env.BgC2, 1f);
+				bgColors[5] = new Color(env.BgR0, env.BgR1, env.BgR2, 1f);
+				bgColors[7] = new Color(env.BgB0, env.BgB1, env.BgB2, 1f);
 				bgQuad.colors = bgColors;
+				if (grid != bgGrid) { bgGrid = grid; bgQuad.triangles = grid ? GridTris : QuadTris; }
 				cb.DrawMesh(bgQuad, Matrix4x4.identity, bgMat, 0, 0);
 			}
 			fx.Record(cb, env, view);                                // section 6, after the background (0x6d4d0)
 			cb.SetGlobalFloat(FogDensityId, env.FogOn != 0 ? env.FogDensity : 0f);
-			// lines 1.5 frame pixels wide (the arcade's 720-wide frame), never under one of ours
-			cb.SetGlobalFloat(LineWidthId, Mathf.Max(1f, 1.5f * Mathf.Min(view.W, view.H) / 720f));
+			// lines one frame pixel wide (the arcade's D3D lines in its 720 x 1280 frame), never under one of ours
+			cb.SetGlobalFloat(LineWidthId, FramePixel(view));
 			cb.SetGlobalVector(ViewportId, new Vector4(view.W, view.H, 0f, 0f));
-			cb.SetGlobalColor(FogColorId, new Color(env.FogR * Brightness, env.FogG * Brightness, env.FogB * Brightness, 1f));
+			cb.SetGlobalColor(FogColorId, new Color(env.FogR, env.FogG, env.FogB, 1f));
 			int n = stage.Eval(tMs, items);
 			Drawn = n;
 			for (int i = 0; i < n; i++) {
@@ -149,7 +161,7 @@ namespace Ugcc
 				m.m10 = it.M10; m.m11 = it.M11; m.m12 = it.M12; m.m13 = it.M13;
 				m.m20 = it.M20; m.m21 = it.M21; m.m22 = it.M22; m.m23 = it.M23;
 				m.m30 = it.M30; m.m31 = it.M31; m.m32 = it.M32; m.m33 = it.M33;
-				mpb.SetColor(ColorId, new Color(it.R * Brightness, it.G * Brightness, it.B * Brightness, it.A));
+				mpb.SetColor(ColorId, new Color(it.R, it.G, it.B, it.A));
 				Mesh mesh = meshes[it.Model];
 				if (it.Wire != 0) {
 					if (edgeMeshes[it.Model] != null) cb.DrawMesh(edgeMeshes[it.Model], m, lineMat, 0, 0, mpb);
@@ -162,6 +174,10 @@ namespace Ugcc
 		}
 
 		public void Clear() { cb.Clear(); }
+
+		/// <summary>One pixel of the arcade's 720 x 1280 frame in ours (the frame's width spans the view's
+		/// shorter side), never under one.</summary>
+		public static float FramePixel(ScreenFx.View view) { return Mathf.Max(1f, Mathf.Min(view.W, view.H) / 720f); }
 
 		public void Dispose()
 		{

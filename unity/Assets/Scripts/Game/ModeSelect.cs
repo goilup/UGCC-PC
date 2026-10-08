@@ -83,7 +83,7 @@ namespace Ugcc
 		{
 			int was = tab;
 			tab = Mathf.Clamp(t, 0, TabCount - 1);
-			if (tab != was) tabAt = Now;
+			if (tab != was) { tabAt = Now; MenuSounds.Play(MenuSounds.Se.Tab); }
 			choices.Clear();
 			choice = 0;
 			listScroll = 0f;
@@ -182,12 +182,14 @@ namespace Ugcc
 			do { n += d; } while (n >= 0 && n < choices.Count && choices[n].Header);
 			if (n < 0 || n >= choices.Count) return;
 			choice = n;
+			MenuSounds.Play(MenuSounds.Se.Move);
 		}
 
 		/// <summary>Enter on a list tab: choose the row (switch an on / off one), a ring bursting from it.</summary>
 		void PickChoice()
 		{
 			if (choice < 0 || choice >= choices.Count || choices[choice].Header) return;
+			MenuSounds.Play(MenuSounds.Se.Decide);
 			choices[choice].Pick();
 			burstAt = Now;
 			burstAtPos = lastChoicePos;
@@ -224,7 +226,7 @@ namespace Ugcc
 				int n = diff + d;
 				if (n < 0 || n > 3) break;
 				diff = n;
-				if (song.Info.HasChart(Slot)) { pick = 0f; return; }
+				if (song.Info.HasChart(Slot)) { pick = 0f; MenuSounds.Play(MenuSounds.Se.Move); return; }
 			}
 			diff = was;
 		}
@@ -232,6 +234,7 @@ namespace Ugcc
 		void SwapStyle()
 		{
 			if (!song.Info.HasStyle(1 - style)) return;
+			MenuSounds.Play(MenuSounds.Se.Tab);
 			style = 1 - style;
 			Fix(1);
 		}
@@ -239,6 +242,7 @@ namespace Ugcc
 		void BeginStart()
 		{
 			if (leaveAt >= 0f) return;
+			MenuSounds.Play(MenuSounds.Se.Decide);
 			leaveAt = Now;
 			burstAt = Now;
 			burstAtPos = lastCardPos;
@@ -285,7 +289,7 @@ namespace Ugcc
 			} else {
 				repeatDir = 0;
 			}
-			if (back && Back != null) Back();
+			if (back && Back != null) { MenuSounds.Play(MenuSounds.Se.Cancel); Back(); }
 			else if (go && tab != 0) PickChoice();
 			else if (go) BeginStart();
 		}

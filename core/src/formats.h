@@ -113,7 +113,7 @@ typedef struct __attribute__((packed)) {
 /* fmt <IIBBBB9hBB7f3IfI5fIHH3f  size 120 */
 typedef struct __attribute__((packed)) {
 	u32 time_ms;          /* 0x00 file +0x00 */
-	u32 end_ms;           /* 0x04 derived: t + length_beats*60000/bpm integrated over the BPM map; 0 if not sustained */
+	u32 end_ms;           /* 0x04 derived: t + length_beats*60000/bpm(t), the tempo where it starts (src_chart.c end_ms); 0 if not sustained */
 	u8  type;             /* 0x08 file +0x04 AFTER the flags!=0 -> 1 rewrite  [chart-format.md 4.1 rewrite 1] */
 	u8  flags;            /* 0x09 file +0x05 */
 	u8  cls;              /* 0x0a derived WCH_CLS_* */

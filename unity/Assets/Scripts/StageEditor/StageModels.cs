@@ -259,7 +259,11 @@ namespace Ugcc
 		public string Name = "", File = "", Tag = "";
 		public double Scale = 1;
 		public bool ZUp, Mirror;
+		// a picture (a .png): made into a flat model per colour (core picture.c) -- at most Colors colours and Triangles
+		// triangles (both sides unless Sides is 1), at most Pixels across, its longer side 10 units x Scale
+		public int Colors = 16, Triangles = 5000, Pixels = 128, Sides = 2;
 		public JObj Src;
+		public bool IsPicture { get { return File.EndsWith(".png", System.StringComparison.OrdinalIgnoreCase); } }
 		public OwnModel Clone() { return (OwnModel)MemberwiseClone(); }
 	}
 
@@ -319,8 +323,20 @@ namespace Ugcc
 		public List<FogKey> FogKeys = new List<FogKey>();
 		public JObj Raw, FogSrc, WaySrc;                                // as read (null: made here): their other keys are kept (an import's "scene")
 
-		/// <summary>The game's own scene objects an import keeps (stage.json "scene"; not edited here).</summary>
-		public int SceneCount { get { List<object> a = Raw != null ? Raw.Arr("scene") : null; return a != null ? a.Count : 0; } }
+		/// <summary>The game's own scene objects an import keeps (stage.json "scene", each a JObj as written: its transform,
+		/// look, parent and key channels); the STAGE tab edits them. An edit replaces the object with a copy (SceneEdit),
+		/// so an undo's snapshot keeps the one it had.</summary>
+		public List<object> Scene;
+		public int SceneCount { get { return Scene != null ? Scene.Count : 0; } }
+
+		/// <summary>Scene object i, made this snapshot's own to change (after Changing()): a copy of its members.</summary>
+		public JObj SceneEdit(int i)
+		{
+			JObj src = Scene[i] as JObj, o = new JObj();
+			if (src != null) foreach (string k in src.Keys) o[k] = src[k];
+			Scene[i] = o;
+			return o;
+		}
 
 		/// <summary>The author's own model of that name, or null (one of the game's).</summary>
 		public OwnModel Own(string name) { return Models.Find(m => m.Name == name); }
@@ -335,6 +351,7 @@ namespace Ugcc
 			d.Models = Models.ConvertAll(x => x.Clone());
 			d.WayKeys = WayKeys.ConvertAll(x => x.Clone());
 			d.FogKeys = FogKeys.ConvertAll(x => x.Clone());
+			if (Scene != null) d.Scene = new List<object>(Scene);
 			return d;
 		}
 
@@ -354,6 +371,7 @@ namespace Ugcc
 			JObj j = Json.Parse(text) as JObj;
 			if (j == null) throw new FormatException("stage.json is not a { ... } object");
 			StageData d = new StageData { Raw = j, FogSrc = j.Obj("fog"), WaySrc = j.Obj("way") };
+			if (j.Arr("scene") != null) d.Scene = new List<object>(j.Arr("scene"));
 			List<object> bg = j.Arr("background");
 			if (bg != null)
 				foreach (object o in bg) {
@@ -394,7 +412,8 @@ namespace Ugcc
 					JObj e = o as JObj;
 					if (e == null) continue;
 					d.Models.Add(new OwnModel { Name = e.Str("name", ""), File = e.Str("file", ""), Tag = e.Str("tag", ""), Scale = e.Num("scale", 1),
-					                            ZUp = e.Str("up", "y") == "z", Mirror = e.Bool("mirror", false), Src = e });
+					                            ZUp = e.Str("up", "y") == "z", Mirror = e.Bool("mirror", false),
+					                            Colors = (int)e.Num("colors", 16), Triangles = (int)e.Num("triangles", 5000), Pixels = (int)e.Num("pixels", 128), Sides = (int)e.Num("sides", 2), Src = e });
 				}
 			List<object> objs = j.Arr("objects");
 			if (objs != null)
@@ -495,7 +514,13 @@ namespace Ugcc
 					if (m.Scale != 1) s.Append(", \"scale\": ").Append(Json.Num(m.Scale));
 					if (m.ZUp) s.Append(", \"up\": \"z\"");
 					if (m.Mirror) s.Append(", \"mirror\": true");
-					Json.Rest(s, m.Src, "name", "file", "tag", "scale", "up", "mirror");
+					if (m.IsPicture) {
+						if (m.Colors != 16) s.Append(", \"colors\": ").Append(m.Colors);
+						if (m.Triangles != 5000) s.Append(", \"triangles\": ").Append(m.Triangles);
+						if (m.Pixels != 128) s.Append(", \"pixels\": ").Append(m.Pixels);
+						if (m.Sides == 1) s.Append(", \"sides\": 1");
+					}
+					Json.Rest(s, m.Src, "name", "file", "tag", "scale", "up", "mirror", "colors", "triangles", "pixels", "sides");
 					s.Append(i + 1 < Models.Count ? " },\n" : " }\n");
 				}
 				parts.Add(s.Append("\t]").ToString());
@@ -566,7 +591,8 @@ namespace Ugcc
 				parts.Add(s.Append("\t]").ToString());
 			}
 			b.Append(string.Join(",\n", parts.ToArray()));
-			RestLines(b, Raw, "background", "fog", "way", "particle_spread", "models", "objects", "effects", "particles");
+			RestLines(b, Raw, "background", "fog", "way", "particle_spread", "models", "objects", "effects", "particles", "scene");
+			if (Scene != null && Scene.Count > 0) b.Append(",\n\t\"scene\": ").Append(Json.Lines(Scene, "\t\t"));
 			return b.Append("\n}\n").ToString();
 		}
 

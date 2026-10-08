@@ -92,25 +92,29 @@ namespace Ugcc
 			}
 			if (tab != 0 && Tabs != null && Tabs.Length > 1) {
 				Tab = (Tab + tab + Tabs.Length) % Tabs.Length;
+				MenuSounds.Play(MenuSounds.Se.Tab);
 				Sel = 0;
 				if (TabChanged != null) TabChanged(Tab);
 			}
 			if (Items.Count > 0) {
 				Sel = Mathf.Clamp(Sel, 0, Items.Count - 1);
 				MenuRow it = Items[Sel];
-				if (h != 0 && it.Adjust != null && !it.Disabled) it.Adjust(h);
-				if (act && it.Activate != null && !it.Disabled) it.Activate();
+				if (h != 0 && it.Adjust != null && !it.Disabled) { it.Adjust(h); MenuSounds.Play(MenuSounds.Se.Move); }
+				if (act && it.Activate != null && !it.Disabled) { MenuSounds.Play(MenuSounds.Se.Decide); it.Activate(); }
 			}
+			if (back) MenuSounds.Play(MenuSounds.Se.Cancel);
 			return back ? MenuResult.Back : MenuResult.None;
 		}
 
 		void Move(int d)
 		{
 			if (Items.Count == 0) return;
+			int was = Sel;
 			for (int k = 0; k < Items.Count; k++) {
 				Sel = (Sel + d + Items.Count) % Items.Count;
 				if (!Items[Sel].Disabled) break;
 			}
+			if (Sel != was) MenuSounds.Play(MenuSounds.Se.Move);
 		}
 
 		/// <summary>Draw in `area` (GUI space); u = the menus' unit (Ui.Unit).</summary>
@@ -144,7 +148,7 @@ namespace Ugcc
 				for (int i = 0; i < Tabs.Length; i++) {
 					Rect tr = new Rect(x + i * tw + (Ui.Gc4 ? 14 * u : 0f), y, tw - (Ui.Gc4 ? 34 : 6) * u, 46 * u);
 					Ui.Tab(tr, Tabs[i], i == Tab, u);
-					if (GUI.Button(tr, GUIContent.none, GUIStyle.none)) { Tab = i; Sel = 0; top = 0; if (TabChanged != null) TabChanged(Tab); }
+					if (GUI.Button(tr, GUIContent.none, GUIStyle.none)) { if (Tab != i) MenuSounds.Play(MenuSounds.Se.Tab); Tab = i; Sel = 0; top = 0; if (TabChanged != null) TabChanged(Tab); }
 				}
 				y += 62 * u;
 			}
@@ -182,9 +186,13 @@ namespace Ugcc
 					if (!it.Disabled && GUI.Button(r, GUIContent.none, GUIStyle.none)) {
 						Sel = i;
 						// a click on the value's left / right third steps it; elsewhere it activates
-						if (it.Adjust != null && ev.mousePosition.x > r.x + r.width * 0.45f)
+						if (it.Adjust != null && ev.mousePosition.x > r.x + r.width * 0.45f) {
 							it.Adjust(ev.mousePosition.x < r.x + r.width * 0.72f ? -1 : 1);
-						else if (it.Activate != null) it.Activate();
+							MenuSounds.Play(MenuSounds.Se.Move);
+						} else if (it.Activate != null) {
+							MenuSounds.Play(MenuSounds.Se.Decide);
+							it.Activate();
+						}
 					}
 				}
 				// the scroll bar, when the rows do not all fit

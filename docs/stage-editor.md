@@ -30,8 +30,8 @@ list (*Continue*), the others by when they were last changed.
 points and its camera the game's own keys, both edited point by point and key
 by key on COURSE & CAMERA (*Shape from the music* and *Auto camera* replace
 them). What you don't change is saved exactly as the game has it. The STAGE tab edits its
-background, fog, way, effects and particles and adds your objects beside the
-game's scene, which it keeps as it is. Where a difficulty has its own course,
+background, fog, way, effects and particles, the game's own scene objects (see
+STAGE), and adds your objects beside them. Where a difficulty has its own course,
 camera or stage (the game's charts differ), tabs on the preview of the COURSE &
 CAMERA and STAGE tabs pick the difficulty, and the line under them says whose
 files you are editing; undo returns to the difficulty a change was made on.
@@ -100,6 +100,10 @@ on the preview switches them to the marker.
 A slide's arrow is the direction **on screen**: whatever the course and the
 camera do, the build solves it so the game shows it pointing that way.
 
+**AD-LIB** on a note of any type makes it an AD-LIB, which the games play as a
+tap, whatever its type: the timeline shows it as one (an A, no length or
+arrow). Its length or arrow is kept, for when it is not an AD-LIB again.
+
 **Colour**: the selected notes (one or many) in a colour of their own -- a swatch, or
 any `#rrggbb` typed in -- or *Its type's* again. The timeline, the preview and
 the game show them in it.
@@ -116,6 +120,9 @@ units off the rail, glides in as it approaches, and **Lands** that many beats
 before its time; **Yaw** and **Height** (degrees, in the world: the course's
 turns turn them on screen) say where from, or RIGHT, LEFT, ABOVE, BELOW,
 AHEAD, BEHIND. The playtest shows it (the official charts' fly-ins too).
+**Bounces** makes it bounce in (GC4 MAX's BOUND notes): it waits **Bounce at**
+that far out (0 on the note, 1 where it flies in from), then hops that many
+times along the way in and lands on the note at its time.
 
 **Hit track** (no note selected, below the chart's numbers): the arcade's
 `SHOT.wav` for this chart -- every note's sound in one track that plays with
@@ -127,13 +134,16 @@ arcade's do, with the chosen tap set's (or UGCC's) ad-lib and free-tap sounds
 over it.
 The editor plays it with the music too, in place of the note ticks.
 
-**Recording**: RECORD (or Tab) plays the song from a bar before the cursor;
-play the notes with the game's controls and they land on the grid. A press
-is a HIT, both presses together a CRITICAL, a press held half a beat or
-more a HOLD (both: a DUAL HOLD). The sticks and the direction keys are
-SLIDEs in their direction, both together a DUAL SLIDE, a direction held a
-SLIDE HOLD. A face button or d-pad button is a press and a direction at
-once: it records as a HIT. Esc stops; Ctrl+Z takes the whole take back.
+**Recording**: RECORD (or Tab) records from the **marker** (a red REC tag):
+the song plays from a bar before it, to come in on, and what you play from
+the marker on is kept. With a loop marked and on (I, O, L), it records just
+that part and stops at its end (REC END). Play the notes with the game's
+controls and they land on the grid. A press is a HIT, both presses
+together a CRITICAL, a press held half a beat or more a HOLD (both: a DUAL
+HOLD). The sticks and the direction keys are SLIDEs in their direction, both
+together a DUAL SLIDE, a direction held a SLIDE HOLD. A face button or d-pad
+button is a press and a direction at once: it records as a HIT. Esc stops;
+Ctrl+Z takes the whole take back.
 
 **Checks**: every change is built in the background with the same build as
 `ugcc_build`, and the game's rules are checked (docs/stage-project.md
@@ -292,6 +302,15 @@ chart's camera.
 - **+ Object** opens the **library**: every model of the game data, filtered by
   name, turning in a preview with its size and counts. Pick one and it stands
   on the course at the cursor's beat.
+- **The game's** (over the object list, on an imported song): the game's own
+  scene objects, each with its model, when it first shows and what it moves
+  with. Click one (Shift or Ctrl for more; *All with this model* picks every
+  one of its model) to change its model, position, scale, rotation, colour,
+  wireframe, beat pulse and end fade; a change goes to every one picked (a
+  move or turn by the same step, a scale by the same factor). Their keys --
+  when they show, how they move, turn, grow and change colour -- stay as the
+  game has them. *Hidden* keeps an object (what moves with it still moves) but
+  never draws it; *Delete* removes those that nothing moves with.
 - **Your own models**: in the library, *Import a model...* takes an `.obj`,
   a glTF (`.gltf`, `.glb`) or a `.tumo` into the project's `models` folder
   (the stage carries it). The YOUR OWN side lists them, turning, with their
@@ -299,6 +318,19 @@ chart's camera.
   verdict: within the real games' limits, or past them (a stage with it is
   then UGCC only). Its scale, *Z up* and *Mirror* are set there; *Use it*
   places it like any model.
+- **Pictures**: *Import a model or picture...* takes a `.png` too. The real
+  games draw a stage object in one colour and never load a stage model's
+  textures (only the player's avatar has textured models), so the build makes
+  a picture into **one flat model per colour** -- that colour's pixels as
+  rectangles -- each placed as an object of its own wherever the picture's
+  object is. The library shows it as the games will draw it, with its size,
+  colours, triangles and bytes. **Colours** (2 to 32), **Triangles** (the most
+  it may take; 5,000 by default, a quarter of what a stage keeps to) and
+  **Pixels** (the most across) set how detailed it is: it comes out at the
+  largest size, then with the most colours, that fit. Pixel art with no more
+  colours than asked comes out exactly. **Both sides** (on by default) makes
+  it show from behind too, which the arcade needs. Its longer side is 10 units
+  at scale 1. Pixels under half see-through are left out.
 - **UGCC's shapes** (under the YOUR OWN list): CUBE, PILLAR, RING, SPHERE,
   STAR, PYRAMID, FRAME -- simple models of UGCC's own, sized for the kits,
   added to the project as an `.obj` like an imported model. With **no game
@@ -331,6 +363,14 @@ chart's camera.
 
 *Install* makes the stage a custom song in UGCC-PC's Songs folder (its own
 models with it), listed under CUSTOM when you leave the editor.
+
+**Include the game's models** (beside *Install*; off until you turn it on):
+installs and exports then carry copies of the game's models the stage uses, from
+your game data, so the stage shows them without that game -- an imported
+song's scene, or the game's models you placed. Turning it on is accepting that
+those files are the game's and that sharing them is up to you. Without it an
+install names the game's models and finds them in the game data where it plays,
+and an export to a real game needs that game to have them.
 
 The exports to the real games are **off for now**, until they have been
 confirmed on a Switch and a cabinet. To try them anyway, start UGCC-PC with
@@ -387,4 +427,6 @@ To put the stage in the song list without the editor: `build/ugcc_build.exe "<pr
 - The exports to the real games are off until confirmed on the hardware;
   they replace a song (adding one to a game's list is not done yet).
 - Your own models are flat-coloured, as the games' are: textures are left
-  out.
+  out. The games cannot texture a stage model at all (only the player's
+  avatar loads a model's pictures), so a picture becomes flat colour models
+  (above).

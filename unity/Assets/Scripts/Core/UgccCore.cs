@@ -47,20 +47,31 @@ namespace Ugcc.Core
 		public int AppearMs, VanishMs;   // the mark's time on screen (its approach length in beats; its window + 4 beats)
 		// the hit effect the chart asks for (docs/hit-effects.md): a GOOD / COOL / GREAT plays clip FxClip
 		// over sprite list FxList, tinted FxRgba; a held mark throws SparkClip / SparkList sparks
-		public short FxList, FxClip, FxDir, SparkList, SparkClip, Reserved;
+		public short FxList, FxClip, FxDir, SparkList, SparkClip;
+		public short Guide;              // 1: the guide line shows while the mark waits (flag_26; not a SLIDE HOLD's or an AD-LIB's)
 		public uint Rgba, FxRgba;        // 0xRRGGBBAA
 		// the fly-in (flag_25): the head is drawn at (X, Y, Z) + Fly x (1 - p), p going 0 -> 1 from FlyFromMs to FlyToMs
 		public float FlyX, FlyY, FlyZ;
 		public int FlyFromMs, FlyToMs;
+		// the bounce (GC4MAX's BOUND notes): the head bounces along Fly, at (X, Y, Z) + Fly x (BounceA - |sin(BouncePh x p)|)
+		// -- waiting BounceA of the way out, hopping, landing on the rail at p = 1; BouncePh 0: no bounce
+		public float BounceA, BouncePh;
+		// the guide line: from (X, Y, Z) + Arrow x GuideReach to the rail point, or to the head of a bouncing mark (Arrow:
+		// the arrow vector, which is Fly on a mark that flies in, and there on every mark)
+		public float ArrowX, ArrowY, ArrowZ;
+		public float GuideReach;
 		public bool IsAdlib { get { return Flags != 0; } }      // any flag: an AD-LIB (the games: flags != 0; bit 1 on most, bit 0 on a few)
 		public bool FliesIn { get { return FlyX != 0f || FlyY != 0f || FlyZ != 0f; } }
+		public bool Bounces { get { return FliesIn && BouncePh != 0f; } }
 
-		/// <summary>How far off the rail the head still is at nowMs (1 - p of the fly-in; 0 on the rail).</summary>
+		/// <summary>How far off the rail the head still is at nowMs, as a part of Fly: 1 - p of the fly-in, or the bounce's
+		/// BounceA - |sin(BouncePh x p)| (game.decrypted.exe 0x5e8f40); 0 on the rail.</summary>
 		public float FlyLeft(int nowMs)
 		{
-			if (!FliesIn || FlyToMs <= FlyFromMs || nowMs >= FlyToMs) return 0f;      // p = 1: on the rail
-			if (nowMs <= FlyFromMs) return 1f;
-			return 1f - (nowMs - FlyFromMs) / (float)(FlyToMs - FlyFromMs);
+			if (!FliesIn) return 0f;
+			float p = FlyToMs <= FlyFromMs || nowMs >= FlyToMs ? 1f : nowMs <= FlyFromMs ? 0f : (nowMs - FlyFromMs) / (float)(FlyToMs - FlyFromMs);
+			if (BouncePh != 0f) return BounceA - (float)System.Math.Abs(System.Math.Sin(BouncePh * p));
+			return 1f - p;
 		}
 	}
 
@@ -232,7 +243,7 @@ namespace Ugcc.Core
 		public int CheckOnly;          // build and check, write nothing
 		public int LinkMedia;          // song.ini names the project's music and jacket where they are (no copies)
 		public int OnlyDiff;           // -1 every chart, else 0..3
-		public int Reserved;
+		public int GameModels;         // 1: the game's models the stage uses are copied into the song (the author accepted)
 		public double FromBeat;        // a playtest from this beat (NaN: every note)
 	}
 
@@ -282,6 +293,17 @@ namespace Ugcc.Core
 		[MarshalAs(UnmanagedType.ByValArray, SizeConst = 200)] public byte[] Error;
 	}
 
+	/// <summary>A picture made into flat colour models (ugcc_picture_convert): a model and an object per colour.</summary>
+	[StructLayout(LayoutKind.Sequential)]
+	public struct PictureReport
+	{
+		public int Ok, Width, Height;   // the pixels it is made of (cropped to its opaque part, scaled down to fit)
+		public int Colors, Triangles, MaxVertices, Bytes;
+		public int Fits;                // within its triangles (else the smallest it could be made)
+		public int GameLimits, Issues;
+		[MarshalAs(UnmanagedType.ByValArray, SizeConst = 200)] public byte[] Error;
+	}
+
 	[StructLayout(LayoutKind.Sequential)]
 	public struct ImageInfo
 	{
@@ -315,6 +337,8 @@ namespace Ugcc.Core
 	{
 		public int HasBg;
 		public float Bg00, Bg01, Bg02, Bg03, Bg10, Bg11, Bg12, Bg13, Bg20, Bg21, Bg22, Bg23, Bg30, Bg31, Bg32, Bg33;   // TL TR BL BR
+		public int BgGrid;                                   // 1: the 3 x 3 grid, with the middles below
+		public float BgC0, BgC1, BgC2, BgC3, BgT0, BgT1, BgT2, BgT3, BgB0, BgB1, BgB2, BgB3, BgL0, BgL1, BgL2, BgL3, BgR0, BgR1, BgR2, BgR3;   // centre, top, bottom, left, right
 		public int FogOn;
 		public float FogDensity, FogR, FogG, FogB, FogA;
 		public float Pulse;
@@ -418,20 +442,21 @@ namespace Ugcc.Core
 		[DllImport(Dll, CallingConvention = CC)] public static extern void ugcc_image_free(IntPtr im);
 
 		[DllImport(Dll, CallingConvention = CC)] public static extern IntPtr ugcc_game_chart_load_path(IntPtr g, byte[] utf8Path, float camDistScale);
-		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_build(byte[] utf8Project, byte[] utf8SongsDir, ref BuildOptions opt, out BuildResult result);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_build(byte[] utf8Project, byte[] utf8SongsDir, ref BuildOptions opt, IntPtr modelsFrom, out BuildResult result);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_issue(int index, out Issue issue);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_import(IntPtr game, int index, int style, byte[] utf8ProjectsDir, byte[] utf8Name, int replace, out BuildResult result);
-		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_export(byte[] utf8Project, IntPtr g, int songId, byte[] utf8OutDir, int checkOnly, byte[] jacketRgba, int jacketW, int jacketH, out ExportResult result);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_export(byte[] utf8Project, IntPtr g, int songId, byte[] utf8OutDir, int checkOnly, byte[] jacketRgba, int jacketW, int jacketH, IntPtr modelsFrom, out ExportResult result);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_project_export_file(int index, out ExportFile file);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_song_replaceable(IntPtr g, int index, [Out] byte[] why, int whyN);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_wav_write(byte[] utf8Path, float[] pcm, int frames, int channels, int rate);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_chart_rate(byte[] utf8Path, int diff, [Out] float[] result);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_model_convert(byte[] utf8Src, float scale, int zUp, int mirror, byte[] utf8Dst, out ModelReport report);
+		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_picture_convert(byte[] utf8Src, int colors, int triangles, int pixels, int oneSide, float scale, byte[] rgba, int rgbaCap, out PictureReport report);
 
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_model_info(IntPtr g, byte[] utf8Name, out ModelInfo info);
 		[DllImport(Dll, CallingConvention = CC)] public static extern int ugcc_game_model_data(IntPtr g, byte[] utf8Name, [Out] float[] verts, [Out] int[] tris, [Out] int[] lines, [Out] int[] edges);
 
-		public const int ApiVersion = 18;
+		public const int ApiVersion = 20;
 
 		public static string LastError { get { return Utf8(ugcc_last_error()); } }
 
@@ -473,7 +498,7 @@ namespace Ugcc.Core
 			                 typeof(ReplayRecord), typeof(Event), typeof(MarkState), typeof(PlayState), typeof(Result),
 			                 typeof(GameInfo), typeof(SongInfo), typeof(AudioInfo), typeof(ImageInfo), typeof(StageInfo), typeof(ModelInfo),
 			                 typeof(StageItem), typeof(StageEnv), typeof(Spawner), typeof(BuildOptions), typeof(BuildResult), typeof(Issue),
-			                 typeof(ExportResult), typeof(ExportFile), typeof(ModelReport), typeof(CameraKey) };
+			                 typeof(ExportResult), typeof(ExportFile), typeof(ModelReport), typeof(CameraKey), typeof(PictureReport) };
 			for (int i = 0; i < types.Length; i++) {
 				int native = ugcc_struct_size(i), managed = Marshal.SizeOf(types[i]);
 				if (native != managed) return types[i].Name + ": " + managed + " bytes here, " + native + " in the core";
@@ -765,11 +790,12 @@ namespace Ugcc.Core
 		public string Folder = "";
 		public readonly System.Collections.Generic.List<BuildIssue> Issues = new System.Collections.Generic.List<BuildIssue>();
 
-		public static BuildReport Run(string project, string songsDir, BuildOptions opt)
+		/// <summary>modelsFrom: the game whose models opt.GameModels copies into the song (null: none).</summary>
+		public static BuildReport Run(string project, string songsDir, BuildOptions opt, Game modelsFrom = null)
 		{
 			BuildResult r;
 			BuildReport rep = new BuildReport();
-			rep.Ok = Native.ugcc_project_build(Native.Utf8Z(project), Native.Utf8Z(songsDir), ref opt, out r) != 0;
+			rep.Ok = Native.ugcc_project_build(Native.Utf8Z(project), Native.Utf8Z(songsDir), ref opt, modelsFrom != null ? modelsFrom.Handle : IntPtr.Zero, out r) != 0;
 			rep.Errors = r.Errors;
 			rep.Warnings = r.Warnings;
 			rep.GameLimits = r.GameLimits;
@@ -819,12 +845,14 @@ namespace Ugcc.Core
 		public readonly System.Collections.Generic.List<BuildIssue> Issues = new System.Collections.Generic.List<BuildIssue>();
 		public readonly System.Collections.Generic.List<ExportedFile> Files = new System.Collections.Generic.List<ExportedFile>();
 
-		/// <summary>jacket: w x h RGBA8, top row first (null: the game's stays).</summary>
-		public static ExportReport Run(string project, Game game, int songId, string outDir, bool checkOnly, byte[] jacket, int w, int h)
+		/// <summary>jacket: w x h RGBA8, top row first (null: the game's stays); modelsFrom: a game whose models are copied in
+		/// where `game` has not got one the stage uses (null: none).</summary>
+		public static ExportReport Run(string project, Game game, int songId, string outDir, bool checkOnly, byte[] jacket, int w, int h, Game modelsFrom = null)
 		{
 			ExportResult r;
 			ExportReport rep = new ExportReport();
-			rep.Ok = Native.ugcc_project_export(Native.Utf8Z(project), game.Handle, songId, Native.Utf8Z(outDir), checkOnly ? 1 : 0, jacket, jacket != null ? w : 0, jacket != null ? h : 0, out r) != 0;
+			rep.Ok = Native.ugcc_project_export(Native.Utf8Z(project), game.Handle, songId, Native.Utf8Z(outDir), checkOnly ? 1 : 0, jacket, jacket != null ? w : 0, jacket != null ? h : 0,
+			                                     modelsFrom != null ? modelsFrom.Handle : IntPtr.Zero, out r) != 0;
 			rep.Errors = r.Errors;
 			rep.Warnings = r.Warnings;
 			rep.Root = Native.Utf8(r.Root);
@@ -868,6 +896,36 @@ namespace Ugcc.Core
 				Issue x;
 				if (Native.ugcc_project_issue(i, out x) == 0) break;
 				m.Issues.Add(new BuildIssue { Severity = x.Severity, HasBeat = x.HasBeat != 0, Beat = x.Beat, File = Native.Utf8(x.File), Text = Native.Utf8(x.Text) });
+			}
+			return m;
+		}
+	}
+
+	/// <summary>A picture made into flat colour models as the build makes them (ugcc_picture_convert): the numbers, the
+	/// checks, and the picture as the games will draw it (Rgba, Report.Width x Report.Height from the top).</summary>
+	public sealed class PictureImport
+	{
+		public bool Ok;
+		public PictureReport Report;
+		public string Error = "";
+		public byte[] Rgba;
+		public readonly System.Collections.Generic.List<BuildIssue> Issues = new System.Collections.Generic.List<BuildIssue>();
+		public bool FitsGames { get { return Ok && Report.GameLimits == 0; } }
+
+		public static PictureImport Run(string src, int colors, int triangles, int pixels, bool oneSide, double scale)
+		{
+			PictureImport m = new PictureImport();
+			byte[] buf = new byte[512 * 512 * 4];
+			m.Ok = Native.ugcc_picture_convert(Native.Utf8Z(src), colors, triangles, pixels, oneSide ? 1 : 0, (float)scale, buf, buf.Length, out m.Report) != 0;
+			m.Error = Native.Utf8(m.Report.Error);
+			for (int i = 0; i < m.Report.Issues; i++) {
+				Issue x;
+				if (Native.ugcc_project_issue(i, out x) == 0) break;
+				m.Issues.Add(new BuildIssue { Severity = x.Severity, HasBeat = x.HasBeat != 0, Beat = x.Beat, File = Native.Utf8(x.File), Text = Native.Utf8(x.Text) });
+			}
+			if (m.Ok && m.Report.Width > 0 && m.Report.Height > 0) {
+				m.Rgba = new byte[m.Report.Width * m.Report.Height * 4];
+				Array.Copy(buf, m.Rgba, m.Rgba.Length);
 			}
 			return m;
 		}

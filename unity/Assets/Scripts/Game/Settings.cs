@@ -20,8 +20,12 @@ namespace Ugcc
 		public float masterVolume = 1f;
 		public float musicVolume = 0.8f;
 		public float hitVolume = 0.8f;         // the hit sounds (the arcade's hit track, Wai Wai Party's sound set)
+		public float menuVolume = 0.8f;        // the menus' sounds (the game's own: MenuSounds)
 		public bool showFastSlow = true;       // FAST / SLOW at the rider for a hit that was not GREAT
-		public bool showTimingInfo = false;    // the clock / frame-rate line (F3)
+		public bool showTimingInfo = false;    // the clock / frame-rate line (F4)
+		public int cameraZoom = 0;             // the play camera's zoom, -10 (out: sees more) .. +10 (in); 0 the game's own framing
+		public string zoomOutKeys = "<Keyboard>/f2";   // the zoom's keys / buttons in a play (Input System paths, comma-separated)
+		public string zoomInKeys = "<Keyboard>/f3";
 		public bool fullscreen = false;
 		public bool showStage = true;          // the 3D stage behind the play field
 		public string controls = "";           // the play's controls (Controls.Save; empty: the defaults)
@@ -46,6 +50,7 @@ namespace Ugcc
 		public bool editorMetronome = true;    // the editor's metronome and note ticks while it plays
 		public bool editorTicks = true;
 		public bool editorAuto = false;       // the editor's playtests on autoplay (AUTO: to record footage)
+		public bool editorGameModels = false; // installs and exports carry the game's models the stage uses (the author accepted they are the game's files)
 		public string exportWwpGame = "";      // the stage editor's export: Wai Wai Party's game folder (when the open game is not it)
 		public string exportArcadeGame = "";   // ... an arcade version's
 		public int exportWwpSong = -1;         // the song each export replaces (its id)

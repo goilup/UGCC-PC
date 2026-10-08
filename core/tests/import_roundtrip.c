@@ -3,7 +3,7 @@
  * every song of a game folder is imported as a stage project, the project is read back and
  * built, and each chart built is compared with the game's own, section by section.  What the
  * game plays and shows must come back the same: the notes (time, type, AD-LIB, sustain, the
- * slide's direction on screen, fly-in, colour, effect ids, appear), the rail, the camera keys,
+ * slide's direction on screen, fly-in, bounce, colour, effect ids, appear), the rail, the camera keys,
  * the way and fog track, the background, the screen effects, the particles and the scene
  * (every object, its transform, parent and key channels).
  *
@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../include/ugcc_core.h"
 #include "../src/datfile.h"
 #include "../src/gamedir.h"
 #include "../src/gz.h"
@@ -30,12 +31,16 @@
 #include "../src/ufile.h"
 
 enum { D_NOTES_N, D_NOTE_TIME, D_NOTE_TYPE, D_NOTE_FLAGS, D_NOTE_LOOK, D_NOTE_COLOR, D_NOTE_FX, D_NOTE_APPEAR, D_NOTE_LEN, D_NOTE_DIR,
-       D_NOTE_FLY, D_NOTE_GUIDE, D_NOTE_MULTI, D_PARTNER, D_RAIL, D_CAMERA, D_WAY, D_FOG, D_TINT, D_BACK, D_GRID, D_FX, D_PART,
-       D_SCENE_N, D_SCENE_OBJ, D_SCENE_KEYS, D_PARENT, D_TAG3, D_TEMPO, D_S0T, D_TIMING, D_N };
+       D_NOTE_FLY, D_NOTE_BOUNCE, D_NOTE_GUIDE, D_NOTE_MULTI, D_NOTE_FLAG18, D_PARTNER, D_RAIL, D_CAMERA, D_WAY, D_FOG, D_TINT, D_BACK, D_GRID, D_FX, D_PART,
+       D_SCENE_N, D_SCENE_OBJ, D_SCENE_KEYS, D_PARENT, D_TAG3, D_TEMPO, D_S0T, D_ENDS, D_TIMING,
+       G_LOAD, G_INFO, G_TIME, G_TYPE, G_DIR, G_POS, G_SHOW, G_FX, G_COLOR, G_FLY, G_BOUNCE, G_GUIDE, G_DUAL, D_N };
 static const char* k_names[D_N] = { "note count", "note time", "note type", "AD-LIB flags", "note effect ids", "note colour", "effect tint",
-	"appear", "sustain", "slide direction (> 0.5 degrees)", "fly-in", "guide line", "multi", "dual slide partner", "rail", "camera keys", "way track",
+	"appear", "sustain", "slide direction (> 0.5 degrees)", "fly-in", "bounce (BOUND)", "guide line", "multi", "flag 18", "dual slide partner", "rail", "camera keys", "way track",
 	"fog track", "rider tint", "background", "3x3 background", "screen effects", "particles", "scene object count", "scene object", "scene keys",
-	"parents", "tag-3 bytes", "tempo records", "section 0 way / fog", "timing lists" };
+	"parents", "tag-3 bytes", "tempo records", "section 0 way / fog", "song / rail / course ends", "timing lists",
+	"game: does not load", "game: chart info", "game: note time / end", "game: note type / flags", "game: slide direction (> 0.05 degrees)",
+	"game: note position", "game: on screen from / to", "game: hit effect", "game: note colours", "game: fly-in path", "game: bounce",
+	"game: guide line", "game: dual slide partner" };
 static long diffs[D_N];
 /* the biggest scenes of the game's own charts (what the build's stage limits are measured against) */
 static u32 big_models, big_objects, big_keys;
@@ -134,7 +139,9 @@ static void compare(const DatChart* a, const DatSidecar* as, const DatChart* b, 
 		const DatNote *x = &a->notes[i], *y = &b->notes[i];
 		bool slide = x->type == 2 || x->type == 10;
 		if (x->time_ms != y->time_ms) { bad(D_NOTE_TIME, "%g ms -> %g ms", x->time_ms, y->time_ms); continue; }
-		if (x->type != y->type) bad(D_NOTE_TYPE, "%g -> %g", x->type, y->type);
+		/* (an AD-LIB of type 0 comes back a HIT: the games play every AD-LIB as one, src_chart.c's rewrite 1) */
+		if (x->type != y->type && !(x->flags && x->type == 0 && y->type == 1)) bad(D_NOTE_TYPE, "%g -> %g", x->type, y->type);
+		if (x->flag_18 != y->flag_18) bad(D_NOTE_FLAG18, "%g -> %g", x->flag_18, y->flag_18);
 		if (x->flags != y->flags) bad(D_NOTE_FLAGS, "%g -> %g", x->flags, y->flags);
 		if (memcmp(x->s, y->s, sizeof x->s)) bad(D_NOTE_LOOK, "s[0] %g -> %g", x->s[0], y->s[0]);
 		if (x->color != y->color) bad(D_NOTE_COLOR, "%08.0f -> %08.0f", x->color, y->color);
@@ -142,14 +149,16 @@ static void compare(const DatChart* a, const DatSidecar* as, const DatChart* b, 
 		if (x->fD != y->fD) bad(D_NOTE_APPEAR, "%g -> %g", x->fD, y->fD);
 		if ((x->type == 3 || x->type == 4 || x->type == 5 || x->type == 10 || x->type == 15) && x->length != y->length) bad(D_NOTE_LEN, "%g -> %g", x->length, y->length);
 		if (slide) {
-			float ta = render_project_arrow_theta(ra, a->n4, wa, a->n2, &(WchNote){ .time_ms = x->time_ms, .type = 2, .fA = x->fA, .fB_deg = x->fB, .fC_deg = x->fC });
-			float tb = render_project_arrow_theta(rb, b->n4, wb, b->n2, &(WchNote){ .time_ms = y->time_ms, .type = 2, .fA = y->fA, .fB_deg = y->fB, .fC_deg = y->fC });
+			float ta = render_project_arrow_theta(ra, a->n4, wa, a->n2, &(WchNote){ .time_ms = x->time_ms, .type = 2, .fA = x->fA > 0.0f ? x->fA : 1.0f, .fB_deg = x->fB, .fC_deg = x->fC });
+			float tb = render_project_arrow_theta(rb, b->n4, wb, b->n2, &(WchNote){ .time_ms = y->time_ms, .type = 2, .fA = y->fA > 0.0f ? y->fA : 1.0f, .fB_deg = y->fB, .fC_deg = y->fC });
 			if (fabsf(wrap180(ta - tb)) > 0.5f) bad(D_NOTE_DIR, "%g -> %g degrees", ta, tb);
 		}
 		if (x->flag_25 != y->flag_25 || (x->flag_25 && (x->fE != y->fE || x->fF != y->fF || x->fA != y->fA || (!slide && (x->fB != y->fB || x->fC != y->fC)))))
 			bad(D_NOTE_FLY, "fA %g -> %g", x->fA, y->fA);
+		/* the bounce (small, g43: game.decrypted.exe 0x5e8f40), kept to the bit */
+		if (x->small != y->small || memcmp(&x->g43, &y->g43, sizeof x->g43)) bad(D_NOTE_BOUNCE, "small %g -> %g", (double)x->small, (double)y->small);
 		if (x->flag_26 != y->flag_26) bad(D_NOTE_GUIDE, "%g -> %g", x->flag_26, y->flag_26);
-		if (x->type == 6 && (x->g47 != y->g47 || x->g4b != y->g4b)) bad(D_NOTE_MULTI, "hits %g -> %g", x->g47, y->g47);
+		if (x->type == 6 && (x->g47 != y->g47 || x->g4b != y->g4b || x->g4f != y->g4f)) bad(D_NOTE_MULTI, "hits %g -> %g", x->g47, y->g47);
 	}
 	/* the DUAL SLIDE partners: each of the game's at a time the build has one too, pointing the same way on screen */
 	if (la) {
@@ -165,9 +174,23 @@ static void compare(const DatChart* a, const DatSidecar* as, const DatChart* b, 
 				continue;
 			}
 			{
-				float ta = render_project_arrow_theta(ra, a->n4, wa, a->n2, &(WchNote){ .time_ms = x->time_ms, .type = 2, .fA = x->fA, .fB_deg = x->fB, .fC_deg = x->fC });
-				float tb = render_project_arrow_theta(rb, b->n4, wb, b->n2, &(WchNote){ .time_ms = y->time_ms, .type = 2, .fA = y->fA, .fB_deg = y->fB, .fC_deg = y->fC });
+				float ta = render_project_arrow_theta(ra, a->n4, wa, a->n2, &(WchNote){ .time_ms = x->time_ms, .type = 2, .fA = x->fA > 0.0f ? x->fA : 1.0f, .fB_deg = x->fB, .fC_deg = x->fC });
+				float tb = render_project_arrow_theta(rb, b->n4, wb, b->n2, &(WchNote){ .time_ms = y->time_ms, .type = 2, .fA = y->fA > 0.0f ? y->fA : 1.0f, .fB_deg = y->fB, .fC_deg = y->fC });
 				if (fabsf(wrap180(ta - tb)) > 0.5f) bad(D_PARTNER, "%g -> %g degrees", ta, tb);
+				/* and its own values, every one the game reads */
+				/* (the fly-in's times only on a fly-in, as for the notes: nothing else reads them) */
+				if (memcmp(x->s, y->s, sizeof x->s) || x->flag_18 != y->flag_18 || x->flag_25 != y->flag_25 || x->flag_26 != y->flag_26 || x->fD != y->fD ||
+				    (x->flag_25 && (x->fE != y->fE || x->fF != y->fF)) || ((x->type == 3 || x->type == 4 || x->type == 5 || x->type == 10 || x->type == 15) && x->length != y->length) ||
+				    x->color != y->color || x->color2 != y->color2 || x->small != y->small ||
+				    x->g43 != y->g43 || x->fA != y->fA || x->type != y->type || x->flags != y->flags)
+				{
+					bad(D_PARTNER, "values at %g ms (colour %08.0f)", x->time_ms, y->color);
+					if (shown[D_PARTNER] <= 4)
+						printf("      s %d flag_18 %d/%d fly %d/%d guide %d/%d fD %g/%g fE %g/%g fF %g/%g len %g/%g col %08x/%08x col2 %08x/%08x small %u/%u g43 %g/%g fA %g/%g type %d/%d flags %d/%d\n",
+						       memcmp(x->s, y->s, sizeof x->s) != 0, x->flag_18, y->flag_18, x->flag_25, y->flag_25, x->flag_26, y->flag_26, x->fD, y->fD,
+						       x->fE, y->fE, x->fF, y->fF, x->length, y->length, x->color, y->color, x->color2, y->color2, x->small, y->small, x->g43, y->g43,
+						       x->fA, y->fA, x->type, y->type, x->flags, y->flags);
+				}
 			}
 		}
 	}
@@ -185,6 +208,11 @@ static void compare(const DatChart* a, const DatSidecar* as, const DatChart* b, 
 	/* section 0's way and fog, the tempo, the timing lists */
 	if (a->s0.has_t && (a->s0.t0 != b->s0.t0 || a->s0.t1 != b->s0.t1 || a->s0.t2 != b->s0.t2 || a->s0.t3 != b->s0.t3 || a->s0.t4 != b->s0.t4 ||
 	                    a->s0.t5 != b->s0.t5 || a->s0.t6 != b->s0.t6)) bad(D_S0T, "t1 %g -> %g", a->s0.t1, b->s0.t1);
+	/* the song's, the rail's and the course's ends (to the millisecond; the song's, which goes through the project's tempo
+	 * map in beats, within one: the play ends 1.5 s after it) */
+	if (labs(lroundf(a->s0.p0 * 1000.0f) - lroundf(b->s0.p0 * 1000.0f)) > 1 || labs(lroundf(a->s0.p1 * 1000.0f) - lroundf(b->s0.p1 * 1000.0f)) > 1 ||
+	    lroundf(a->s0.p2 * 1000.0f) != lroundf(b->s0.p2 * 1000.0f))
+		bad(D_ENDS, "course %g s -> %g s", a->s0.p2, b->s0.p2);
 	/* the tempo: the same BPM in force at every record's time of either (a record repeating the tempo is no change) */
 	{
 		const DatS0 *x = &a->s0, *y = &b->s0;
@@ -268,6 +296,102 @@ static void compare(const DatChart* a, const DatSidecar* as, const DatChart* b, 
 	free(ra); free(rb); free(wa); free(wb);
 }
 
+/* ---- what the game reads: both charts through the game's own loader (ugcc_chart_load, src_chart.c's rewrites
+ * and all), every note's and partner's fields as the play and the draw use them, the slide directions with a
+ * play bound (the judge's own angle) ---- */
+
+static const char* g_tmp;
+static const char* g_path = "";
+
+static bool vsame(const float* a, const float* b, float tol) { int k; for (k = 0; k < 3; k++) if (!(fabsf(a[k] - b[k]) <= tol)) return false; return true; }
+
+static UgccNote* game_notes(UgccChart* c, int diff, bool duals, int32_t* n)
+{
+	UgccChartInfo ci;
+	UgccNote* v;
+	ugcc_chart_info(c, &ci);
+	*n = duals ? ci.dual_count : ci.note_count;
+	v = (UgccNote*)calloc((size_t)*n + 1, sizeof *v);
+	if (!v) { *n = 0; return NULL; }
+	ugcc_play_begin(c, diff, 1);                                   /* (theta_deg is filled while a play is bound) */
+	*n = duals ? ugcc_chart_duals(c, 0, *n, v) : ugcc_chart_notes(c, 0, *n, v);
+	ugcc_play_end();
+	return v;
+}
+
+static void game_note(const UgccNote* x, const UgccNote* y, bool partner)
+{
+	bool slide = x->type == UGCC_NOTE_SLIDE || x->type == UGCC_NOTE_SLIDE_HOLD;
+	if (x->time_ms != y->time_ms || x->end_ms != y->end_ms) { bad(partner ? G_DUAL : G_TIME, "%g ms -> end %g ms", x->time_ms, y->end_ms); return; }
+	if (x->type != y->type || x->flags != y->flags) bad(partner ? G_DUAL : G_TYPE, "%g -> %g", x->type, y->type);
+	if (slide && !(fabsf(wrap180(x->theta_deg - y->theta_deg)) <= 0.05f)) {
+		bad(partner ? G_DUAL : G_DIR, "%g -> %g degrees", x->theta_deg, y->theta_deg);
+		if (shown[partner ? G_DUAL : G_DIR] <= 4) printf("      at %d ms, type %d, flags %d\n", x->time_ms, x->type, x->flags);
+	}
+	if (!fsame_n(x->pos, y->pos, 3)) bad(G_POS, "at %g ms (x %g)", x->time_ms, y->pos[0]);
+	if (x->appear_ms != y->appear_ms || x->vanish_ms != y->vanish_ms) {
+		bad(G_SHOW, "from %g -> %g ms", x->appear_ms, y->appear_ms);
+		if (shown[G_SHOW] <= 4) printf("      at %d ms, type %d: to %d -> %d ms (%s)\n", x->time_ms, x->type, x->vanish_ms, y->vanish_ms, g_path);
+	}
+	if (x->fx_list != y->fx_list || x->fx_clip != y->fx_clip || x->fx_dir != y->fx_dir || x->spark_list != y->spark_list || x->spark_clip != y->spark_clip)
+		bad(G_FX, "list %g -> %g", x->fx_list, y->fx_list);
+	if (x->rgba != y->rgba || x->fx_rgba != y->fx_rgba) bad(partner ? G_DUAL : G_COLOR, "%08.0f -> %08.0f", x->rgba, y->rgba);
+	if (!vsame(x->fly, y->fly, 1e-3f) || x->fly_from_ms != y->fly_from_ms || x->fly_to_ms != y->fly_to_ms) {
+		bad(G_FLY, "at %g ms: fly x %g", x->time_ms, y->fly[0]);
+		if (shown[G_FLY] <= 4) printf("      type %d: fly (%g %g %g) -> (%g %g %g), %d..%d -> %d..%d ms\n", x->type, x->fly[0], x->fly[1], x->fly[2],
+		                              y->fly[0], y->fly[1], y->fly[2], x->fly_from_ms, x->fly_to_ms, y->fly_from_ms, y->fly_to_ms);
+	}
+	if (!fsame(x->bounce_a, y->bounce_a) || !fsame(x->bounce_ph, y->bounce_ph)) bad(G_BOUNCE, "at %g ms: %g", x->time_ms, y->bounce_a);
+	if (x->guide != y->guide || (x->guide && (!vsame(x->arrow, y->arrow, 1e-3f) || !fsame(x->guide_reach, y->guide_reach))))
+		bad(G_GUIDE, "at %g ms: arrow x %g", x->time_ms, y->arrow[0]);
+}
+
+static void compare_game(const char* orig_path, int diff, const DatChart* built, const DatSidecar* bs)
+{
+	char path[1400], ext[1400];
+	size_t n = 0, m = 0;
+	u8 *d = dat_chart_write(built, &n), *e = bs->n ? dat_sidecar_write(bs, &m) : NULL;
+	UgccChart *a = NULL, *b = NULL;
+	UgccChartInfo ia, ib;
+	int32_t na = 0, nb = 0, k;
+	UgccNote *va = NULL, *vb = NULL;
+	int dual;
+	g_path = orig_path;
+	u_join(path, sizeof path, g_tmp, "rt_game.dat");
+	u_join(ext, sizeof ext, g_tmp, "rt_game_ext.dat");
+	u_remove(ext);
+	if (!d || !u_write_all(path, d, n) || (e && !u_write_all(ext, e, m))) { bad(G_LOAD, "the build could not be written (%g, %g)", 0, 0); goto done; }
+	a = ugcc_chart_load(orig_path);
+	b = ugcc_chart_load(path);
+	if (!a || !b) { bad(G_LOAD, "original %g, built %g", (double)(a != NULL), (double)(b != NULL)); goto done; }
+	ugcc_chart_info(a, &ia);
+	ugcc_chart_info(b, &ib);
+	if (ia.note_count != ib.note_count || ia.dual_count != ib.dual_count || ia.rail_count != ib.rail_count || ia.last_note_ms != ib.last_note_ms ||
+	    ia.rail_end_ms != ib.rail_end_ms || abs(ia.end_ms - ib.end_ms) > 1 || ia.max_chain_ref != ib.max_chain_ref)
+	{
+		bad(G_INFO, "notes %g -> %g", ia.note_count, ib.note_count);
+		if (shown[G_INFO] <= 4) printf("      duals %d -> %d, rail %d -> %d, last note %d -> %d, rail end %d -> %d, end %d -> %d, max chain %d -> %d\n",
+		                              ia.dual_count, ib.dual_count, ia.rail_count, ib.rail_count, ia.last_note_ms, ib.last_note_ms, ia.rail_end_ms, ib.rail_end_ms,
+		                              ia.end_ms, ib.end_ms, ia.max_chain_ref, ib.max_chain_ref);
+	}
+	for (dual = 0; dual < 2; dual++) {
+		va = game_notes(a, diff, dual != 0, &na);
+		vb = game_notes(b, diff, dual != 0, &nb);
+		if (na != nb) bad(dual ? G_DUAL : G_INFO, "%g -> %g", na, nb);
+		for (k = 0; k < na && k < nb; k++) {
+			game_note(&va[k], &vb[k], dual != 0);
+			if (!dual && (va[k].dual < 0) != (vb[k].dual < 0)) bad(G_DUAL, "at %g ms: %g", va[k].time_ms, vb[k].dual);
+		}
+		free(va); free(vb);
+		va = vb = NULL;
+	}
+done:
+	if (a) ugcc_chart_free(a);
+	if (b) ugcc_chart_free(b);
+	free(d);
+	free(e);
+}
+
 int main(int argc, char** argv)
 {
 	GameDir g;
@@ -286,6 +410,7 @@ int main(int argc, char** argv)
 	if ((e = gamedir_open(argv[1], &g)) != NULL) { printf("%s: %s\n", argv[1], e); return 1; }
 	snprintf(tmp, sizeof tmp, "%s", keep ? keep : "build/import_rt");
 	u_mkdirs(tmp);
+	g_tmp = tmp;
 	printf("%s: %u songs, style %d\n", argv[1], g.count, style);
 	for (i = 0; i < g.count; i++) {
 		const GdSong* s = &g.songs[i];
@@ -325,7 +450,11 @@ int main(int argc, char** argv)
 			pj_issues_free(&is);
 			continue;
 		}
-		if (is.warnings) warned++;
+		if (is.warnings) {
+			u32 j;
+			warned++;
+			for (j = 0, a = 0; j < is.n && a < 2; j++) if (is.v[j].severity == PJ_WARN) { printf("  %-14s warning: %s %g: %s\n", cur, is.v[j].file, is.v[j].beat, is.v[j].text); a++; }
+		}
 		for (d = 0; d < 4; d++) {
 			DatChart orig, built;
 			DatSidecar os, bs;
@@ -343,7 +472,10 @@ int main(int argc, char** argv)
 				printf("  %-14s %s DOES NOT BUILD\n", cur, pj_diff_names[d]);
 				for (j = 0, a = 0; j < bi.n && a < 4; j++) if (bi.v[j].severity == PJ_ERROR) { printf("      %s %g: %s\n", bi.v[j].file, bi.v[j].beat, bi.v[j].text); a++; }
 				failed++;
-			} else compare(&orig, &os, &built, &bs);
+			} else {
+				compare(&orig, &os, &built, &bs);
+				compare_game(s->text[GD_TEXT_CHART_PATH + style * 4 + d], d, &built, &bs);
+			}
 			dat_chart_free(&built);
 			dat_sidecar_free(&bs);
 			dat_chart_free(&orig);

@@ -47,6 +47,7 @@ typedef struct {
 	s32 time_ms;
 	u32 c[9];                  /* c0..c3 the corners, c4..c8 (block 1) the 3 x 3 grid's rest */
 	u8  lerp, pulse;
+	u8  grid;                  /* block 1's flag: draw the 3 x 3 grid (0x641db0) */
 } StS8;
 
 /* section 5, the spawner track (chart-sections.md 6): from time_ms on, every `every`
@@ -123,9 +124,10 @@ void stage_model_free(StModel* m);
 /* The objects to draw at t, in section-9 order; pulse = the beat pulse. */
 u32  stage_eval(StageScene* sc, s32 t_ms, float pulse, StageItem* out, u32 max);
 
-/* The background's four corner colours (TL TR BL BR, RGBA 0..1) at t; false
- * when the chart has none. */
-bool stage_bg(const StageScene* sc, s32 t_ms, float pulse, float c[4][4]);
+/* The background's colours (RGBA 0..1) at t: the four corners TL TR BL BR, then
+ * (when *grid: the 3 x 3 grid) the centre, top, bottom, left and right middles;
+ * false when the chart has none. */
+bool stage_bg(const StageScene* sc, s32 t_ms, float pulse, float c[9][4], bool* grid);
 
 /* The fog at t. */
 void stage_fog(const StageScene* sc, s32 t_ms, bool* on, float* density, float rgba[4]);

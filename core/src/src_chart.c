@@ -102,23 +102,19 @@ static void rail_at(const SrcPoint* p, u32 n, s64 t, float out[3])
 	out[2] = (float)((double)p[i].z + ((double)p[i + 1].z - (double)p[i].z) * u);
 }
 
-/* t + `beats` integrated over the BPM map; int() truncation (wchfmt.end_ms) */
+/* t + `beats` at the tempo where the sustain starts, int() truncated: the game's mark+0xb0 = t + length_beats x
+ * 60000 / bpm(t) (wwp3ds game-rules.md 3.6, from its code), NOT integrated over a tempo change inside the sustain.
+ * The charts agree: a sustain crossing a tempo change (GC4MAX 93, GC1EX 18, Wai Wai Party 207) never has a note
+ * starting inside it read this way, while integrated 25 would.  (wwp3ds tools/chart2wch.py integrates, "as a
+ * precaution": its .wch differs from this image in those end times; tools/test_native_reader.py checks just that.) */
 static s64 end_ms(const WchBpm* bpm, u32 nb, s64 t, float beats)
 {
-	double tt = (double)t, remaining = (double)beats;
-	u32 k;
-	for (k = 0; k < nb; k++) {
-		double bt = (double)bpm[k].time_ms, beat_ms;
-		bool has_next = k + 1 < nb;
-		double nxt = has_next ? (double)bpm[k + 1].time_ms : 0.0;
-		if (bt > tt) continue;
-		if (has_next && nxt <= tt) continue;
-		beat_ms = 60000.0 / (double)bpm[k].bpm;
-		if (!has_next || tt + remaining * beat_ms <= nxt) return (s64)(tt + remaining * beat_ms);
-		remaining -= (nxt - tt) / beat_ms;
-		tt = nxt;
-	}
-	return (s64)tt;
+	u32 k, b = nb ? bpm[0].bpm : 0;
+	double beat_ms;
+	for (k = 1; k < nb && (s64)bpm[k].time_ms <= t; k++) b = bpm[k].bpm;
+	if (!b) return t;
+	beat_ms = 60000.0 / (double)b;                          /* (the same operations as before: an end within one tempo is unchanged) */
+	return (s64)((double)t + (double)beats * beat_ms);
 }
 
 typedef struct {

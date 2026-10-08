@@ -106,12 +106,14 @@ with the course when the course is edited.
 | key | meaning |
 |---|---|
 | `dir`, `dir2` | the direction **on screen**: degrees clockwise from up (0 up, 90 right, 180 down), or `up`, `up-right`, `right`, `down-right`, `down`, `down-left`, `left`, `up-left` |
-| `length` | beats |
-| `adlib` | `true` makes any note an AD-LIB |
+| `length` | beats, along the tempo map: the note ends where the timeline shows it, across a tempo change too (the build gives the games their own count, at the tempo where it starts) |
+| `adlib` | `true` makes any note an AD-LIB (the games play every AD-LIB as a tap: a length or arrow it has is kept, not played) |
 | `flyin` | `true`, or `{"dist": 20, "yaw": 90, "elev": 0, "lands": 1}`: the note flies onto the course from `dist` units away (`yaw`/`elev` in world degrees), landing `lands` beats before its time; it sets off as it appears (`appear` beats before its time), as the games' HIT-2 marks do |
 | `appear` | beats the note is on screen before its time (default: the way's length, 8); `0` shows it only at its time (GC4 MAX's "ghost" notes) |
 | `color` | `"#rrggbb"` or `"#rrggbbaa"` instead of the type's colour |
 | `fake` | `true`: a **fake note**, not judged and not counted -- scenery that looks like the note (below) |
+| `bounces` | a fly-in that **bounces** in (GC4 MAX's BOUND notes): this many whole hops along the way it flies in, then part of one, landing on the note at its time; `0` (the default) flies straight in |
+| `bounce_at` | where it bounces from, as the games store it: that much of the fly-in's distance out (`0` on the note, `1` where it flies in from; above 1 counted down from 2, so the games' default `1.4` is `0.6`); -1 to 3 |
 
 An import keeps what the game's notes have beyond these, and the editor keeps
 it through its saves:
@@ -123,11 +125,19 @@ it through its saves:
 | `flags` | the game's AD-LIB flags where they are not 0 or 2 |
 | `guide` | the guide line to the note: `false` on a MULTI without it, `true` on a slide or a note without a fly-in that has one |
 | flyin `from`, `line` | the fly-in sets off `from` beats after the note appears; `line`, its guide line |
+| `arrow` | `[length, yaw, elevation]`: the note's own arrow as the chart has it, where the games use more of it than the build makes -- a slide's (its fly-in path and guide line in 3D; used while it still points `dir` on screen, else the build finds one that does), a guide line's on a note without a fly-in, a MULTI's |
+| `flag_18` | the chart's flag 18, kept as it is (the arcade copies it into a judge field nothing reads: no effect) |
+| `spin` | a MULTI's turn (the chart's g4f; the build's 112.5 when not given) |
+| `partner` | a DUAL SLIDE's second arrow's own values where they are not the note's: `arrow` (always), `look`, `color`, `fx_color`, `appear`, `flyin`, `from`, `lands`, `guide`, `length`, `bounces`, `bounce_at`, `flag_18` (the editor drops them when the note stops being a DUAL SLIDE) |
 
 A chart file can also have, beside `"notes"`: `"timing"`, the chart's own four
 timing lists (`[[ms, kind, value], ...]` each, instead of the build's), and
 `"tempo_ms"`, the chart's own BPM records (`[[ms, bpm], ...]`: a chart whose
-tempo is not the song's, as GC4 MAX's "floor" EXTRA). Numbers a float cannot
+tempo is not the song's, as GC4 MAX's "floor" EXTRA), and `"ends"`, the chart's
+own ends in seconds where they are not the project's end -- `{"song": ..., "rail": ...,
+"course": ...}`: the song's (where the play ends; a difficulty may end apart from
+the others), the rail's, and the course's (mostly a few seconds before the song's:
+the stage fades out after it, and the way's last stretch is drawn from it). Numbers a float cannot
 hold as a decimal (NaN, infinities) are written `"f32:<hex bits>"`.
 
 **Fake notes** are a gimmick the shipped charts play with: something that
@@ -274,9 +284,9 @@ it, and edits the rest):
 
 | key | meaning |
 |---|---|
-| `scene` | the game's own scene objects, each `{"model", "pos", "scale", "rot", "rgba", ... "vis", "move", "size", "turn", "colors"}`: its transform and its key channels (`[[beat, loop, interp, values...], ...]`), `parent`, `b` and `tag3` as the chart has them. Built before the author's `objects` |
+| `scene` | the game's own scene objects, each `{"model", "pos", "scale", "rot", "rgba", ... "vis", "move", "size", "turn", "colors"}`: its transform and its key channels (`[[beat, loop, interp, values...], ...]`), `parent`, `b` and `tag3` as the chart has them, and the editor's `hidden` (`true`: kept, so what moves with it still moves, but never drawn). Built before the author's `objects`; the STAGE tab edits them |
 | `table_b` | the scene's second name table, when it is not the one empty name |
-| background `grid` | Wai Wai Party's 3 x 3 background colours: `{"b": 0, "colors": [five]}` |
+| background `grid` | the 3 x 3 background (the arcade's and Wai Wai Party's): `{"b": 1, "colors": [five]}` -- the centre, top, bottom, left and right middles, drawn when `b` is 1 (most official songs; with 0 the four corners only) |
 | way `start` | `false`: no way record at beat 0 (the game's first is later) |
 | way key `tint`, `tint_b` | the rider's tint from that key on |
 | particles `res`, `a` | a spawner whose picture is not one of the five sprites, and the record's flag |
@@ -330,6 +340,7 @@ an object names one as it names one of the game's:
 | `up` | `"z"` for a model made Z-up (Blender's export usually turns it Y-up already) |
 | `mirror` | flipped left to right |
 | `tag` | four hex digits the editor gives it, kept so its name in the game stays the same |
+| `colors`, `triangles`, `pixels`, `sides` | a **picture** (a `.png` file): at most this many colours (2 to 32, default 16), triangles (default 5,000, both sides counted) and pixels across (default 128); `"sides": 1` makes it one-sided (default 2) |
 
 The build makes each model an object uses into the games' own format (a
 `.tumo`: positions welded, triangles and line segments, the edge list for the
@@ -337,6 +348,21 @@ wireframe look) and writes it beside the charts as `model/u<tag>_<name>.tumo`,
 a name no game model has; UGCC looks for a stage's models there first. A
 stage model is unlit and one colour (its object's): textures, vertex colours,
 normals and points are left out, with a note.
+
+A **picture** (a `.png` as the model's `file`; its name at most 22 letters) is
+made into one flat model per colour, `model/u<tag>_<name>_1.tumo` and on: the
+picture cropped to its pixels at least half opaque, scaled down (area
+averaged) and its colours reduced (median cut, no dithering) until its
+rectangles fit `triangles` -- the largest size first, then the most colours.
+Each colour's pixels are covered by rectangles (the fewer of the two scan
+orders), a 50th of a pixel wider so no crack shows where they meet, in one
+plane that reads as the file does from behind it (looking along +z, the way
+a course runs; the stage's right is -x), the longer side 10 units x `scale`;
+`"sides": 1` keeps only that front. An object that names the
+picture is placed as one object per colour, each that colour times the
+object's `color`. The games cannot texture a stage model (GC4 MAX and Wai Wai
+Party load a model's pictures only for the player's avatar), so this is how a
+picture reaches them.
 
 The checks against the real games (`target` decides whether they are errors
 or notes):
@@ -404,7 +430,6 @@ An **error** stops the build; a **warning** builds anyway.
 | a note inside a HOLD, DUAL HOLD, BEAT or SLIDE HOLD | warning | no shipped chart does it |
 | a two-hand note during a one-hand hold or scratch | warning | a sure MISS |
 | a note less than 1/8 beat after a sustain ends | warning | none of the 403 base charts has one: the hand is still on the button |
-| a sustain across a tempo change | warning | the games count its length at the tempo where it starts |
 | a DUAL SLIDE's arrows within 45 degrees | warning | the judge cannot tell the hands apart |
 | the camera's elevation blending through straight above or below the rider | warning | the picture turns over |
 | a note off the 1:1 view at its time | warning | the shipped charts keep 99.95 % (Wai Wai Party) and 99.45 % (GC1EX) of notes inside it then |

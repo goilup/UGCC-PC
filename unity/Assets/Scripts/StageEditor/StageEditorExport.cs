@@ -147,16 +147,31 @@ namespace Ugcc
 			        18 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
 			y += 130 * u;
 			if (Button(new Rect(r.x, y, 320 * u, 58 * u), "Install in UGCC-PC", true)) InstallUgcc();
+			GameModelsRow(new Rect(r.x + 340 * u, y, r.width - 340 * u, 58 * u));
 			if (!RealExport)
 				Ui.Para(new Rect(r.x, y + 80 * u, r.width, 90 * u), "Exporting to Wai Wai Party and the arcade will return once it's been tested on a Switch and an arcade cabinet.", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
+		}
+
+		/// <summary>The opt-in to carry the game's own models in installs and exports: the files are the game's, and
+		/// sharing them is the author's to decide.</summary>
+		void GameModelsRow(Rect r)
+		{
+			if (Toggle(new Rect(r.x, r.y + 8 * u, 300 * u, 42 * u), "Include the game's models", st.editorGameModels)) {
+				st.editorGameModels = !st.editorGameModels;
+				SaveSt();
+				Say(st.editorGameModels ? "Installs and exports now include the game's models the stage uses. They are the game's files: sharing them is up to you."
+				                         : "Installs and exports no longer include the game's models.");
+			}
+			Ui.Para(new Rect(r.x + 312 * u, r.y, r.width - 312 * u, r.height), "I accept these are the game's own files, copied from my game data, and that sharing them is my responsibility.",
+			        15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
 		}
 
 		void InstallUgcc()
 		{
 			try {
 				p.WriteWorkingCopy(WorkDir, false);
-				BuildOptions o = new BuildOptions { OnlyDiff = -1, FromBeat = double.NaN };
-				exInstall = BuildReport.Run(WorkDir, InstallRoot, o);
+				BuildOptions o = new BuildOptions { OnlyDiff = -1, FromBeat = double.NaN, GameModels = st.editorGameModels ? 1 : 0 };
+				exInstall = BuildReport.Run(WorkDir, InstallRoot, o, st.editorGameModels ? game() : null);
 				exReport = null;
 				exReportFor = ExTarget.Ugcc;
 				if (exInstall.Ok) {
@@ -279,12 +294,13 @@ namespace Ugcc
 				int jw = 0, jh = 0;
 				byte[] jacket = exJacket[(int)t] ? JacketPixels(out jw, out jh) : null;
 				string dir = ExportDir(t);
-				exReport = ExportReport.Run(WorkDir, g, s.Info.Id, dir, true, jacket, jw, jh);
+				Game modelsFrom = st.editorGameModels ? game() : null;
+				exReport = ExportReport.Run(WorkDir, g, s.Info.Id, dir, true, jacket, jw, jh, modelsFrom);
 				if (!exReport.Ok) { Say("Not exported: " + exReport.Errors + " error" + (exReport.Errors == 1 ? "" : "s") + " (listed on the right).", true); return; }
 				// an earlier export in that folder (perhaps over another song) goes first
 				string sub = Path.Combine(dir, t == ExTarget.Wwp ? "atmosphere" : "data");
 				if (Directory.Exists(sub) && File.Exists(Path.Combine(dir, "UGCC export.txt"))) Directory.Delete(sub, true);
-				exReport = ExportReport.Run(WorkDir, g, s.Info.Id, dir, false, jacket, jw, jh);
+				exReport = ExportReport.Run(WorkDir, g, s.Info.Id, dir, false, jacket, jw, jh, modelsFrom);
 				int rendered = 0;
 				foreach (ExportedFile f in exReport.Files)
 					if (f.Kind == ExportReport.KindHitTrack && RenderHitTrack(f)) rendered++;

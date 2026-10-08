@@ -968,9 +968,9 @@ namespace Ugcc
 			Color y = Theme.Rank;
 			string main = rank.Substring(0, 1), plus = rank.Length > 1 ? rank.Substring(1) : "";
 			float h = r.height;
-			Text(new Rect(r.x, r.y, r.width * (plus.Length > 0 ? 0.72f : 1f), h), main, h * 0.78f, y, TextAnchor.MiddleCenter, true, 1.5f * u, Theme.RankRim);
-			if (plus.Length > 0)
-				Text(new Rect(r.x + r.width * 0.52f, r.y - h * 0.08f, r.width * 0.48f, h * 0.5f), plus, h * 0.36f, y, TextAnchor.MiddleCenter, true, 1f * u, Theme.RankRim);
+			Text(new Rect(r.x, r.y, r.width * (plus.Length > 0 ? 0.7f : 1f), h), main, h * 0.78f, y, TextAnchor.MiddleCenter, true, 1.5f * u, Theme.RankRim);
+			if (plus.Length > 0)                                         // inside the frame: "++" at its size is ~0.4 of the badge
+				Text(new Rect(r.x + r.width * 0.5f, r.y - h * 0.06f, r.width * 0.46f, h * 0.5f), plus, h * 0.3f, y, TextAnchor.MiddleCenter, true, 1f * u, Theme.RankRim);
 		}
 
 		/// <summary>The clear badge: a pill with the kind (PERFECT, FULL CHAIN ...).</summary>

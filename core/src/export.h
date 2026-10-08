@@ -64,6 +64,8 @@ typedef struct {
 	bool        check_only;   /* everything checked, nothing written */
 	const u8*   jacket_rgba;  /* the jacket (top row first; NULL: the game's stays) */
 	u32         jacket_w, jacket_h;
+	const GameDir* models_from;   /* non-NULL: a model the target game has not got is copied in from this one (the author
+	                               * accepted that it is that game's file) */
 } ExOptions;
 
 /* Export `p` over the song `o->song_id` of the game `g` (Wai Wai Party or an

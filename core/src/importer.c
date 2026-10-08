@@ -65,12 +65,19 @@ static void fnum(Buf* t, double v)
 static bool nz(float f) { u32 b; memcpy(&b, &f, 4); return b != 0; }
 
 /* a beat: on a 1/96 grid when it is (within float noise), else enough digits to give the same millisecond back */
-static void bnum(Buf* t, double b)
+static double bnum_value(double b)
 {
+	char s[40];
 	double r = floor(b * 96.0 + 0.5) / 96.0;
 	if (fabs(b - r) < 1e-7) b = r;
 	if (b == 0.0) b = 0.0;
-	bput(t, "%.12g", b);
+	snprintf(s, sizeof s, "%.12g", b);
+	return strtod(s, NULL);                                   /* (the number as the project's reader gets it back) */
+}
+
+static void bnum(Buf* t, double b)
+{
+	bput(t, "%.12g", bnum_value(b));
 }
 
 static void hex(Buf* t, u32 c) { bput(t, "\"#%08x\"", c); }
@@ -163,6 +170,31 @@ static double tempo_beat(const Tempo* T, double ms)
 	while (i + 1 < T->n && T->r[i + 1].time_ms <= ms) i++;
 	if (ms < T->r[0].time_ms) return ms * T->r[0].bpm / 60000.0;
 	return T->beat[i] + (ms - T->r[i].time_ms) * T->r[i].bpm / 60000.0;
+}
+
+/* A sustain's length as the project counts it -- beats along the song's tempo map, so the editor draws it where it
+ * ends -- from the game's, counted at the tempo where it starts (src_chart.c end_ms: t + length x 60000 / bpm(t),
+ * the chart's own records).  The same number unless the tempo changes inside it (or the chart's tempo there is not
+ * the song's): then the beat of the game's end less the note's beat, which the build turns back into the game's
+ * length (stagebuild.c game_length).  `beat` is the note's beat as written. */
+static void length_text(Buf* t, const DatChart* c, const Tempo* T, const DatNote* n, double beat)
+{
+	u32 k, bpm = c->s0.bpm_n ? c->s0.bpm[0].bpm : 120, song = T->n ? T->r[0].bpm : 120;
+	double end;
+	bool cross = false;
+	char s[40];
+	for (k = 1; k < c->s0.bpm_n && c->s0.bpm[k].time_ms <= n->time_ms; k++) bpm = c->s0.bpm[k].bpm;
+	if (!bpm || !isfinite(n->length) || n->length <= 0.0f) { fnum(t, n->length); return; }
+	end = (double)n->time_ms + (double)n->length * (60000.0 / (double)bpm);
+	for (k = 1; k < T->n && T->r[k].time_ms <= n->time_ms; k++) song = T->r[k].bpm;
+	if (song != bpm) cross = true;
+	/* a change of either tempo inside it -- the build's test, strictly before the end (where the two could only
+	 * disagree by rounding, a change there gives the same length either way) */
+	for (k = 1; k < T->n && !cross; k++) if (T->r[k].time_ms > n->time_ms && T->r[k].time_ms < end) cross = true;
+	for (k = 1; k < c->s0.bpm_n && !cross; k++) if (c->s0.bpm[k].time_ms > n->time_ms && c->s0.bpm[k].time_ms < end) cross = true;
+	if (!cross) { fnum(t, n->length); return; }
+	snprintf(s, sizeof s, "%.15g", tempo_beat(T, end) - beat);
+	bput(t, "%s", s);
 }
 
 /* ---- one chart's course, camera and stage as text ---------------------------------------------------- */
@@ -422,6 +454,44 @@ static double dir_round(float th)
 	return d >= 360.0 ? 0.0 : d;
 }
 
+/* a SLIDE's or SLIDE HOLD's arrow length as the games read it: one of no length (or less) is one unit long
+ * (src_chart.c's rewrite 2) -- GC4MAX's SLIDE HOLDs mostly have fA 0, and their direction is fB / fC's */
+static float arrow_len(float fA) { return fA > 0.0f ? fA : 1.0f; }
+
+/* , "<key>": [fA, fB, fC] -- the note's arrow as the chart has it */
+static void arrow_text(Buf* t, const char* key, const DatNote* n)
+{
+	bput(t, ", \"%s\": [", key);
+	fnum(t, n->fA); bput(t, ", "); fnum(t, n->fB); bput(t, ", "); fnum(t, n->fC);
+	bput(t, "]");
+}
+
+/* , "partner": { ... } -- a DUAL SLIDE's second arrow's own values where they are not the note's (its arrow always) */
+static void partner_text(Buf* t, const DatNote* n, const DatNote* q)
+{
+	u32 k;
+	bput(t, ", \"partner\": { \"arrow\": [");
+	fnum(t, q->fA); bput(t, ", "); fnum(t, q->fB); bput(t, ", "); fnum(t, q->fC);
+	bput(t, "]");
+	if (memcmp(q->s, n->s, sizeof q->s)) {
+		bput(t, ", \"look\": [");
+		for (k = 0; k < 9; k++) bput(t, k ? ", %d" : "%d", q->s[k]);
+		bput(t, "]");
+	}
+	if (q->flag_18 != n->flag_18) bput(t, ", \"flag_18\": %u", q->flag_18);
+	if (q->flag_25 != n->flag_25) bput(t, ", \"flyin\": %s", q->flag_25 ? "true" : "false");
+	if (q->flag_26 != n->flag_26) bput(t, ", \"guide\": %s", q->flag_26 ? "true" : "false");
+	if (q->fD != n->fD) { bput(t, ", \"appear\": "); fnum(t, q->fD); }
+	/* its fly-in's times whenever it flies in (the build keeps the note's only on a note that flies in itself) */
+	if (q->flag_25) { bput(t, ", \"from\": "); fnum(t, q->fE); bput(t, ", \"lands\": "); fnum(t, q->fF); }
+	if (q->length != n->length && sustained(q->type)) { bput(t, ", \"length\": "); fnum(t, q->length); }
+	if (q->color != n->color) { bput(t, ", \"color\": "); hex(t, q->color); }
+	if (q->color2 != n->color2) { bput(t, ", \"fx_color\": "); hex(t, q->color2); }
+	if (q->small != n->small) bput(t, ", \"bounces\": %u", q->small);
+	if (q->g43 != n->g43) { bput(t, ", \"bounce_at\": "); fnum(t, q->g43); }
+	bput(t, " }");
+}
+
 static const DatLane* lane_of(const DatSidecar* s)
 {
 	u32 i;
@@ -466,28 +536,39 @@ static void chart_text(Buf* t, const DatChart* c, const DatSidecar* sd, const Te
 		bool adlib = n->flags != 0, slide = n->type == PJ_SLIDE || n->type == PJ_SLIDE_HOLD, fly = n->flag_25 != 0;
 		s16 look[9];
 		u32 col;
+		double beat;
+		/* an AD-LIB of a type the project has no name for (0): the games play every AD-LIB as a HIT (src_chart.c's rewrite 1) */
+		bool untyped_adlib = !tn && adlib;
+		if (untyped_adlib) tn = "hit";
 		if (!tn) { skipped++; continue; }
 		bput(t, "\t\t{ \"beat\": ");
-		bnum(t, tempo_beat(T, n->time_ms));
-		if (adlib && n->type == PJ_HIT) bput(t, ", \"type\": \"adlib\"");
+		beat = bnum_value(tempo_beat(T, n->time_ms));
+		bput(t, "%.12g", beat);
+		if (adlib && (n->type == PJ_HIT || untyped_adlib)) bput(t, ", \"type\": \"adlib\"");
 		else {
 			bput(t, ", \"type\": \"%s\"", tn);
 			if (adlib) bput(t, ", \"adlib\": true");
 		}
 		if (n->flags && n->flags != 2) bput(t, ", \"flags\": %u", n->flags);
 		if (slide) {
-			bput(t, ", \"dir\": %.9g", dir_round(sb_arrow_theta(rk, c->n4, wr, c->n2, n->time_ms, n->fA, n->fB, n->fC)));
+			bput(t, ", \"dir\": %.9g", dir_round(sb_arrow_theta(rk, c->n4, wr, c->n2, n->time_ms, arrow_len(n->fA), n->fB, n->fC)));
 			/* a DUAL SLIDE: its partner in the sidecar's lane, at the same time */
 			if (lane && n->type == PJ_SLIDE)
 				for (k = 0; k < lane->nnotes; k++)
 					if (lane->notes[k].time_ms == n->time_ms) {
 						const DatNote* q = &lane->notes[k];
-						bput(t, ", \"dir2\": %.9g", dir_round(sb_arrow_theta(rk, c->n4, wr, c->n2, q->time_ms, q->fA, q->fB, q->fC)));
+						bput(t, ", \"dir2\": %.9g", dir_round(sb_arrow_theta(rk, c->n4, wr, c->n2, q->time_ms, arrow_len(q->fA), q->fB, q->fC)));
+						partner_text(t, n, q);
 						partner++;
 						break;
 					}
 		}
-		if (sustained(n->type)) { bput(t, ", \"length\": "); fnum(t, n->length); }
+		/* the arrow as the chart has it where the games use more of it than the build makes: a slide's whole 3D
+		 * arrow (its fly-in path and guide line), a guide line's without a fly-in, a MULTI's not the build's */
+		if (slide || (n->flag_26 && !fly) || (n->type == PJ_MULTI && !(n->fA == 2.1f && n->fB == 270.0f && n->fC == 0.0f))) arrow_text(t, "arrow", n);
+		if (n->flag_18) bput(t, ", \"flag_18\": %u", n->flag_18);
+		if (n->type == PJ_MULTI && n->g4f != 112.5f) { bput(t, ", \"spin\": "); fnum(t, n->g4f); }
+		if (sustained(n->type)) { bput(t, ", \"length\": "); length_text(t, c, T, n, beat); }
 		if (n->type == PJ_MULTI) { bput(t, ", \"hits\": %u, \"spacing\": ", n->g47); fnum(t, n->g4b); }
 		if (fly) {
 			bput(t, ", \"flyin\": { \"dist\": ");
@@ -498,10 +579,13 @@ static void chart_text(Buf* t, const DatChart* c, const DatSidecar* sd, const Te
 			if (n->flag_26 && !slide) bput(t, ", \"line\": true");
 			bput(t, " }");
 		}
+		/* the bounce (GC4MAX's BOUND notes: small hops from g43, game.decrypted.exe 0x5e8f40), as the chart has it */
+		if (n->small) bput(t, ", \"bounces\": %u", n->small);
+		if (n->g43 != 1.4f) { bput(t, ", \"bounce_at\": "); fnum(t, n->g43); }
 		if (n->type == PJ_MULTI) { if (!n->flag_26) bput(t, ", \"guide\": false"); }
 		else if (n->flag_26 && (slide || !fly)) bput(t, ", \"guide\": true");
 		if (n->fD != way) { bput(t, ", \"appear\": "); fnum(t, n->fD); }
-		sb_note_look(n->type, adlib, fly, look, &col);
+		sb_note_look(untyped_adlib ? (u8)PJ_HIT : n->type, adlib, fly, look, &col);
 		if (n->color != col) { bput(t, ", \"color\": "); hex(t, n->color); }
 		if (memcmp(look, n->s, sizeof look)) {
 			bput(t, ", \"look\": [");
@@ -527,6 +611,19 @@ static void chart_text(Buf* t, const DatChart* c, const DatSidecar* sd, const Te
 			bput(t, "]");
 		}
 		bput(t, "]");
+	}
+	/* the chart's own ends where they are not the project's: its song end when not the song's (the base chart's), its
+	 * rail's and course's when not its song end (the course's is mostly a few seconds before it: the stage's end fade) */
+	{
+		bool sd = c->s0.p0 != base->s0.p0, rd = c->s0.p1 != c->s0.p0, cd = c->s0.p2 != c->s0.p0;
+		if (sd || rd || cd) {
+			const char* sep = "";
+			bput(t, ",\n\t\"ends\": {");
+			if (sd) { bput(t, " \"song\": "); fnum(t, c->s0.p0); sep = ","; }
+			if (rd) { bput(t, "%s \"rail\": ", sep); fnum(t, c->s0.p1); sep = ","; }
+			if (cd) { bput(t, "%s \"course\": ", sep); fnum(t, c->s0.p2); }
+			bput(t, " }");
+		}
 	}
 	/* the chart's own BPM records when its tempo is not the project's */
 	if (c != base && c->s0.bpm_n && !same_tempo(c, base)) {

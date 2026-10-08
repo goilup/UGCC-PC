@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define UGCC_API_VERSION 18
+#define UGCC_API_VERSION 20
 
 /* -------------------------------------------------------------------------
  * general
@@ -46,7 +46,7 @@ enum {
 	UGCC_STRUCT_PLAY_STATE, UGCC_STRUCT_RESULT, UGCC_STRUCT_GAME_INFO, UGCC_STRUCT_SONG,
 	UGCC_STRUCT_AUDIO_INFO, UGCC_STRUCT_IMAGE_INFO, UGCC_STRUCT_STAGE_INFO, UGCC_STRUCT_MODEL_INFO,
 	UGCC_STRUCT_STAGE_ITEM, UGCC_STRUCT_STAGE_ENV, UGCC_STRUCT_SPAWNER, UGCC_STRUCT_BUILD_OPTIONS,
-	UGCC_STRUCT_BUILD_RESULT, UGCC_STRUCT_ISSUE, UGCC_STRUCT_EXPORT_RESULT, UGCC_STRUCT_EXPORT_FILE, UGCC_STRUCT_MODEL_REPORT, UGCC_STRUCT_CAM_KEY, UGCC_STRUCT_COUNT
+	UGCC_STRUCT_BUILD_RESULT, UGCC_STRUCT_ISSUE, UGCC_STRUCT_EXPORT_RESULT, UGCC_STRUCT_EXPORT_FILE, UGCC_STRUCT_MODEL_REPORT, UGCC_STRUCT_CAM_KEY, UGCC_STRUCT_PICTURE_REPORT, UGCC_STRUCT_COUNT
 };
 UGCC_API int32_t     ugcc_struct_size(int32_t which);
 
@@ -104,7 +104,7 @@ typedef struct {
 	int16_t fx_dir;          /* clips 25 / 26's line: 0 none, 1 the rail's way turned at random, 2 sideways */
 	int16_t spark_list;      /* a held mark's sparks: their list (18, 20, 21), -1 none */
 	int16_t spark_clip;      /* ... and clip (16, 18, 19) */
-	int16_t reserved;
+	int16_t guide;           /* 1: the guide line is drawn while the mark waits (flag_26; not on a SLIDE HOLD or an AD-LIB) */
 	uint32_t rgba;           /* the mark's colour in the chart, 0xRRGGBBAA */
 	uint32_t fx_rgba;        /* the effect's tint (color2), 0xRRGGBBAA */
 	/* the fly-in (flag_25; wwp3ds note-looks.md 2.2): the head, its ring and arrow are drawn at
@@ -113,6 +113,18 @@ typedef struct {
 	 * appear time + fE beats to its time - fF beats; fly is zero for a mark that does not fly in */
 	float   fly[3];
 	int32_t fly_from_ms, fly_to_ms;
+	/* the bounce (GC4MAX's BOUND notes: small >= 1 on a fly-in that is not a SLIDE HOLD; game.decrypted.exe
+	 * 0x5eb1e0 / 0x5e8f40): the head bounces along fly instead, drawn at pos + fly x (bounce_a - |sin(bounce_ph x p)|) --
+	 * waiting at pos + bounce_a x fly, `small` whole hops and part of one, landing on pos at p = 1.  bounce_a = the
+	 * game's "hitLen", g43 folded at 1 (g43 > 1: 2 - g43); bounce_ph = asin(bounce_a) + small x pi; 0: no bounce */
+	float   bounce_a, bounce_ph;
+	/* the guide line (flag_26; game.decrypted.exe 0x64c332, a SLIDE's 0x64c93b, its ends from 0x5e8f40): one line
+	 * from pos + arrow x guide_reach to pos -- or, on a bouncing mark, to where its head is -- in the mark's colour,
+	 * its value x (0.3 + 0.35 x the beat pulse), alpha 0xb0, added, unfogged, one frame pixel wide.  arrow =
+	 * fA x (cos fC sin fB, sin fC, cos fC cos fB), the same as fly but on every mark; guide_reach = the bounce's
+	 * hitLen when small >= 1 (and not a SLIDE HOLD), else 1 */
+	float   arrow[3];
+	float   guide_reach;
 } UgccNote;
 
 typedef struct {
@@ -455,6 +467,8 @@ typedef struct {
 typedef struct {
 	int32_t has_bg;
 	float   bg[16];          /* the background's corners TL TR BL BR, RGBA each (opaque) */
+	int32_t bg_grid;         /* 1: a 3 x 3 grid -- bg_mid holds the centre, top, bottom, left and right middles */
+	float   bg_mid[20];      /* (each quarter split from the centre to its corner; game.decrypted.exe 0x642693..) */
 	int32_t fog_on;
 	float   fog_density;     /* f = 1 - exp(-(density x view depth)^2) towards fog_rgba */
 	float   fog_rgba[4];
@@ -509,7 +523,8 @@ typedef struct {
 	int32_t check_only;      /* build and check, write nothing */
 	int32_t link_media;      /* the song.ini names the project's music and jacket where they are (no copies) */
 	int32_t only_diff;       /* -1: every chart; else 0..3 */
-	int32_t reserved;
+	int32_t game_models;     /* 1: the game's models the stage uses are copied into the song (from models_from: the
+	                          * author accepted that the files are the game's and that sharing them is theirs to decide) */
 	double  from_beat;       /* a playtest from this beat: the notes before it are left out (NaN: every note) */
 } UgccBuildOptions;
 
@@ -533,9 +548,11 @@ typedef struct {
 } UgccIssue;
 
 /* Build the project in `project` (its folder) into <songs_dir>/<name>/ as
- * ugcc_build does; `opt` may be NULL.  Returns out->ok.  The issues stay
+ * ugcc_build does; `opt` may be NULL; models_from (may be NULL): the game whose
+ * models opt->game_models copies into the song.  Returns out->ok.  The issues stay
  * readable until the next build. */
-UGCC_API int32_t ugcc_project_build(const char* project, const char* songs_dir, const UgccBuildOptions* opt, UgccBuildResult* out);
+UGCC_API int32_t ugcc_project_build(const char* project, const char* songs_dir, const UgccBuildOptions* opt, const UgccGame* models_from,
+                                    UgccBuildResult* out);
 UGCC_API int32_t ugcc_project_issue(int32_t index, UgccIssue* out);
 
 /* A song of the game made into a stage project (importer.h): <projects_dir>/<name>.ugcproj, `name`
@@ -568,10 +585,13 @@ typedef struct {
 
 /* Export the project in place of the song song_id of the game g (Wai Wai Party's
  * LayeredFS folder or the arcade's data folder, under out_dir); the jacket (RGBA8, top
- * row first) may be NULL: the game's stays.  Returns out->ok; the issues and files stay
- * readable until the next build or export. */
+ * row first) may be NULL: the game's stays.  models_from (may be NULL): a game whose
+ * models are copied in where g has not got one the stage uses (the author accepted that
+ * the files are that game's).  Returns out->ok; the issues and files stay readable
+ * until the next build or export. */
 UGCC_API int32_t ugcc_project_export(const char* project, const UgccGame* g, int32_t song_id, const char* out_dir, int32_t check_only,
-                                     const uint8_t* jacket_rgba, int32_t jacket_w, int32_t jacket_h, UgccExportResult* out);
+                                     const uint8_t* jacket_rgba, int32_t jacket_w, int32_t jacket_h, const UgccGame* models_from,
+                                     UgccExportResult* out);
 UGCC_API int32_t ugcc_project_export_file(int32_t index, UgccExportFile* out);
 /* Whether the song (by index) can be replaced; why not into why (UTF-8, why_n bytes). */
 UGCC_API int32_t ugcc_game_song_replaceable(const UgccGame* g, int32_t index, char* why, int32_t why_n);
@@ -591,6 +611,24 @@ typedef struct {
 /* A model file (.obj .gltf .glb .tumo) made into the games' .tumo at dst (NULL: not written):
  * scaled, a Z-up source turned Y-up, mirrored; checked against the games' limits.  Returns out->ok. */
 UGCC_API int32_t ugcc_model_convert(const char* src, float scale, int32_t z_up, int32_t mirror, const char* dst, UgccModelReport* out);
+
+/* A picture (a .png) made into flat colour models (stage.json "models" with a .png file: picture.c), as the build
+ * makes it -- a model and an object per colour, fitted to at most `colors` colours and `triangles` triangles (both
+ * sides counted unless one_side), at most `pixels` across, its longer side 10 units x scale.  `rgba` (optional,
+ * rgba_cap bytes) receives the picture as the games will draw it: width x height RGBA from the top. */
+typedef struct {
+	int32_t ok;
+	int32_t width, height;    /* the pixels it is made of (cropped to its opaque part, scaled down to fit) */
+	int32_t colors;           /* its colours: as many models and objects */
+	int32_t triangles;        /* in all */
+	int32_t max_vertices;     /* of one colour's model (the games: under 65,536) */
+	int32_t bytes;            /* its colours' .tumo files */
+	int32_t fits;             /* within `triangles` (else the smallest it could be made) */
+	int32_t game_limits, issues;
+	char    error[200];
+} UgccPictureReport;
+UGCC_API int32_t ugcc_picture_convert(const char* src, int32_t colors, int32_t triangles, int32_t pixels, int32_t one_side, float scale,
+                                      uint8_t* rgba, int32_t rgba_cap, UgccPictureReport* out);
 
 /* How hard a chart file plays (difficulty.h): out[0..2] the level Wai Wai Party, GC1EX and GC4MAX would
  * list for it as a chart of slot diff (0 EASY .. 3 EXTRA), out[3] its notes a second, out[4] over the

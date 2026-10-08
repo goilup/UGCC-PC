@@ -1,8 +1,10 @@
-# The stage's screen effects (section 6) and spawner (section 5)
+# The stage's screen effects (section 6), spawner (section 5) and the FEVER shell
 
 Two chart sections decorate a stage beyond its models: section 6 picks one
 of seven procedural **screen effects** at a time, and section 5 **spawns
-particles** (sparkles, dots, stars) that drift through the scene. Both are
+particles** (sparkles, dots, stars) that drift through the scene. The
+**FEVER / TRANCE shell** of coloured streaks (section 4) is the play's own,
+whatever the chart. Both are
 read by the core (`core/src/stage.c`: `StS5` / `StS6`, `stage_fx`;
 `ugcc_stage_env().fx_*`, `ugcc_stage_spawners`) and drawn by
 `ScreenFx.cs` / `Particles.cs`.
@@ -116,11 +118,16 @@ loader stores `(int)(d * 1.8)`).
   328) 16x16`, 35 `(136..232, 328) 16x16`, 36 `(260..356, 324) 24x24`, 37
   `(392..488, 320) 16x32`, 38 `(4..100, 356) 24x24`; frame `floor(age /
   16.667)`, rectangle `min((f % 8) / 2, 3)` (38: `min(f / 2, 3)`).
-* Spawns (0x4a890): from the record's time, whenever `floor((t - t_i) / (f3
-  * mspb))` changes, until the next record; mode 1 one point at `rand() %
-  720, rand() % 1280`; mode 2 a grid of pitch `d` centred on the frame,
-  rows outer, top-left first; mode 3 six points at 0, 60 .. 300 deg on a
-  circle of radius `d`. 64 slots; a spawn stops when they are full.
+* Spawns (0x4a890; the arcade's 0x5ef870): from the record's time until
+  the next record, on the games' 60 Hz frames (`now = (int)(frames x
+  16.667)`): a frame spawns when `floor(e / p) != floor((e - dt) / p)`, `e =
+  now - t_i`, `p = f3 * mspb(now)` -- at most once a frame, the record's
+  first frame always; `f3 = 0` spawns once, on that frame. Mode 1 one point
+  at `rand() % 720, rand() % 1280`; mode 2 a grid of pitch `d` centred on
+  the frame, rows outer, top-left first; mode 3 six points at 0, 60 .. 300
+  deg on a circle of radius `d`; mode 0 nothing (the record still becomes
+  the current one). 64 slots, the lowest free first; a spawn stops when
+  they are full.
 * A particle lives `f4 * mspb`; its frame point is unprojected, with the
   chart's camera at mid-life (fov 75, aspect 9:16, without the song's
   distance multiplier), onto the plane through the camera's target; it
@@ -134,4 +141,38 @@ loader stores `(int)(d * 1.8)`).
   crosses -- reproduced.
 * Here the spawns are planned once from the records (a hash in place of
   `rand()`), so they do not depend on the frame rate or on pauses.
-* Unknown: what reads a record's `a`; fog on the particles.
+* Nothing reads a record's `a` (the arcade: only its loader 0x5ecc00, the
+  pools' set-up 0x5f0080 and the spawner touch the records). No fog.
+* The arcade's code is the same rule for rule (2026-10-04, game.decrypted.exe
+  0x5ecc00 / 0x5ef870 / 0x5f01f0, and the same `effect.dat` and uv lists).
+  The coloured comets of a GC2 recording are not section 5: they are the
+  FEVER shell (section 4).
+
+## 4. The FEVER / TRANCE shell
+
+Not a chart section: the arcade draws it whenever the chain is 10 or more
+(game.decrypted.exe 0x6450f0; drawn by `FeverEffect.cs`, with the hit
+effects -- none when they are off):
+
+* It starts when the chain reaches 10 (FEVER) or 100 (TRANCE) (0x5cfa17)
+  and goes the moment the chain breaks. `t` = the 60 Hz frames since it
+  started; nothing on its first frame.
+* The centre: `C = rail(now) (1 - k) + (eye + 10 x the view's direction) k`,
+  `k = min(t / 180, 1)` -- out of the rider, to just in front of the
+  camera over three seconds.
+* The points: every frame from the seed 555 (`r = r x 1103515245 + 12345`,
+  a value `(r >> 23) - 256`), 160 candidates `(x, y, z)` in the 512 cube;
+  the 21 with `50176 <= |p|^2 < 65536` are kept, each coloured by three more
+  draws (`r >> 24`).
+* `M(t)`: a scale `s(t) = (32400 - (180 - min(t, 90))^2) / 512000` (0.0475,
+  a shell about 11 units across, from a second and a half on), then a turn
+  of `4t` degrees about `normalize(0, 0.02t, 1)`. Each point is a streak
+  from `M(t - 2) p` (its tail) to `M(t) p` (its head), in the camera's axes
+  (x right, y up, z towards the viewer) about `C`, reaching `w` past both
+  ends and `w` to either side (`w` 0.3; TRANCE 0.6).
+* The pictures: FEVER `common(_big).png`'s comet (texels 128..192 x
+  480..512 of the 512 sheet), TRANCE `common2(_big).png`'s three sparkles
+  (256..320 x 96..128), the head at the streak's head; the vertex colour the
+  point's at alpha 160; added (SRC_ALPHA, ONE), no depth, no fog, after
+  every effect of the marks and before the HUD. UGCC draws its own comet and
+  sparkles without the game's pictures.

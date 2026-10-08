@@ -44,6 +44,7 @@ namespace Ugcc
 		public Result Result;
 		public bool Finished, Paused;
 		public double NowSeconds;          // the frame's song time as drawn (the sound's + VisualLeadMs)
+		public double StartSeconds;        // NowSeconds on the play's first frame (the lead-in's start)
 		public int NowMs;                  // its whole milliseconds (drawing)
 		public int JudgeOffsetMs;
 		/// <summary>How far the picture runs ahead of the sound and the judge: the game's own (-JudgTimeOffset:
@@ -147,6 +148,7 @@ namespace Ugcc
 			// the frame the play starts on is drawn before its first Update: at the lead's start, not at 0 (which
 			// showed the stage as it is at the song's start -- every object on -- for that one frame)
 			NowSeconds = Math.Max(0.0, fromSeconds) - LeadSeconds + VisualLeadMs / 1000.0;
+			StartSeconds = NowSeconds;
 			NowMs = (int)Math.Floor(NowSeconds * 1000.0);
 			judgeNowMs = (int)Math.Floor((Math.Max(0.0, fromSeconds) - LeadSeconds) * 1000.0) + JudgeOffsetMs;
 			lastReal = Time.realtimeSinceStartup;
@@ -277,6 +279,9 @@ namespace Ugcc
 			}
 			return i;
 		}
+
+		/// <summary>The chain's tier now: 0, 1 FEVER (chain over 9), 2 TRANCE (over 99); Tier.Born is when it began.</summary>
+		public int TierNow { get { return tierWas; } }
 
 		/// <summary>BREAK's end is coming (the song is being cut).</summary>
 		public bool Breaking { get { return !double.IsNaN(breakAt); } }

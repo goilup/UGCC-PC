@@ -54,6 +54,8 @@ namespace Ugcc
 		public double Appear = double.NaN; // NaN: the way's length; 0 (a game's ghost notes): only at its time
 		public string Color;              // null: the type's
 		public bool Fake;                 // not judged: drawn as stage objects that look like it (the build's fake notes)
+		public int Bounces;               // a fly-in that bounces in (GC4MAX's BOUND notes): whole hops before it lands; 0 straight in
+		public double BounceAt = double.NaN;   // the bounce point as the games store it (0..1 of the fly-in's distance; above 1: 2 - it); NaN: their 1.4
 		public JObj Extra;                // keys the editor does not edit, as read (an import's "look", "flags", "guide", "fx_color"); never changed in place
 		public string ExtraOf;            // the note's Kind when they were read: "look", "flags" and "guide" go with that kind only
 
@@ -62,6 +64,10 @@ namespace Ugcc
 
 		public EdNote Clone() { return (EdNote)MemberwiseClone(); }
 		public bool Sustained { get { return EdType.Sustained(Type); } }
+		// as the games play it: every AD-LIB is a tap, whatever its type (game.decrypted.exe's loader and src_chart.c's rewrite 1);
+		// its length and arrow stay in the file for when it is not an AD-LIB any more
+		public bool PlaysSustained { get { return Sustained && !Adlib; } }
+		public bool PlaysSlide { get { return EdType.IsSlide(Type) && !Adlib; } }
 		public double EndBeat { get { return Sustained ? Beat + Length : Beat; } }
 		public string Label { get { return (Fake ? "FAKE " : "") + (Adlib ? "AD-LIB" : Type == EdType.Slide && Dual ? "DUAL SLIDE" : EdType.Label(Type)); } }
 	}
@@ -318,8 +324,9 @@ namespace Ugcc
 			return true;
 		}
 
-		static readonly string[] NoteKeys = { "beat", "type", "adlib", "dir", "dir2", "length", "hits", "spacing", "flyin", "appear", "color", "fake" };
-		static readonly string[] KindKeys = { "look", "flags", "guide" };      // an import's note keys that go with the note's kind
+		static readonly string[] NoteKeys = { "beat", "type", "adlib", "dir", "dir2", "length", "hits", "spacing", "flyin", "appear", "color", "fake", "bounces", "bounce_at" };
+		// an import's note keys that go with the note's kind (a slide's or MULTI's own arrow, a DUAL SLIDE's partner, a MULTI's spin)
+		static readonly string[] KindKeys = { "look", "flags", "guide", "arrow", "partner", "spin" };
 
 		public static List<EdNote> ReadChart(string text, List<string> notes, string file)
 		{
@@ -376,8 +383,10 @@ namespace Ugcc
 				n.Appear = o.Num("appear", double.NaN);
 				n.Color = o.Str("color", null);
 				n.Fake = o.Bool("fake", false);
+				n.Bounces = (int)o.Num("bounces", 0);
+				n.BounceAt = o.Num("bounce_at", double.NaN);
 				foreach (string k in o.Keys) {
-					if (Array.IndexOf(NoteKeys, k) >= 0) continue;
+					if (Array.IndexOf(NoteKeys, k) >= 0 && !(k == "bounce_at" && double.IsNaN(n.BounceAt))) continue;   // (a bounce_at that is not a plain number -- an import's "f32:..." -- kept as read)
 					if (n.Extra == null) n.Extra = new JObj();
 					n.Extra[k] = o[k];
 				}
@@ -427,6 +436,8 @@ namespace Ugcc
 				if (n.Type == EdType.Multi) b.Append(", \"hits\": ").Append(n.Hits).Append(", \"spacing\": ").Append(Json.Num(n.Spacing));
 				if (n.Adlib && n.Type != EdType.Hit) b.Append(", \"adlib\": true");
 				if (n.FlyIn != null) b.Append(", \"flyin\": ").Append(Json.Inline(n.FlyIn));
+				if (n.Bounces != 0) b.Append(", \"bounces\": ").Append(n.Bounces);
+				if (!double.IsNaN(n.BounceAt)) b.Append(", \"bounce_at\": ").Append(Json.Num(n.BounceAt));
 				if (!double.IsNaN(n.Appear)) b.Append(", \"appear\": ").Append(Json.Num(n.Appear));
 				if (!string.IsNullOrEmpty(n.Color)) b.Append(", \"color\": ").Append(Json.Quote(n.Color));
 				if (n.Fake) b.Append(", \"fake\": true");

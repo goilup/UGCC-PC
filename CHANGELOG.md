@@ -2,6 +2,99 @@
 
 The versions given out, newest first ([docs/releasing.md](docs/releasing.md)).
 
+## 0.1.3 -- 2026-10-08
+
+The import fixes, closer-to-the-arcade stages, BOUND notes, camera zoom and menu sounds.
+
+* New: **camera zoom** for a play, -10 (out) to +10 (in), with F2 / F3
+  during the song (other keys or pad buttons in Options -> Display). It stays
+  as set for the whole song and the next ones. At -10 a 16:9 window shows the
+  arcade's whole 9:16 height, so charts made for the arcade's tall screen
+  stay on screen. Timing info moved from F3 to F4.
+* New: **menu sounds**, the game's own (its SE files: cursor, decide,
+  cancel, tabs, folders, menus opening, the title and "Let's GROOVE!"),
+  read from the game folder. Options -> Audio -> Menu sound volume. With no
+  game's data the menus stay quiet.
+* Fixed: **importing a song** lost or changed things the games use. Found by
+  a stronger check that now plays every official chart (7,226) through the
+  game's own reading, before and after a round trip through a project, and
+  compares everything a note does:
+  * SLIDE HOLDs (and some SLIDEs) all pointed up: the games read an arrow of
+    no length as one unit long, the import did not (5,484 GC4MAX notes, 1,482
+    GC1EX). Some fly-in SLIDE HOLDs were also built pointing up.
+  * A slide's fly-in came in along a different path in 3D (the same direction
+    on screen), and a guide line on a note that does not fly in lost its
+    length. The import now keeps each note's own arrow.
+  * A DUAL SLIDE's second arrow took the first's colour, effects, appear time
+    and fly-in; it keeps its own now.
+  * Each difficulty's own end times were lost: a difficulty that ends apart
+    from the others ended with them, and the stage stayed up a few seconds
+    too long at the end of almost every song (the course's end, which the
+    stage fades out after).
+  * A MULTI's turn, AD-LIB notes of no type (the games play them as AD-LIB
+    taps; 6 in GC4MAX were left out) and a note flag the arcade keeps (it has
+    no effect) are kept.
+* Stage editor: an **AD-LIB** of another type (a HOLD, a SLIDE...) is shown as
+  the tap the games play it as -- no hold bar or arrow -- and its length or
+  arrow is kept for when it is not an AD-LIB again.
+* Stage editor: an **imported song's own scene** can be edited in STAGE ->
+  The game's: change an object's model, position, scale, rotation, colour and
+  flags, hide it or delete it, one or many at once.
+* Stage editor: **Include the game's models** (EXPORT, off until turned on):
+  installs and exports carry copies of the game's models the stage uses, from
+  your game data, so the stage shows them without that game. Turning it on is
+  accepting that the files are the game's and that sharing them is up to you.
+* Fixed: GC4MAX's **BOUND** notes (fly-in targets that bounce in) were drawn
+  as plain fly-ins, sliding in from the other side. They now wait where the
+  chart puts them and hop in as the arcade draws them, landing on the beat
+  (the rule read from the arcade game's own code; checked frame by frame
+  against a real-hardware video of 夜明けまであと3秒 EXTRA). 5,789 notes in 205
+  GC4MAX charts bounce.
+* Stage editor: a fly-in can bounce: *Bounces* and *Bounce at* under its
+  fly-in settings. Imported official songs keep their bounces.
+* Fixed: a HOLD, DUAL HOLD, BEAT or SLIDE HOLD across a tempo change ended at
+  the wrong time. The games count a sustain's length at the tempo where it
+  starts; UGCC counted it across the change. GC4MAX, GC1EX and Wai Wai Party
+  have 318 such sustains; they now end where the games end them (no note of
+  the charts starts inside one that way). The stage editor draws them at
+  their real length and builds them so the games end them there too.
+  Autoplay now gets every note of every official chart GREAT, GC4MAX's
+  tellyour NORMAL too: its SCRATCH ends before the DUAL HOLD inside it once
+  it is counted at its own tempo (0.1.2's one COOL).
+* Stage editor: **pictures** on the stage. *Import a model or picture...* takes
+  a .png, made into flat colour models the real games can show (they cannot
+  texture a stage model: only the player's avatar has textured models). The
+  library shows it as the games will draw it; set its colours, triangles and
+  size there. Pixel art with few colours comes out exactly.
+* Stage editor: RECORD records from the marker (a red REC tag; the song plays
+  from a bar before it, to come in on, and only what you play from the marker
+  on is kept). With a loop marked and on, it records just that part and stops
+  at its end.
+* The stages look more like the arcade (checked against arcade videos of
+  Garakuta Doll Play and 夜明けまであと3秒, and against the arcade game's
+  own code):
+  * Fixed: most songs' **backgrounds** were drawn as a plain gradient between
+    the four corners. 1,977 of GC4MAX's 2,618 charts use a 3 x 3 background,
+    with its own colours in the middle and along the edges; it is now drawn.
+  * The **way** (the line along the course) is a thin line that adds its
+    light, as in the arcade, not a thick glowing band, and it fades into the
+    stage's fog.
+  * **Guide lines**: notes the chart gives one (some fly-ins and SLIDEs) show
+    a thin line from where they come from to where they land, until they are
+    hit.
+  * The stage's line models are drawn one arcade pixel wide, so line-heavy
+    stages are no longer brighter than the arcade's.
+  * The stage is no longer dimmed: its colours are the chart's, as on the
+    arcade.
+  * The play fades in from the arcade's white at the start and back to it at
+    the end of the course, as the arcade does.
+  * New: the arcade's **FEVER and TRANCE effect**: from a chain of 10, a
+    swirl of coloured comets grows out of the rider and fills the screen
+    (sparkles from a chain of 100), until the chain breaks. It shows with the
+    hit effects (Options -> Display -> Hit effects: Off hides it too).
+  * The stage's particles spawn on the arcade's timing: at most one burst a
+    frame, and a burst the chart asks for only once now shows.
+
 ## 0.1.2 -- 2026-10-03
 
 From the 0.1.1 testers' feedback, and new things for the stage editor.

@@ -12,7 +12,7 @@
  *   chart_rail_at_seg   the same from a segment hint, O(1) for a monotonic caller
  *   chart_first_note_after / _at_or_after   binary search on the strictly increasing
  *                       time_ms                                    [chart-format.md 4.2]
- *   chart_hold_end_ms   WchNote.end_ms as the converter integrated it [game-rules.md 3.2]
+ *   chart_hold_end_ms   WchNote.end_ms: t + length at the start tempo [game-rules.md 3.2, 3.6]
  *   chart_dual_partner  slot-1 SLIDE record of a DUAL SLIDE main note [chart-format.md 4.4]
  *
  * Read-only after load; no allocation after chart_load (PLAN.md standards:

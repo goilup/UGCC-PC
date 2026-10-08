@@ -137,6 +137,50 @@ namespace Ugcc
 		bool tImpReady;
 		static readonly double[] ImportShotSeconds = { 15, 40, 65, 90 };
 
+		/// <summary>The import's own scene edited as the STAGE tab does it: one of the game's objects hidden (written, and undone),
+		/// recoloured, one that nothing hangs from deleted (the parents after it renumbered), built; then installed with the
+		/// game's models it uses copied into the song (the opt-in, set for the test only).</summary>
+		void ImportSceneEdits()
+		{
+			diff = 2;
+			if (StageD.SceneCount == 0) { tLog("the game's scene: none in this stage"); return; }
+			string file = Path.Combine(p.Folder, StageProject.PartFile("stage", p.OwnFiles(diff).Contains("stage") ? diff : 4));
+			int n0 = StageD.SceneCount, leaf = -1;
+			for (int i = n0 - 1; i >= 0 && leaf < 0; i--) if (!SceneHasChildren(i)) leaf = i;
+			Changing();
+			StageD.SceneEdit(0)["hidden"] = true;
+			StageChanged();
+			Save();
+			bool written = File.ReadAllText(file).Contains("\"hidden\": true");
+			Undo();
+			bool undone = SceneAt(0) != null && !SceneAt(0).Bool("hidden", false);
+			Changing();
+			StageD.SceneEdit(0)["rgba"] = new List<object> { 1.0, 0.0, 0.0, 1.0 };
+			StageChanged();
+			bool recoloured = SceneHex(SceneAt(0)) == "#ff0000ff";
+			selScene.Clear();
+			if (leaf >= 0) selScene.Add(leaf);
+			DeleteScene();
+			bool parentsOk = true;
+			for (int i = 0; i < StageD.SceneCount; i++) { int pa = (int)SceneAt(i).Num("parent", -1); if (pa >= StageD.SceneCount || pa == i) parentsOk = false; }
+			Save();
+			tLog(string.Format("the game's scene ({0} objects) edited: hidden written {1}, undone {2}; recoloured {3}; object #{4} deleted: {5} left ({6}), parents in range {7}",
+			                   n0, written ? "yes" : "NO", undone ? "yes" : "NO", recoloured ? "yes" : "NO", leaf + 1, StageD.SceneCount, StageD.SceneCount == n0 - 1 ? "yes" : "NO",
+			                   parentsOk ? "yes" : "NO"));
+			// installed with the game's models copied in (the setting is the player's: set for this install only, not saved)
+			bool keep = st.editorGameModels;
+			st.editorGameModels = true;
+			InstallUgcc();
+			st.editorGameModels = keep;
+			string models = exInstall != null && exInstall.Ok ? Path.Combine(exInstall.Folder, "model") : null;
+			int copied = models != null && Directory.Exists(models) ? Directory.GetFiles(models, "*.tumo").Length : 0;
+			int ni = exInstall != null ? exInstall.Issues.FindIndex(x => x.Text != null && x.Text.Contains("of the game's models copied")) : -1;
+			tLog(string.Format("installed with the game's models: ok {0}, {1} model files in the song{2}", exInstall != null && exInstall.Ok, copied, ni >= 0 ? " (" + exInstall.Issues[ni].Text + ")" : ""));
+			Undo();                                                                    // (the scene as the import had it)
+			Undo();
+			Save();
+		}
+
 		/// <summary>(-editormusic import:short[:style]) a song of the game imported, each difficulty's chart, course and
 		/// stage shot, an edit to a difficulty's own stage saved and undone from another, then the hardest chart played
 		/// on autoplay with shots at ImportShotSeconds (to set beside the game's own: -autotest -song short -shotat ...).</summary>
@@ -193,6 +237,10 @@ namespace Ugcc
 					page = v == 0 ? Page.Chart : v == 1 ? Page.Course : Page.Stage;
 					cursorBeat = 32;
 					if (v == 0) ShowCursor();
+					// the stage page with the game's own scene listed and one of its objects picked (its panel on the right)
+					listScene = false;
+					selScene.Clear();
+					if (v == 2 && StageD.SceneCount > 0) { listScene = true; selScene.Add(0); selCue = -1; }
 					tImpReady = true;
 					tAt += 0.8;
 					break;
@@ -206,6 +254,8 @@ namespace Ugcc
 				break;
 			}
 			case 4: {
+				listScene = false;
+				selScene.Clear();
 				// a difficulty's own stage changed and saved (the song's stays as it is), then undone from another difficulty
 				tImpOwn = -1;
 				for (int d = 0; d < 4 && tImpOwn < 0; d++) if (p.OwnFiles(d).Contains("stage")) tImpOwn = d;
@@ -243,6 +293,11 @@ namespace Ugcc
 					bool dropped = !StageProject.WriteChart(new List<EdNote> { c }).Contains("\"look\"");
 					tLog("a note's own look (beat " + StageProject.Fmt(ln.Beat) + "): kept " + (kept ? "yes" : "NO") + ", dropped when its type changes " + (dropped ? "yes" : "NO"));
 				} else tLog("no note with a look of its own");
+				// an AD-LIB of another type plays as a tap: no length or arrow shown
+				EdNote al = null;
+				for (int d = 0; d < 4 && al == null; d++) if (p.Charts[d] != null) al = p.Charts[d].Find(x => x.Adlib && (x.Sustained || EdType.IsSlide(x.Type)));
+				if (al != null) tLog("an AD-LIB " + EdType.Label(al.Type) + " (beat " + StageProject.Fmt(al.Beat) + ") shown as a tap: " + (!al.PlaysSustained && !al.PlaysSlide ? "yes" : "NO"));
+				ImportSceneEdits();
 				Next(0.5);
 				break;
 			}
@@ -283,6 +338,7 @@ namespace Ugcc
 		int tSeek;
 		int tStageWas;
 		bool tAutoWas;
+		EdNote tFly;
 		double tSeekWas, tSeekAt;
 		CameraKey[] tConvKeys;
 		RailPoint[] tConvRail;
@@ -660,6 +716,24 @@ namespace Ugcc
 				Undo();
 				int left = Notes.FindAll(x => x.Beat >= 50).Count;
 				tLog("undo after recording: " + left + " notes from beat 50 (" + (left == 0 ? "right" : "WRONG") + ")");
+				// recording a loop: from a bar before its start, keeping only what is played inside it
+				{
+					double was = cursorBeat;
+					loopFrom = 60; loopTo = 62; loopOn = true;
+					StartRecording();
+					bool fromLoop = Math.Abs(playStartBeat - 56) < 1e-9 && recFrom == 60 && recTo == 62;
+					bool keeps = !RecInside(58) && RecInside(60) && RecInside(61.9) && !RecInside(62.5);
+					StopPlayback(true);
+					bool stopped = !recording;
+					loopOn = false; loopFrom = loopTo = double.NaN;
+					cursorBeat = 52;
+					StartRecording();
+					bool fromMarker = Math.Abs(playStartBeat - 48) < 1e-9 && recFrom == 52 && double.IsNaN(recTo) && !RecInside(50) && RecInside(52) && RecInside(90);
+					StopPlayback(true);
+					cursorBeat = was;
+					tLog("record from the marker: a bar before it, notes kept from it on " + (fromMarker ? "yes" : "NO") + "; record the loop: a bar before its start " +
+					     (fromLoop ? "yes" : "NO") + ", notes kept only inside it " + (keeps ? "yes" : "NO") + ", Esc stops " + (stopped ? "yes" : "NO"));
+				}
 				Next(0.5);
 				break;
 			case 12:
@@ -1008,9 +1082,33 @@ namespace Ugcc
 					     nm, r.Ok, r.Report.Vertices, r.Report.Triangles, r.Report.Segments, r.Report.Bytes, r.FitsGames ? "fits the games" : "past the games' limits (" + r.Report.GameLimits + ")"));
 					if (r != null) foreach (BuildIssue x in r.Issues) tLog("  check: " + x.Severity + ": " + x.Text);
 				}
-				// the small one on the course, both sides, spinning
+				// a PICTURE: 48 x 32 pixel art in 5 colours with a see-through border, made into a flat model per colour
+				string logo = Path.Combine(tDir, "logo.png");
+				Color32[] src = WriteTestPicture(logo, 48, 32);
+				tPic = ImportModelFile(logo);
+				OwnModel pm = tPic != null ? StageD.Own(tPic) : null;
+				PictureImport pr = pm != null ? OwnPicture(pm) : null;
+				if (pr == null || !pr.Ok) tLog("picture import FAILED: " + (pr != null ? pr.Error : status));
+				else {
+					// the picture as the games will draw it, against the file's pixels (its opaque part, from the top)
+					int x0 = 48, y0 = 32, x1 = -1, y1 = -1, wrong = 0;
+					for (int y = 0; y < 32; y++) for (int x = 0; x < 48; x++) if (src[y * 48 + x].a >= 128) { x0 = Math.Min(x0, x); x1 = Math.Max(x1, x); y0 = Math.Min(y0, 31 - y); y1 = Math.Max(y1, 31 - y); }
+					bool size = pr.Report.Width == x1 - x0 + 1 && pr.Report.Height == y1 - y0 + 1;
+					for (int y = 0; size && y < pr.Report.Height; y++)
+						for (int x = 0; x < pr.Report.Width; x++) {
+							Color32 c = src[(31 - (y + y0)) * 48 + x + x0];
+							int k = 4 * (y * pr.Report.Width + x);
+							bool opaque = c.a >= 128;
+							if (opaque != (pr.Rgba[k + 3] != 0) || opaque && (pr.Rgba[k] != c.r || pr.Rgba[k + 1] != c.g || pr.Rgba[k + 2] != c.b)) wrong++;
+						}
+					tLog(string.Format("the picture {0}: {1} x {2} pixels (its opaque part {3}), {4} colours (want 5), {5:N0} triangles, {6:N0} bytes; drawn as the file is: {7}; {8}",
+					     tPic, pr.Report.Width, pr.Report.Height, size ? "yes" : "NO", pr.Report.Colors, pr.Report.Triangles, pr.Report.Bytes, size && wrong == 0 ? "yes" : "NO (" + wrong + " pixels)",
+					     pr.FitsGames ? "fits the games" : "past the games' limits"));
+				}
+				// the small one on the course, both sides, spinning; the picture over the course now and then
 				Changing();
 				StageD.Objects.Add(new StageObject { Name = "tori", Model = a, At = 8, Every = 4, Until = 60, Offset = new double[] { 7, 2, 0 }, Mirror = true, Spin = 45, Color = "#ff80ffff" });
+				if (tPic != null) StageD.Objects.Add(new StageObject { Name = "logo", Model = tPic, At = 32, Every = 8, Until = 56, Offset = new double[] { 0, 6, 4 }, Rotate = new double[] { 90, 0, 0 } });     // (laid flat: this camera looks down)
 				StageChanged();
 				libOpen = true;
 				libOwn = true;
@@ -1023,6 +1121,13 @@ namespace Ugcc
 			case 30:
 				if (needBuild) { tAt += 0.2; break; }
 				if (!tShotDone) { tShot("e19a_own_models.png"); tShotDone = true; tAt += 0.3; break; }
+				// the picture in the library: as the games will draw it
+				if (tPhase == 0) { libPick = tPic; tPhase = 1; tAt += 0.3; break; }
+				if (tPhase == 1) { tShot("e19a2_picture.png"); tPhase = 2; tAt += 0.3; break; }
+				// ... and on the stage at beat 40, its colours drawn as objects
+				if (tPhase == 2) { libOpen = false; page = Page.Stage; cursorBeat = 40; selObj = StageD.Objects.FindIndex(o => o.Name == "logo"); ShowCursor(); tPhase = 3; tAt += 0.6; break; }
+				if (tPhase == 3) { tShot("e19a3_picture_on_stage.png"); tPhase = 4; tAt += 0.3; break; }
+				tPhase = 0;
 				libOpen = false;
 				tLog(string.Format("built with the torus: ok {0}, {1} errors, {2} warnings, {3} of the games' limits; the 3D scene {4}", report.Ok, report.Errors, report.Warnings, report.GameLimits,
 				                   pvStage != null ? pvStage.Info.ObjectCount + " objects, " + pvStage.Info.ModelsLoaded + " of " + pvStage.Info.ModelCount + " models read" : "none"));
@@ -1184,13 +1289,33 @@ namespace Ugcc
 				if (tPhase == 1) { tShot("e23b_hit_track.png"); tPhase = 2; tAt += 0.2; break; }
 				if (tPhase == 2) {
 					EdNote fly = Notes.Find(x => x.FlyIn != null);
-					if (fly != null) { sel.Add(fly); cursorBeat = fly.Beat; SetFly(fly, "dist", 30); }
+					if (fly != null) {
+						sel.Add(fly);
+						cursorBeat = fly.Beat;
+						SetFly(fly, "dist", 30);
+						// a bounce (GC4MAX's BOUND notes): two hops from half way out (the panel's Bounces / Bounce at)
+						Changing();
+						fly.Bounces = 2;
+						fly.BounceAt = 0.5;
+						Changed();
+					}
+					tFly = fly;
 					tPhase = 3;
 					tAt += 0.4;
 					break;
 				}
 				if (tPhase == 3) { tShot("e23c_fly_in.png"); tPhase = 4; tAt += 0.2; break; }
-				if (tPhase == 4) { sel.Clear(); page = tPage; tPhase = 5; tAt += 0.2; break; }
+				if (tPhase == 4) {
+					if (tFly != null && (needBuild || report == null || pvChart == null)) { tAt += 0.2; break; }
+					if (tFly != null) {
+						int at = (int)Math.Round(p.MsAt(tFly.Beat));
+						Note bn = Array.Find(pvChart.Notes(), x => Math.Abs(x.TimeMs - at) <= 1);
+						bool written = StageProject.WriteChart(Notes).Contains("\"bounces\": 2, \"bounce_at\": 0.5");
+						tLog(string.Format("the fly-in bouncing, 2 hops from 0.5: written {0}; built: bounce point {1:0.###}, phase {2:0.####} (asin 0.5 + 2 pi = 6.8068), lands on its rail point {3}",
+						                   written ? "yes" : "NO", bn.BounceA, bn.BouncePh, bn.Bounces && Math.Abs(bn.FlyLeft(bn.FlyToMs)) < 1e-3 ? "yes" : "NO"));
+					}
+					sel.Clear(); page = tPage; tPhase = 5; tAt += 0.2; break;
+				}
 				tPhase = 0;
 				// the hit tracks (SHOT.wav): HARD made from the chart, EXTRA a file of the author's (a click a beat)
 				int was = diff;
@@ -1273,7 +1398,27 @@ namespace Ugcc
 		bool tArcadeUndo, tShotDone;
 		int tPhase;                                               // a step done over several frames (its shots taken between)
 		Page tPage;
-		string tOwnSmall, tOwnBig;
+		string tOwnSmall, tOwnBig, tPic;
+
+		/// <summary>A w x h picture as a .png: a disc in 4 bands of colour with a white bar, see-through round it; its pixels
+		/// (rows from the bottom, as Unity's).</summary>
+		static Color32[] WriteTestPicture(string path, int w, int h)
+		{
+			Color32[] band = { new Color32(255, 64, 64, 255), new Color32(255, 220, 40, 255), new Color32(64, 220, 96, 255), new Color32(60, 120, 255, 255) };
+			Color32[] px = new Color32[w * h];
+			for (int y = 0; y < h; y++)
+				for (int x = 0; x < w; x++) {
+					float d = Mathf.Sqrt((x - w * 0.5f + 0.5f) * (x - w * 0.5f + 0.5f) + (y - h * 0.5f + 0.5f) * (y - h * 0.5f + 0.5f));
+					int k = (int)(d / 3.5f);
+					px[y * w + x] = Mathf.Abs(y - h / 2) <= 1 && Mathf.Abs(x - w / 2) <= w / 2 - 6 ? new Color32(255, 255, 255, 255) : k < 4 ? band[k] : new Color32(0, 0, 0, 0);
+				}
+			Texture2D t = new Texture2D(w, h, TextureFormat.RGBA32, false);
+			t.SetPixels32(px);
+			t.Apply();
+			File.WriteAllBytes(path, t.EncodeToPNG());
+			UnityEngine.Object.Destroy(t);
+			return px;
+		}
 
 		/// <summary>(The autotest) a torus (24 x 12, quads) and a ring of line segments around it, as an .obj.</summary>
 		static void WriteTestTorus(string path)

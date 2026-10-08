@@ -144,6 +144,7 @@ namespace Ugcc
 		/// <summary>Each frame while playing: round the loop.</summary>
 		void LoopUpdate()
 		{
+			if (audio.Playing && recording && !double.IsNaN(recTo) && playBeat >= recTo + 0.25) { StopPlayback(true); return; }   // the loop's part recorded
 			if (!audio.Playing || recording || !loopOn || !HasLoop) return;
 			if (playBeat >= loopTo) StartPlayback(loopFrom);
 		}

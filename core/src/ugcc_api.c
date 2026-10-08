@@ -36,6 +36,8 @@
 #include "difficulty.h"
 #include "ufile.h"
 #include "mediaw.h"
+#include "picture.h"
+#include "png.h"
 
 extern const char* chart_last_reason;   /* chart.c */
 
@@ -110,6 +112,7 @@ int32_t ugcc_struct_size(int32_t which)
 	case UGCC_STRUCT_EXPORT_RESULT: return (int32_t)sizeof(UgccExportResult);
 	case UGCC_STRUCT_EXPORT_FILE:   return (int32_t)sizeof(UgccExportFile);
 	case UGCC_STRUCT_MODEL_REPORT:  return (int32_t)sizeof(UgccModelReport);
+	case UGCC_STRUCT_PICTURE_REPORT: return (int32_t)sizeof(UgccPictureReport);
 	case UGCC_STRUCT_CAM_KEY:       return (int32_t)sizeof(UgccCamKey);
 	default:                        return -1;
 	}
@@ -272,6 +275,7 @@ static void note_out(const UgccChart* c, const WchNote* n, UgccNote* o)
 		 * head onto the rail, between the appear time + fE beats and the mark's time - fF beats */
 		o->fly[0] = o->fly[1] = o->fly[2] = 0.0f;
 		o->fly_from_ms = o->fly_to_ms = 0;
+		o->bounce_a = o->bounce_ph = 0.0f;
 		if (n->flag_25 && n->type != WCH_TYPE_SLIDE_HOLD && n->fA != 0.0f) {
 			float yaw = n->fB_deg * (float)(3.14159265358979 / 180.0), el = n->fC_deg * (float)(3.14159265358979 / 180.0);
 			o->fly[0] = n->fA * cosf(el) * sinf(yaw);
@@ -279,6 +283,15 @@ static void note_out(const UgccChart* c, const WchNote* n, UgccNote* o)
 			o->fly[2] = n->fA * cosf(el) * cosf(yaw);
 			o->fly_from_ms = ap + (s32)lroundf(n->fE * beat);
 			o->fly_to_ms = (s32)n->time_ms - (s32)lroundf(n->fF * beat);
+			/* BOUND (small >= 1): the bounce of 0x5e8f40, its hitLen and phase set at load (0x5ecb0e..0x5ecb8b:
+			 * 2 - g43 above 1 -- fsubrp; asin -- the CRT's fpatan form); the game asserts hitLen within [-1, 1] */
+			if ((s32)n->small >= 1) {
+				float a = n->g43 > 1.0f ? 2.0f - n->g43 : n->g43;
+				if (a < -1.0f) a = -1.0f;
+				if (a > 1.0f) a = 1.0f;
+				o->bounce_a = a;
+				o->bounce_ph = asinf(a) + (float)n->small * 3.14159265f;
+			}
 		}
 	}
 	/* the hit effect: list s16[1]; clip s16[3], else s16[2] (docs/hit-effects.md) */
@@ -287,7 +300,22 @@ static void note_out(const UgccChart* c, const WchNote* n, UgccNote* o)
 	o->fx_dir = n->kind;
 	o->spark_list = (n->s16_5 >= 0 && n->s16_6 >= 0) ? n->s16_5 : -1;
 	o->spark_clip = (n->s16_5 >= 0 && n->s16_6 >= 0) ? n->s16_6 : -1;
-	o->reserved = 0;
+	/* the guide line (0x64c332, a SLIDE's twin 0x64c93b): flag_26 on a mark that is not a SLIDE HOLD
+	 * (the first path skips types 2 and 10, the twin draws type 2's) nor an AD-LIB (0x5e8b50); its far end
+	 * pos + arrow (the arrow vector 0x5e01a0, every mark's), or pos + hitLen x arrow on a mark that bounces
+	 * (0x5e8f40: small >= 1, not type 10 -- with or without the fly-in) */
+	{
+		float yaw = n->fB_deg * (float)(3.14159265358979 / 180.0), el = n->fC_deg * (float)(3.14159265358979 / 180.0);
+		o->arrow[0] = n->fA * cosf(el) * sinf(yaw);
+		o->arrow[1] = n->fA * sinf(el);
+		o->arrow[2] = n->fA * cosf(el) * cosf(yaw);
+		o->guide = (n->flag_26 && n->type != WCH_TYPE_SLIDE_HOLD && !n->flags) ? 1 : 0;
+		o->guide_reach = 1.0f;
+		if ((s32)n->small >= 1 && n->type != WCH_TYPE_SLIDE_HOLD) {
+			float a = n->g43 > 1.0f ? 2.0f - n->g43 : n->g43;
+			o->guide_reach = a < -1.0f ? -1.0f : a > 1.0f ? 1.0f : a;
+		}
+	}
 	o->rgba = n->color;
 	o->fx_rgba = n->color2;
 }
@@ -768,7 +796,8 @@ UgccChart* ugcc_game_chart_load_path(const UgccGame* g, const char* path, float 
 
 static PjIssues g_issues;
 
-int32_t ugcc_project_build(const char* project, const char* songs_dir, const UgccBuildOptions* opt, UgccBuildResult* out)
+int32_t ugcc_project_build(const char* project, const char* songs_dir, const UgccBuildOptions* opt, const UgccGame* models_from,
+                           UgccBuildResult* out)
 {
 	Project p;
 	SbOptions o;
@@ -784,6 +813,7 @@ int32_t ugcc_project_build(const char* project, const char* songs_dir, const Ugc
 		o.link_media = opt->link_media != 0;
 		o.only_diff = opt->only_diff;
 		o.from_beat = opt->from_beat;
+		if (opt->game_models && models_from) o.models_from = &models_from->d;
 	}
 	ok = project && songs_dir && pj_load(project, &p, &g_issues);
 	if (ok) ok = sb_write_song(&p, songs_dir, &o, made, sizeof made, &g_issues);
@@ -827,7 +857,8 @@ int32_t ugcc_project_import(const UgccGame* g, int32_t index, int32_t style, con
 static ExResult g_export;
 
 int32_t ugcc_project_export(const char* project, const UgccGame* g, int32_t song_id, const char* out_dir, int32_t check_only,
-                            const uint8_t* jacket_rgba, int32_t jacket_w, int32_t jacket_h, UgccExportResult* out)
+                            const uint8_t* jacket_rgba, int32_t jacket_w, int32_t jacket_h, const UgccGame* models_from,
+                            UgccExportResult* out)
 {
 	Project p;
 	ExOptions o;
@@ -839,6 +870,7 @@ int32_t ugcc_project_export(const char* project, const UgccGame* g, int32_t song
 	o.song_id = (u32)song_id;
 	o.out_dir = out_dir;
 	o.check_only = check_only != 0;
+	o.models_from = models_from ? &models_from->d : NULL;
 	if (jacket_rgba && jacket_w > 0 && jacket_h > 0) {
 		o.jacket_rgba = jacket_rgba;
 		o.jacket_w = (u32)jacket_w;
@@ -910,6 +942,64 @@ int32_t ugcc_model_convert(const char* src, float scale, int32_t z_up, int32_t m
 		out->issues = (int32_t)g_issues.n;
 	}
 	if (src && m.bytes) sb_model_free(&m);
+	return ok ? 1 : 0;
+}
+
+int32_t ugcc_picture_convert(const char* src, int32_t colors, int32_t triangles, int32_t pixels, int32_t one_side, float scale,
+                             uint8_t* rgba, int32_t rgba_cap, UgccPictureReport* out)
+{
+	PjModel pm;
+	SbModel m;
+	char why[200] = "";
+	bool ok;
+	u32 k;
+	pj_issues_free(&g_issues);
+	if (out) memset(out, 0, sizeof *out);
+	memset(&pm, 0, sizeof pm);
+	memset(&m, 0, sizeof m);
+	snprintf(pm.name, sizeof pm.name, "%s", src ? u_basename(src) : "");
+	pm.picture = true;
+	pm.scale = scale > 0.0f ? scale : 1.0f;
+	pm.pic_colors = colors < 2 ? 2 : colors > 32 ? 32 : (u32)colors;
+	pm.pic_triangles = triangles < 100 ? 100 : (u32)triangles;
+	pm.pic_pixels = pixels < 8 ? 8 : pixels > 512 ? 512 : (u32)pixels;
+	pm.pic_one_side = one_side != 0;
+	ok = src && sb_picture_from_file(src, &pm, &m, why, sizeof why);
+	if (ok) for (k = 0; k < m.nlayers; k++) sb_model_check(&m.layer[k], pm.name, false, &g_issues);
+	if (ok && rgba && rgba_cap > 0) {
+		/* the picture as its layers show it (the same making again: it is quick, and the models are cached) */
+		size_t n = 0;
+		u8* raw = u_read_all(src, &n, 64u << 20);
+		u8* img = NULL;
+		u32 w, h;
+		PicOptions o = { pm.pic_colors, pm.pic_triangles, pm.pic_pixels, !pm.pic_one_side, 10.0f * pm.scale };
+		PicResult r;
+		if (raw && !png_decode(raw, n, &img, &w, &h) && !pic_make(img, w, h, &o, &r)) {
+			size_t need = (size_t)r.w * r.h * 4;
+			if (need <= (size_t)rgba_cap) memcpy(rgba, r.rgba, need);
+			pic_free(&r);
+		}
+		free(raw);
+		free(img);
+	}
+	if (out) {
+		out->ok = ok ? 1 : 0;
+		snprintf(out->error, sizeof out->error, "%s", ok ? "" : why[0] ? why : "no picture");
+		if (ok) {
+			out->width = (int32_t)m.pic_w;
+			out->height = (int32_t)m.pic_h;
+			out->colors = (int32_t)m.nlayers;
+			out->triangles = (int32_t)m.pic_triangles;
+			out->fits = m.pic_fits ? 1 : 0;
+			for (k = 0; k < m.nlayers; k++) {
+				out->bytes += (int32_t)m.layer[k].n;
+				if ((int32_t)m.layer[k].st.max_object_vertices > out->max_vertices) out->max_vertices = (int32_t)m.layer[k].st.max_object_vertices;
+			}
+		}
+		out->game_limits = (int32_t)g_issues.game_limits;
+		out->issues = (int32_t)g_issues.n;
+	}
+	sb_model_free(&m);
 	return ok ? 1 : 0;
 }
 
@@ -1217,8 +1307,8 @@ static void unpack_rgba(u32 u, float out[4])
 
 void ugcc_stage_env(const UgccStage* s, int32_t t_ms, UgccStageEnv* out)
 {
-	float bg[4][4], beats;
-	bool on;
+	float bg[9][4], beats;
+	bool on, grid;
 	RenderWayWindow w;
 	u8 a0, a1, a2;
 	int k;
@@ -1226,8 +1316,10 @@ void ugcc_stage_env(const UgccStage* s, int32_t t_ms, UgccStageEnv* out)
 	memset(out, 0, sizeof *out);
 	if (!s) return;
 	out->pulse = stage_pulse(&s->c->chart, t_ms);
-	out->has_bg = stage_bg(&s->sc, t_ms, out->pulse, bg) ? 1 : 0;
+	out->has_bg = stage_bg(&s->sc, t_ms, out->pulse, bg, &grid) ? 1 : 0;
 	for (k = 0; k < 4; k++) memcpy(out->bg + k * 4, bg[k], 4 * sizeof(float));
+	out->bg_grid = grid ? 1 : 0;
+	for (k = 0; k < 5; k++) memcpy(out->bg_mid + k * 4, bg[4 + k], 4 * sizeof(float));
 	stage_fog(&s->sc, t_ms, &on, &out->fog_density, out->fog_rgba);
 	out->fog_on = on ? 1 : 0;
 	beats = stage_way_beats(&s->sc, t_ms);

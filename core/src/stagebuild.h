@@ -20,6 +20,7 @@
 #define UGCC_STAGEBUILD_H
 
 #include "datfile.h"
+#include "gamedir.h"
 #include "project.h"
 #include "render_project.h"
 #include "tumo.h"
@@ -42,6 +43,8 @@ typedef struct {
 	bool   link_media;    /* song.ini names the project's music and jacket where they are (no copies): the editor's builds */
 	int    only_diff;     /* -1: every chart; else only this difficulty */
 	double from_beat;     /* sb_build_chart's (NAN: every note) */
+	const GameDir* models_from;   /* non-NULL: the game's models the stage uses are copied from it into <song>/model/ (the
+	                               * author accepted that they are the game's files) */
 } SbOptions;
 
 /* The whole song as a UGCC-PC custom song folder, <songs_dir>/<name>/ (name:
@@ -56,19 +59,29 @@ bool sb_write_song(const Project* p, const char* songs_dir, const SbOptions* opt
  * Each one an object uses is made into the games' .tumo (tumo.h) and written as
  * <song>/model/<its game name>.tumo, where UGCC looks before the game's folders. */
 
-typedef struct {
+typedef struct SbModel {
 	u8*       bytes;           /* the .tumo */
 	size_t    n;
 	TumoStats st;
 	float     mn[3], mx[3];    /* its bounds */
 	bool      had_textures, had_colors, had_points;
 	u32       dropped;         /* faces that collapsed */
+	/* a picture (PjModel.picture, picture.c): its colours, each a model of its own (bytes above unused), written as
+	 * <game name>_<1..n> and drawn in layer_rgba by an object each */
+	u32       nlayers;
+	struct SbModel* layer;
+	u32       layer_rgba[32];
+	u32       pic_w, pic_h, pic_triangles;
+	bool      pic_fits;
 } SbModel;
 
 /* A model file (mesh.h reads it) made into the games' .tumo: scaled, turned Y-up,
  * mirrored.  False with the reason in `why`. */
 bool sb_model_from_file(const char* path, float scale, bool z_up, bool mirror, SbModel* out, char* why, size_t why_n);
 void sb_model_free(SbModel* m);
+/* A picture (a .png: PjModel.picture) made into a model per colour (picture.c), its longer side 10 units x its scale:
+ * out->layer[0..nlayers), out->layer_rgba.  False with the reason in `why`. */
+bool sb_picture_from_file(const char* path, const PjModel* pm, SbModel* out, char* why, size_t why_n);
 /* What the games make of it: their limits as pj_game_limit rules, what is left out as notes. */
 void sb_model_check(const SbModel* m, const char* name, bool ugcc_only, PjIssues* is);
 /* Every model of the project's own an object uses, made and checked: out[i] for p->models[i]

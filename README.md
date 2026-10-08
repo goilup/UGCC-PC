@@ -58,8 +58,8 @@ data has them. The game folder is chosen with Windows' folder dialog
 | --- | --- | --- |
 | SELECT MUSIC | ↑↓ or W S song, Shift+↑↓ (or Q E) folder to folder, ←→ or A D sort (new, genre, level -- GC4's "Difficulty", folders like HARD 12 --, title, artist, score, plays, favourites), R random (the list spins and stops on a song drawn at random, then on to SELECT MODE, as the arcade's RANDOM), Enter / Space / F / J decide or open / close a folder (folders start closed, one open at a time), Esc close the folder you are in (else back to the title), / or Ctrl+F (or a click on the box) search -- type, Enter done, Esc clears; Ctrl+D favourite, Tab autoplay, O options, F2 chart set | d-pad, LT/RT folder to folder, LB/RB sort, A decide, Y favourite, X autoplay, R3 random, B close the folder / back, View options |
 | SELECT MODE | ←→ or A D tabs (DIFFICULTY, ITEM, SKIN: the hit effects' pictures, SOUND: the hit sounds), ↑↓ or W S choose in the tab, Enter / F / J start (from any tab), F2 chart set (Wai Wai Party), Tab autoplay, O options, Esc back | d-pad, LB/RB chart set, A, X, B |
-| Play | left hand F / Space + W A S D, right hand J / Enter + arrows, Esc pause | Wai Wai Party's: the d-pad presses and points the left hand, the face buttons press and point the right (by where they sit), LB LT / RB RT press, the sticks point; Menu pause |
-| Anywhere | F1 screen mode (1:1, 9:16, free), F3 timing info | |
+| Play | left hand F / Space + W A S D, right hand J / Enter + arrows, F2 / F3 camera zoom out / in (-10 .. +10, kept between songs; other keys in Options -> Display), Esc pause | Wai Wai Party's: the d-pad presses and points the left hand, the face buttons press and point the right (by where they sit), LB LT / RB RT press, the sticks point; Menu pause |
+| Anywhere | F1 screen mode (1:1, 9:16, free), F4 timing info | |
 
 **Controls** are Wai Wai Party's: each hand is a press and a direction, and
 on a gamepad one button can be both -- the d-pad presses the left hand and

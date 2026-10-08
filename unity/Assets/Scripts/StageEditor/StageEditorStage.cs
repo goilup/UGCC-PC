@@ -179,6 +179,7 @@ namespace Ugcc
 			OwnModel own = StageD.Own(model);
 			if (own != null) {
 				if (Array.IndexOf(UgccShapes.Names, own.Name) >= 0 && own.File == "models/" + own.Name + ".obj") return 0f;
+				if (own.IsPicture) return OwnPicture(own).Ok ? (float)(10.0 * own.Scale) : 0f;     // (its longer side: 10 units x its scale)
 				if (!OwnMade(own).Ok || !Game.FileModelInfo(OwnPreviewPath(own), out mi)) return 0f;
 			} else {
 				Game g = game();
@@ -243,12 +244,29 @@ namespace Ugcc
 			Panel(r);
 			float x = r.x + 14 * u, w = r.width - 28 * u, y = r.y + 12 * u, rh = 38 * u;
 			int total = 0, scene = StageD.SceneCount;
-			foreach (StageObject o in StageD.Objects) total += o.Copies;
-			Ui.Text(new Rect(x, y, w, 30 * u), "Objects", 22 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
-			Ui.Fit(new Rect(x + w * 0.4f, y, w * 0.6f, 30 * u), StageD.Objects.Count + (StageD.Objects.Count == 1 ? " entry, " : " entries, ") + total + " objects" + (scene > 0 ? " (plus " + scene + " from the game)" : ""), 16 * u, Theme.PanelLabel, TextAnchor.MiddleRight);
-			y += 38 * u;
+			foreach (StageObject o in StageD.Objects) total += ObjectCount(o);          // (a picture: an object per colour)
+			if (scene == 0) listScene = false;
+			if (scene > 0) {
+				// an import's scene: the game's own objects, listed and edited beside the author's
+				float tw = Mathf.Min(260 * u, w * 0.5f - 4 * u);
+				if (Toggle(new Rect(x, y, tw, 32 * u), "Your objects (" + StageD.Objects.Count + ")", !listScene)) { listScene = false; selScene.Clear(); }
+				if (Toggle(new Rect(x + tw + 8 * u, y, tw, 32 * u), "The game's (" + scene + ")", listScene)) { listScene = true; selObj = -1; }
+			} else Ui.Text(new Rect(x, y, w, 30 * u), "Objects", 22 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
+			string count = StageD.Objects.Count + (StageD.Objects.Count == 1 ? " entry, " : " entries, ") + total + " objects";
+			if (scene == 0) Ui.Fit(new Rect(x + w * 0.4f, y, w * 0.6f, 30 * u), count, 16 * u, Theme.PanelLabel, TextAnchor.MiddleRight);
+			y += 40 * u;
+			if (scene > 0 && !listScene && StageD.Objects.Count > 0) {                   // (under the two lists' buttons)
+				Ui.Fit(new Rect(x, y, w, 24 * u), count, 15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+				y += 28 * u;
+			}
+			if (listScene) {
+				Ui.Fit(new Rect(x, y, w, 24 * u), "The import's own objects. Click one, Shift or Ctrl for more.", 15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+				y += 28 * u;
+				SceneRows(new Rect(r.x + 6 * u, y, r.width - 12 * u, r.yMax - y - 10 * u), rh);
+				return;
+			}
 			if (StageD.Objects.Count == 0) {
-				Ui.Para(new Rect(x, y, w, 80 * u), scene > 0 ? "This stage keeps the game's own scene (" + scene + " objects from the import). It's shown and built as it is but can't be edited here. Use + Object or a kit to add your own scenery next to it."
+				Ui.Para(new Rect(x, y, w, 80 * u), scene > 0 ? "This stage keeps the game's own scene (" + scene + " objects from the import): edit it under \"The game's\". Use + Object or a kit to add your own scenery next to it."
 				                                      : "No objects yet. Use + Object or a kit, then pick a model: one of the game's, one of your own, or one of UGCC's shapes.", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
 				return;
 			}
@@ -263,7 +281,7 @@ namespace Ugcc
 				Rect row = new Rect(0, ry, view.width - 24 * u, rh);
 				string when = o.OnCourse ? (o.Every > 0 ? "beats " + StageProject.Fmt(o.At) + "-" + StageProject.Fmt(o.Until) + " every " + StageProject.Fmt(o.Every) : "beat " + StageProject.Fmt(o.At)) : "placed in the world";
 				string tags = (o.Mirror ? " both sides" : "") + (o.Pulse != 0 ? " pulse" : "") + (o.Spin != 0 ? " spin" : "") + (o.Bob != 0 ? " bob" : "") + (o.Hue ? " colours" : "") + (o.Wire ? " wire" : "");
-				if (RowButton(row, o.Label + "   ·   " + when + "   ·   " + o.Copies + (o.Copies == 1 ? " object" : " objects") + tags, i == selObj)) {
+				if (RowButton(row, o.Label + "   ·   " + when + "   ·   " + ObjectCount(o) + (ObjectCount(o) == 1 ? " object" : " objects") + tags, i == selObj)) {
 					selObj = i;
 					selCue = -1;
 					selLane = CueLane.None;
@@ -314,7 +332,8 @@ namespace Ugcc
 			Panel(r);
 			float x = r.x + 18 * u, w = r.width - 36 * u, y = r.y + 14 * u;
 			if (selObj >= StageD.Objects.Count) selObj = -1;
-			if (selObj >= 0) ObjectPanel(StageD.Objects[selObj], x, y, w, r);
+			if (listScene && selScene.Count > 0 && selCue < 0) ScenePanel(x, y, w, r);
+			else if (selObj >= 0) ObjectPanel(StageD.Objects[selObj], x, y, w, r);
 			else if (selLane == CueLane.Back && selCue >= 0 && selCue < StageD.Background.Count) BackPanel(StageD.Background[selCue], x, y, w);
 			else if (selLane == CueLane.Fx && selCue >= 0 && selCue < StageD.Effects.Count) FxPanel(StageD.Effects[selCue], x, y, w);
 			else if (selLane == CueLane.Particles && selCue >= 0 && selCue < StageD.Particles.Count) ParticlePanel(StageD.Particles[selCue], x, y, w);
@@ -393,7 +412,7 @@ namespace Ugcc
 			float rh = 36 * u, gap = 6 * u;
 			double v;
 			Ui.Text(new Rect(x, y, w * 0.6f, 30 * u), o.Label, 22 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
-			Ui.Fit(new Rect(x + w * 0.6f, y, w * 0.4f, 30 * u), o.Copies + (o.Copies == 1 ? " object" : " objects"), 16 * u, Theme.PanelLabel, TextAnchor.MiddleRight);
+			Ui.Fit(new Rect(x + w * 0.6f, y, w * 0.4f, 30 * u), ObjectCount(o) + (ObjectCount(o) == 1 ? " object" : " objects"), 16 * u, Theme.PanelLabel, TextAnchor.MiddleRight);
 			y += 38 * u;
 			string nm = Field(new Rect(x, y, w * 0.45f, rh), o.Name, "oname");
 			if (nm != o.Name) { Changing(); o.Name = nm; StageChanged(); }
@@ -782,7 +801,7 @@ namespace Ugcc
 			float x = r.x + 20 * u, y = r.y + 16 * u, w = r.width - 40 * u;
 			if (Tab(new Rect(x, y, 300 * u, 42 * u), "GAME MODELS", !libOwn) && libNames != null) { libOwn = false; libPick = null; }
 			if (Tab(new Rect(x + 310 * u, y, 300 * u, 42 * u), "YOUR MODELS (" + StageD.Models.Count + ")", libOwn)) { libOwn = true; libPick = null; }
-			if (Button(new Rect(x + w - 280 * u, y, 280 * u, 42 * u), "Import a model...")) ImportModel();
+			if (Button(new Rect(x + w - 340 * u, y, 340 * u, 42 * u), "Import a model or picture...")) ImportModel();
 			y += 56 * u;
 			if (libOwn || libNames == null) { OwnLibrary(r, x, y, w); return; }
 			Ui.Fit(new Rect(x + w * 0.58f, y, w * 0.42f, 40 * u), libNames.Length + " models in your game data. Stages refer to them; nothing is copied.", 16 * u, Theme.PanelLabel, TextAnchor.MiddleRight);

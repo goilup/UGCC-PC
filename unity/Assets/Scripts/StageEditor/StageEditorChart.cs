@@ -38,7 +38,7 @@ namespace Ugcc
 		string ChartLegend()
 		{
 			return recording ? "RECORDING: play the notes with your game controls. Esc stops." :
-			       "Click the waveform: move the marker    Space: play / pause    Shift+Space: play from the marker    Esc: stop    1-9, 0: note type    V: select    QWE AD ZXC: arrow    Tab: record";
+			       "Click the waveform: move the marker    Space: play / pause    Shift+Space: play from the marker    Esc: stop    1-9, 0: note type    V: select    QWE AD ZXC: arrow    Tab: record from the marker";
 		}
 
 		// ---- the tab ---------------------------------------------------------------------------------
@@ -283,6 +283,18 @@ namespace Ugcc
 				Ui.Triangle(new Vector2(cx - 8 * u, r.y), new Vector2(cx + 8 * u, r.y), new Vector2(cx, r.y + 12 * u), Theme.Accent);
 				LineTag(new Rect(cx + 3 * u, tagY, 74 * u, 17 * u), "MARKER", Theme.Accent, r);
 			}
+			// recording: where the notes are kept from (and, the loop's part, to)
+			if (recording) {
+				float rx = BeatX(recFrom);
+				if (rx >= r.x && rx <= r.xMax) LineTag(new Rect(rx + 3 * u, tagY + 20 * u, 74 * u, 17 * u), "REC", Theme.Error, r);
+				if (!double.IsNaN(recTo)) {
+					float ex = BeatX(recTo);
+					if (ex >= r.x && ex <= r.xMax) {
+						Ui.Fill(new Rect(ex - 1f, r.y, 2f, r.height), Theme.A(Theme.Error, 0.9f));
+						LineTag(new Rect(ex + 3 * u, tagY + 20 * u, 74 * u, 17 * u), "REC END", Theme.Error, r);
+					}
+				}
+			}
 			if (audio.Playing || Paused) {
 				float px = BeatX(audio.Playing ? playBeat : playPos);
 				if (px >= r.x && px <= r.xMax) {
@@ -305,7 +317,7 @@ namespace Ugcc
 			List<EdNote> notes = Notes;
 			// the sustains first, under the heads
 			foreach (EdNote n in notes) {
-				if (!n.Sustained || n.EndBeat < tlFrom || n.Beat > tlFrom + tlBeats) continue;
+				if (!n.PlaysSustained || n.EndBeat < tlFrom || n.Beat > tlFrom + tlBeats) continue;   // (an AD-LIB is a tap, whatever its type)
 				float a = Mathf.Max(r.x, BeatX(n.Beat)), b = Mathf.Min(r.xMax, BeatX(n.EndBeat));
 				Color col = NoteColor(n);
 				float bh = n.Type == EdType.DualHold ? s * 1.1f : s * 0.7f;
@@ -334,7 +346,7 @@ namespace Ugcc
 			float s = GlyphS, best = s * 1.5f;
 			EdNote hit = null;
 			foreach (EdNote n in Notes) {
-				if (n.Sustained) {
+				if (n.PlaysSustained) {
 					float ex = BeatX(n.EndBeat);
 					if (Mathf.Abs(m.x - ex) < 7 * u && Mathf.Abs(m.y - LaneY) < s * 1.2f && ex - BeatX(n.Beat) > 10 * u) { end = true; return n; }
 				}
@@ -697,6 +709,15 @@ namespace Ugcc
 			if (Number(new Rect(x + 430 * u, y, 200 * u, rh), "felev", elev, 15, -90, 90, "0.#", out v)) SetFly(n, "elev", v);
 			Ui.Fit(new Rect(x + 650 * u, y, w - 650 * u, rh), "Angles in degrees, in world space", 15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
 			y += rh + 8 * u;
+			// the bounce (GC4MAX's BOUND notes): hops along the way in, from a point that far out (the games' hitLen)
+			double at = double.IsNaN(n.BounceAt) ? 1.4 : n.BounceAt, a = at > 1 ? 2 - at : at;
+			Label(new Rect(x, y, 100 * u, rh), "Bounces", true);
+			if (Number(new Rect(x + 100 * u, y, 200 * u, rh), "fbounces", n.Bounces, 1, 0, 16, "0", out v)) { Changing(); n.Bounces = (int)Math.Round(v); Changed(); }
+			Label(new Rect(x + 320 * u, y, 110 * u, rh), "Bounce at", true);
+			if (Number(new Rect(x + 430 * u, y, 200 * u, rh), "fbat", a, 0.1, 0, 1, "0.##", out v)) { Changing(); n.BounceAt = v; Changed(); }
+			Ui.Fit(new Rect(x + 650 * u, y, w - 650 * u, rh), n.Bounces == 0 ? "Bounces: hops on its way in (0: it flies straight in)" : "Bounce at: 0 on the note, 1 where it flies in from",
+			       15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+			y += rh + 8 * u;
 			float bw = Mathf.Min(110 * u, (w - 5 * 6 * u) / 6);
 			for (int i = 0; i < FlyFrom.Length; i++) {
 				bool on = Math.Abs(yaw - FlyYaw[i]) < 0.01 && Math.Abs(elev - FlyElev[i]) < 0.01;
@@ -736,7 +757,7 @@ namespace Ugcc
 				double v;
 				Label(new Rect(x, y, 100 * u, rh), "Beat", true);
 				if (Number(new Rect(x + 100 * u, y, 230 * u, rh), "nbeat", n.Beat, 1.0 / Snap, -1000, 100000, "0.###", out v)) { Changing(); n.Beat = v; MergeSameBeat(); StageProject.SortNotes(Notes); Changed(); }
-				if (n.Sustained) {
+				if (n.PlaysSustained) {
 					Label(new Rect(x + 350 * u, y, 100 * u, rh), "Length", true);
 					if (Number(new Rect(x + 450 * u, y, 230 * u, rh), "nlen", n.Length, 1.0 / Snap, 1.0 / 96, 1000, "0.###", out v)) { Changing(); n.Length = v; Changed(); }
 				}
@@ -762,7 +783,12 @@ namespace Ugcc
 				y += 52 * u;
 				y = NoteColorRow(x, y, w, one);
 				if (n.FlyIn != null && !EdType.IsSlide(n.Type)) y = FlyInPanel(n, x, y, w, rh);
-				if (EdType.IsSlide(n.Type)) {
+				if (n.Adlib && (n.Sustained || EdType.IsSlide(n.Type))) {
+					// the games play every AD-LIB as a tap: its length and arrow are kept for when it is not one
+					Ui.Fit(new Rect(x, y, w, 30 * u), "An AD-LIB plays as a tap. Its " + (n.Sustained ? "length" : "arrow") + " is kept, for when it is not an AD-LIB.", 17 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+					y += 38 * u;
+				}
+				if (n.PlaysSlide) {
 					float wr = Mathf.Min(70 * u, (r.yMax - y - 200 * u) / 2.4f);
 					if (wr > 30 * u) {
 						Wheel(new Vector2(x + wr * 1.3f, y + wr * 1.3f), wr, n.Dir, false);
@@ -787,12 +813,12 @@ namespace Ugcc
 				Ui.Text(new Rect(x, y, w, 34 * u), DiffName(diff) + "  level " + p.Level[diff], 26 * u, Theme.PanelText, TextAnchor.MiddleLeft, true);
 				y += 44 * u;
 				int slides = 0, sus = 0, adlibs = 0, fakes = 0;
-				foreach (EdNote n in Notes) { if (EdType.IsSlide(n.Type)) slides++; if (n.Sustained) sus++; if (n.Adlib) adlibs++; if (n.Fake) fakes++; }
+				foreach (EdNote n in Notes) { if (n.PlaysSlide) slides++; if (n.PlaysSustained) sus++; if (n.Adlib) adlibs++; if (n.Fake) fakes++; }
 				Ui.Fit(new Rect(x, y, w, 30 * u), string.Format("{0} notes   {1} slides   {2} sustained   {3} AD-LIB{4}", Notes.Count - fakes, slides, sus, adlibs, fakes > 0 ? "   " + fakes + " fake" : ""), 19 * u, Theme.PanelText, TextAnchor.MiddleLeft);
 				y += 36 * u;
 				y = ShotPanel(x, y, w);
 				y += HelpBlock(x, y, w);
-				Ui.Para(new Rect(x, y, w, 60 * u), "Pick a note type above, then click the row of notes on the timeline, or press Enter to place one at the marker. RECORD plays the song while you play the notes in.", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
+				Ui.Para(new Rect(x, y, w, 60 * u), "Pick a note type above, then click the row of notes on the timeline, or press Enter to place one at the marker. RECORD plays the song from the marker (the loop, when one is on) while you play the notes in.", 17 * u, Theme.PanelLabel, TextAnchor.UpperLeft);
 				y += 64 * u;
 			}
 			Checks(new Rect(r.x + 12 * u, y + 6 * u, r.width - 24 * u, r.yMax - y - 18 * u));
@@ -1014,7 +1040,7 @@ namespace Ugcc
 			List<EdNote> notes = Notes;
 			double bFrom = p.BeatAt(ms - behind), bTo = p.BeatAt(ms + ahead);
 			foreach (EdNote n in notes) {
-				if (!n.Sustained || n.EndBeat < bFrom || n.Beat > bTo) continue;
+				if (!n.PlaysSustained || n.EndBeat < bFrom || n.Beat > bTo) continue;
 				double a = Math.Max(p.MsAt(n.Beat), ms - behind), b = Math.Min(p.MsAt(n.EndBeat), ms + ahead);
 				Vector2 q0 = Vector2.zero;
 				bool h0 = false;
@@ -1072,9 +1098,20 @@ namespace Ugcc
 			for (int s = 0; s < 2; s++) { recPress[s] = recSlide[s] = null; }
 			sel.Clear();
 			input.Enable();
-			StartPlayback(Math.Max(Math.Ceiling(p.BeatAt(0)), cursorBeat - 4));    // a bar to come in on
-			Say("Recording. Play the notes with your game controls; Esc stops.");
+			// the part recorded: from the marker on, or (a loop marked and on) the loop's part, stopping at its end;
+			// played from a bar before it to come in on (notes played in that bar are not kept)
+			bool part = loopOn && HasLoop;
+			recFrom = part ? loopFrom : cursorBeat;
+			recTo = part ? loopTo : double.NaN;
+			StartPlayback(Math.Max(Math.Ceiling(p.BeatAt(0)), recFrom - 4));
+			Say(part ? "Recording the loop, " + BarBeat(recFrom) + " to " + BarBeat(recTo) + " (a bar to come in on first). Play the notes with your game controls; Esc stops."
+			         : "Recording from the marker, " + BarBeat(recFrom) + " (a bar to come in on first). Play the notes with your game controls; Esc stops.");
 		}
+
+		double recFrom = double.NaN, recTo = double.NaN;         // the part recorded (recTo NaN: on to the song's end)
+
+		/// <summary>Whether a note played at `beat` is kept: inside the part recorded (an eighth of a beat early or late allowed).</summary>
+		bool RecInside(double beat) { return beat >= recFrom - 0.125 && (double.IsNaN(recTo) || beat <= recTo + 0.125); }
 
 		void StopRecording()
 		{
@@ -1096,9 +1133,9 @@ namespace Ugcc
 					bool held = (s == 0 ? now.Held0 : now.Held1) != 0, was = (s == 0 ? recWas.Held0 : recWas.Held1) != 0;
 					bool dv = (s == 0 ? now.DirValid0 : now.DirValid1) != 0, dvWas = (s == 0 ? recWas.DirValid0 : recWas.DirValid1) != 0;
 					float deg = s == 0 ? now.DirDeg0 : now.DirDeg1;
-					if (held && !was) RecPress(s, b);
+					if (held && !was && RecInside(b)) RecPress(s, b);
 					if (!held && was) RecRelease(s, b);
-					if (dv && !dvWas) RecFlick(s, b, Mathf.Repeat(Mathf.Round(deg / 45f) * 45f, 360f));
+					if (dv && !dvWas && RecInside(b)) RecFlick(s, b, Mathf.Repeat(Mathf.Round(deg / 45f) * 45f, 360f));
 					if (!dv && dvWas) RecFlickEnd(s, b);
 				}
 				recWas = now;

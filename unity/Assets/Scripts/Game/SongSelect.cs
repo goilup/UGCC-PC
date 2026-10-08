@@ -319,6 +319,7 @@ namespace Ugcc
 		void SetMode(int m)
 		{
 			if (m == (int)Sort.Random) { PickRandom(); return; }
+			MenuSounds.Play(MenuSounds.Se.Tab);
 			st.sortMode = ((m % Sorts) + Sorts) % Sorts;
 			openFolder = null;
 			Rebuild();
@@ -369,6 +370,7 @@ namespace Ugcc
 		void Fold(int k)
 		{
 			Entry e = entries[k];
+			MenuSounds.Play(MenuSounds.Se.Folder);
 			openFolder = openFolder == e.Folder ? null : e.Folder;
 			int keep = songSel;
 			Rebuild();
@@ -416,6 +418,7 @@ namespace Ugcc
 		{
 			if (k < 0 || k >= entries.Count || entries[k].Kind != 0) return;
 			Entry e = entries[k];
+			MenuSounds.Play(MenuSounds.Se.Decide);
 			sel = k;
 			songSel = e.Song;
 			leaveAt = Now;
@@ -432,8 +435,10 @@ namespace Ugcc
 		void SetCursor(int v)
 		{
 			if (entries.Count == 0) return;
+			int was = sel;
 			if (Wraps) { vsel = v; sel = Mod(v); }
 			else { sel = Mathf.Clamp(v, 0, entries.Count - 1); vsel = sel; }
+			if (sel != was) MenuSounds.Play(MenuSounds.Se.Song);
 			SyncSong();
 		}
 

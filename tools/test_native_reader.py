@@ -11,6 +11,10 @@ every chart this requires the two to be the same bytes:
   * the .wch image (ugcc_chart_image) == data/songs/<short>/<stem>.wch
   * the camera track (ugcc_chart_camera_image) == its .wcam
 
+but for one difference on purpose: a sustain that crosses a tempo change ends at the tempo where it starts
+(t + length x 60000 / bpm(t), as the game does), where chart2wch.py integrates over the change; such charts
+must match once the reference's ends are moved there, and are listed.
+
 and it checks the gzip path (Wai Wai Party's .dat.gz): --gz N charts are
 gzipped here at levels 0 / 1 / 6 / 9 (stored, fixed and dynamic blocks) and
 must read identically to the plain .dat.  Also: every song's music opens as
@@ -104,6 +108,33 @@ def where(off, blob):
     return 'dual %d +0x%x' % ((off - od) // 120, (off - od) % 120)
 
 
+def start_tempo_ends(blob):
+    """The converter's .wch with each sustain that crosses a tempo change ending where the game ends it: t + length
+    x 60000 / bpm(t), the tempo where it starts (core/src/src_chart.c end_ms), where chart2wch.py integrates over the
+    change.  Returns (the .wch so changed, how many ends changed)."""
+    import struct
+    hdr = struct.unpack_from('<4sIIIIIIIIIII', blob, 0)
+    nn, nd, nb, ob, on, od = hdr[4], hdr[5], hdr[7], hdr[8], hdr[10], hdr[11]
+    bpm = [struct.unpack_from('<II', blob, ob + 8 * k) for k in range(nb)]
+    out, changed = bytearray(blob), 0
+    for base, count in ((on, nn), (od, nd)):
+        for k in range(count):
+            o = base + 120 * k
+            t, end = struct.unpack_from('<II', blob, o)
+            length = struct.unpack_from('<f', blob, o + 0x38)[0]
+            if not end or not bpm:
+                continue
+            b = bpm[0][1]
+            for bt, v in bpm[1:]:
+                if bt <= t:
+                    b = v
+            mine = int(t + length * (60000.0 / b))
+            if mine != end and any(t < bt < max(mine, end) for bt, _ in bpm):
+                struct.pack_into('<I', out, o + 4, mine)
+                changed += 1
+    return bytes(out), changed
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--game', default=os.environ.get('UGCC_GC1EX', 'C:/Users/ted/Downloads/GC1EX'))
@@ -122,6 +153,7 @@ def main():
     same = diff = missing = failed = cam_diff = 0
     audio_bad = jacket_bad = 0
     mc_diff = []
+    tempo_ends = []
     gz_pool = []
     for i in range(info.song_count):
         s = Song()
@@ -152,6 +184,12 @@ def main():
                 # (a cross-check field, reported apart; see docs/PLAN.md 5)
                 mc_diff.append('%s %d vs %d' % (stem, int.from_bytes(mc_mine, 'little'), int.from_bytes(mc_ref, 'little')))
                 mine = mine[:0x40] + mc_ref + mine[0x44:]
+            if mine != ref:
+                # the core ends a sustain that crosses a tempo change at its start tempo, as the game does
+                fixed, n_ends = start_tempo_ends(ref)
+                if n_ends and mine == fixed:
+                    tempo_ends.append('%s (%d)' % (stem, n_ends))
+                    ref = fixed
             if mine == ref:
                 same += 1
             else:
@@ -190,6 +228,8 @@ def main():
     dll.ugcc_game_close(g)
     print('charts: %d identical to the converters, %d differ, %d failed, %d without a reference; camera: %d differ'
           % (same, diff, failed, missing, cam_diff))
+    print('  of them %d with sustains crossing a tempo change ended at their start tempo, as the game does (not as chart2wch.py)%s'
+          % (len(tempo_ends), (': ' + ', '.join(tempo_ends)) if tempo_ends else ''))
     print('music: %d failed; jackets: %d failed' % (audio_bad, jacket_bad))
     print('max_chain_ref (core simulation vs gcrules.py, not an error): %d differ%s'
           % (len(mc_diff), (': ' + ', '.join(mc_diff)) if mc_diff else ''))

@@ -243,7 +243,7 @@ void judge_window_for(const struct Config* c, const WchNote* n, JudgeWindow* w)
 		if (li <= 0) li = rules_list_ms(g_lists ? &g_lists[TL_LIMIT] : NULL, t, CFG_LIMIT_TIMING_OVERRIDE_MS, beat);
 		w->start = t - un - slide;
 		if (n->cls & WCH_CLS_SUSTAINED)
-			w->end = (s32)n->end_ms;             /* mark+0xb0 = t + length_beats * beat (the converter integrated it) */
+			w->end = (s32)n->end_ms;             /* mark+0xb0 = t + length_beats x the beat at t (the start tempo) */
 		else
 			w->end = t + li + slide;
 	}

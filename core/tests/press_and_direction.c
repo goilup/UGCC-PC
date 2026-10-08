@@ -77,7 +77,7 @@ int main(int argc, char** argv)
 	o.link_media = 1;
 	o.only_diff = -1;
 	o.from_beat = NAN;
-	if (!ugcc_project_build(dir, "build/press_and_direction/songs", &o, &r)) { printf("the test project does not build (%d errors)\n", r.errors); return 1; }
+	if (!ugcc_project_build(dir, "build/press_and_direction/songs", &o, NULL, &r)) { printf("the test project does not build (%d errors)\n", r.errors); return 1; }
 	snprintf(path, sizeof path, "%s/hard.dat", r.folder);
 	if (!(c = ugcc_chart_load(path))) { printf("cannot load %s\n", path); return 1; }
 	run(c, 1, &d1, &a1);

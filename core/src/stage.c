@@ -386,7 +386,7 @@ static const char* read_scene(const u8* d, size_t n, StageScene* sc)
 			if (k == 0 && cnt == sc->n1 && need(&b, (size_t)cnt * 5)) {
 				for (i = 0; i < cnt; i++) { sc->s1[i].tint_rgba = rd32(&b); sc->s1[i].tint_lerp = (u8)rd8(&b); }
 			} else if (k == 1 && cnt == sc->n8 && need(&b, (size_t)cnt * 21)) {
-				for (i = 0; i < cnt; i++) { u32 j; rd8(&b); for (j = 0; j < 5; j++) sc->s8[i].c[4 + j] = rd32(&b) | 0xffu; }
+				for (i = 0; i < cnt; i++) { u32 j; sc->s8[i].grid = (u8)(rd8(&b) != 0); for (j = 0; j < 5; j++) sc->s8[i].c[4 + j] = rd32(&b) | 0xffu; }
 			} else if (k == 2 && cnt == sc->nobj && need(&b, (size_t)cnt * 2)) {
 				for (i = 0; i < cnt; i++) {
 					s32 p = (s16)rd16(&b);
@@ -717,17 +717,22 @@ static void rgba_unpack(u32 u, float out[4])
 	out[3] = (float)(u & 0xffu) / 255.0f;
 }
 
-bool stage_bg(const StageScene* sc, s32 t, float pulse, float c[4][4])
+bool stage_bg(const StageScene* sc, s32 t, float pulse, float c[9][4], bool* grid)
 {
 	s32 i;
-	int k, j;
+	int k, j, nc9;
 	const StS8* r;
-	for (k = 0; k < 4; k++) { c[k][0] = c[k][1] = c[k][2] = 0.0f; c[k][3] = 1.0f; }
+	for (k = 0; k < 9; k++) { c[k][0] = c[k][1] = c[k][2] = 0.0f; c[k][3] = 1.0f; }
+	*grid = false;
 	if (!sc->s8) return false;
 	i = s8_at(sc, t);
 	if (i < 0) return false;
 	r = &sc->s8[i];
-	for (k = 0; k < 4; k++) rgba_unpack(r->c[k], c[k]);
+	/* block 1's flag picks the 3 x 3 grid of nine colours, else the four corners (0x641db0); the lerp and
+	 * the pulse go to all of them */
+	*grid = r->grid != 0;
+	nc9 = *grid ? 9 : 4;
+	for (k = 0; k < nc9; k++) rgba_unpack(r->c[k], c[k]);
 	if (r->lerp && (u32)i + 1 < sc->n8) {
 		/* not a linear lerp: a x max(0, 1 - f - 0.25) / 0.75 + b x f (0xa9890) */
 		const StS8* nx = &sc->s8[i + 1];
@@ -737,7 +742,7 @@ bool stage_bg(const StageScene* sc, s32 t, float pulse, float c[4][4])
 		if (f > 1.0f) f = 1.0f;
 		wa = (1.0f - f - STAGE_BG_MIX_G) / (1.0f - STAGE_BG_MIX_G);
 		if (wa < 0.0f) wa = 0.0f;
-		for (k = 0; k < 4; k++) {
+		for (k = 0; k < nc9; k++) {
 			float nc[4];
 			rgba_unpack(nx->c[k], nc);
 			for (j = 0; j < 3; j++) c[k][j] = c[k][j] * wa + nc[j] * f;
@@ -746,7 +751,7 @@ bool stage_bg(const StageScene* sc, s32 t, float pulse, float c[4][4])
 	}
 	if (r->pulse) {
 		float s = 0.5f + 0.25f * pulse;
-		for (k = 0; k < 4; k++) for (j = 0; j < 3; j++) c[k][j] *= s;
+		for (k = 0; k < nc9; k++) for (j = 0; j < 3; j++) c[k][j] *= s;
 	}
 	return true;
 }

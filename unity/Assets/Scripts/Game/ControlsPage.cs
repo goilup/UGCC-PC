@@ -54,10 +54,10 @@ namespace Ugcc
 		{
 			float now = Time.unscaledTime;
 			if (listening) {
-				if (kb != null && kb.escapeKey.wasPressedThisFrame) { listening = false; message = "Cancelled."; return true; }
+				if (kb != null && kb.escapeKey.wasPressedThisFrame) { listening = false; message = "Cancelled."; MenuSounds.Play(MenuSounds.Se.Cancel); return true; }
 				if (now - listenSince < 0.2f) return true;                 // not the press that began it
 				string p = Captured(kb, pad, Controls.IsStick(sel));
-				if (p != null) { listening = false; Toggle(p); }
+				if (p != null) { listening = false; Toggle(p); MenuSounds.Play(MenuSounds.Se.Decide); }
 				return true;
 			}
 			int dv = 0, dh = 0;
@@ -83,8 +83,10 @@ namespace Ugcc
 			int side = Controls.Side(sel), k = sel % Controls.PerSide;
 			if (dv != 0) k = (k + dv + Controls.PerSide) % Controls.PerSide;
 			if (dh != 0) side = 1 - side;
+			if (side * Controls.PerSide + k != sel) MenuSounds.Play(MenuSounds.Se.Move);
 			sel = side * Controls.PerSide + k;
-			if (act) Listen();
+			if (act) { MenuSounds.Play(MenuSounds.Se.Decide); Listen(); }
+			if (clear || reset) MenuSounds.Play(MenuSounds.Se.Cancel);
 			if (clear) {
 				List<string>[] b = get();
 				b[sel].Clear();

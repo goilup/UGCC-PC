@@ -28,7 +28,7 @@ class Item(C.Structure):
 
 
 class Env(C.Structure):
-    _fields_ = [('has_bg', C.c_int32), ('bg', C.c_float * 16), ('fog_on', C.c_int32), ('fog_density', C.c_float),
+    _fields_ = [('has_bg', C.c_int32), ('bg', C.c_float * 16), ('bg_grid', C.c_int32), ('bg_mid', C.c_float * 20), ('fog_on', C.c_int32), ('fog_density', C.c_float),
                 ('fog_rgba', C.c_float * 4), ('pulse', C.c_float), ('wbf', C.c_int32), ('wbt', C.c_int32), ('waf', C.c_int32),
                 ('wat', C.c_int32), ('wa_rgba', C.c_float * 4), ('wb_rgba', C.c_float * 4), ('a0', C.c_float), ('a1', C.c_float),
                 ('a2', C.c_float), ('fx_kind', C.c_int32), ('fx_rgba', C.c_float * 4), ('beat_ms', C.c_float),

@@ -112,7 +112,9 @@ streak (19), a star (20) and a burst into a star (21); other skins replace
 UGCC plays either those pictures (SELECT MODE's SKIN tab, or Options ->
 Display -> Hit effects: the game's pictures; Effect skin: each song's own
 or one for all) or its own, drawn by `FxArt.cs` in BASIC's manner, which a
-skin can replace (`effects/*.png`, [skins.md](skins.md)).
+skin can replace (`effects/*.png`, [skins.md](skins.md)). The FEVER / TRANCE
+shell of coloured streaks ([screen-effects.md](screen-effects.md) 4) goes
+with them: the game's pictures or UGCC's, and none when Hit effects is Off.
 
 ## 6. The flare at the rider
 

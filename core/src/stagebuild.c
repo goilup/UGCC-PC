@@ -18,6 +18,8 @@
 #include "src_chart.h"
 #include "stagebuild.h"
 #include "mesh.h"
+#include "picture.h"
+#include "png.h"
 #include "ufile.h"
 
 #define D2R (3.14159265358979323846 / 180.0)
@@ -445,6 +447,43 @@ static void arrow_vec(const float r[3], const float u[3], float fA, float a_deg,
 }
 
 bool sb_solve_arrow(const RenderCamKey* keys, u32 nkeys, const WchRail* rail, u32 nrail, u32 t_ms,
+                    float theta_deg, float fA, float* fB, float* fC, float* err_deg);
+
+/* A slide's arrow (dn's fA, fB, fC): an import's own while it still points `dir` on screen (within 0.01 degrees -- the
+ * import keeps the direction to a thousandth), its 3D way and length kept for the fly-in and the guide line; else
+ * (fB, fC) solved from the camera.  A fly-in's length is its distance (dn's already).  The games read a length of
+ * none or less as one (src_chart.c's rewrite 2): the direction is found with that. */
+static bool slide_arrow(const RenderCamKey* rk, u32 nk, const WchRail* wr, u32 nr, float dir, bool has, const float own[3], bool flyin,
+                        DatNote* dn, float* err)
+{
+	if (has) {
+		float fa = flyin ? dn->fA : own[0];
+		float th = sb_arrow_theta(rk, nk, wr, nr, dn->time_ms, fa > 0.0f ? fa : 1.0f, own[1], own[2]);
+		dn->fA = fa;
+		if (fabsf(wrap180(th - dir)) <= 0.01f) { dn->fB = own[1]; dn->fC = own[2]; *err = 0.0f; return true; }
+	}
+	return sb_solve_arrow(rk, nk, wr, nr, dn->time_ms, dir, dn->fA > 0.0f ? dn->fA : 1.0f, &dn->fB, &dn->fC, err);
+}
+
+/* A DUAL SLIDE's second arrow's own values (an import's), over the note's copy */
+static void partner_values(const PjNote* pn, DatNote* q)
+{
+	u32 m = pn->part_mask;
+	if (m & PJ_PART_LOOK) memcpy(q->s, pn->part_s, sizeof q->s);
+	if (m & PJ_PART_FLAG18) q->flag_18 = pn->part_flag_18;
+	if (m & PJ_PART_FLY) q->flag_25 = pn->part_flag_25;
+	if (m & PJ_PART_GUIDE) q->flag_26 = pn->part_flag_26;
+	if (m & PJ_PART_APPEAR) q->fD = pn->part_fD;
+	if (m & PJ_PART_FLY_FROM) q->fE = pn->part_fE;
+	if (m & PJ_PART_FLY_END) q->fF = pn->part_fF;
+	if (m & PJ_PART_LENGTH) q->length = pn->part_length;
+	if (m & PJ_PART_COLOR) q->color = pn->part_color;
+	if (m & PJ_PART_COLOR2) q->color2 = pn->part_color2;
+	if (m & PJ_PART_SMALL) q->small = pn->part_small;
+	if (m & PJ_PART_G43) q->g43 = pn->part_g43;
+}
+
+bool sb_solve_arrow(const RenderCamKey* keys, u32 nkeys, const WchRail* rail, u32 nrail, u32 t_ms,
                     float theta_deg, float fA, float* fB, float* fC, float* err_deg)
 {
 	RenderCamPose pose;
@@ -515,8 +554,9 @@ static void make_note(const Project* p, const PjNote* pn, u32 t, DatNote* n)
 	sb_note_look(pn->type, pn->adlib, pn->flyin, n->s, &n->color);
 	n->color2 = 0xffffffffu;
 	n->fD = !isnan(pn->appear) ? pn->appear : p->way_beats;     /* on screen as the way reaches it */
-	n->length = sustained(pn->type) ? (float)pn->length : 0.0f;
-	n->g43 = 1.4f;
+	n->length = sustained(pn->type) ? (float)pn->length : 0.0f;  /* (across a tempo change: game_length) */
+	n->g43 = pn->bounce_at;                                     /* (1.4, the games' default, unless a bounce says) */
+	n->small = pn->bounces;                                     /* the bounce: whole hops (game.decrypted.exe 0x5e8f40) */
 	n->g47 = 4;
 	n->g4b = 1.0f;
 	n->g4f = 45.0f;
@@ -544,9 +584,66 @@ static void make_note(const Project* p, const PjNote* pn, u32 t, DatNote* n)
 		n->fF = pn->fly_end;
 	}
 	if (pn->guide >= 0) n->flag_26 = (u8)pn->guide;
+	/* an import's own arrow on a note that does not fly in (a guide line's, a MULTI's; a slide's is chosen below,
+	 * with its direction) */
+	if (pn->has_arrow && !pn->flyin && !slide_type(pn->type)) { n->fA = pn->arrow[0]; n->fB = pn->arrow[1]; n->fC = pn->arrow[2]; }
+	n->flag_18 = pn->flag_18;
+	if (pn->type == PJ_MULTI && pn->has_spin) n->g4f = pn->spin;
 	if (pn->has_color) n->color = pn->color;
 	if (pn->has_look) memcpy(n->s, pn->look, sizeof n->s);
 	if (pn->has_fx_color) n->color2 = pn->fx_color;
+}
+
+/* The chart's BPM records (section 0) as the game reads them: an import's own ("tempo_ms"), else the song's tempo
+ * map, its first record at the first beat at or after the music's start (so the game's beat pulse, counted from a
+ * record's time, falls on the beat).  Made before the notes: a sustain's length is counted on them (game_length). */
+static bool game_tempo(const Project* p, const PjChart* ch, DatS0* s0)
+{
+	u32 i;
+	s0->bpm = (DatBpm*)calloc(ch->ntempo_ms ? ch->ntempo_ms : p->ntempo ? p->ntempo : 1, sizeof *s0->bpm);
+	s0->bpm_n = 0;
+	if (!s0->bpm) return false;
+	if (ch->ntempo_ms) {
+		for (i = 0; i < ch->ntempo_ms; i++) { s0->bpm[i].time_ms = ch->tempo_ms[2 * i]; s0->bpm[i].bpm = ch->tempo_ms[2 * i + 1]; }
+		s0->bpm_n = ch->ntempo_ms;
+	} else {
+		double b0 = ceil(pj_beat_at(p, 0.0) - 1e-6);
+		for (i = 0; i < p->ntempo; i++) {
+			s64 t = i ? ms_of(p, p->tempo_beat[i]) : ms_of(p, b0);
+			if (t < 0) t = 0;
+			if (s0->bpm_n && (u32)t <= s0->bpm[s0->bpm_n - 1].time_ms) {
+				s0->bpm[s0->bpm_n - 1].bpm = p->tempo_bpm[i];
+				continue;
+			}
+			s0->bpm[s0->bpm_n].time_ms = (u32)t;
+			s0->bpm[s0->bpm_n].bpm = p->tempo_bpm[i];
+			s0->bpm_n++;
+		}
+	}
+	return true;
+}
+
+/* A sustain's length as the game counts it: at the tempo where it starts (src_chart.c end_ms: t + length x 60000 /
+ * bpm(t) on the chart's records), while the project counts it along the tempo map.  The same number unless the
+ * tempo changes inside it (either map, strictly before its end) or the chart's tempo there is not the
+ * song's: then the game's length that ends where the project's does.  importer.c length_text is the other way. */
+static void game_length(const Project* p, const DatS0* s0, const PjNote* pn, DatNote* n)
+{
+	u32 k, bpm;
+	double end;
+	bool cross = false;
+	if (!sustained(pn->type) || !(pn->length > 0.0) || !s0->bpm_n) return;
+	bpm = s0->bpm[0].bpm;
+	for (k = 1; k < s0->bpm_n && s0->bpm[k].time_ms <= n->time_ms; k++) bpm = s0->bpm[k].bpm;
+	if (!bpm) return;
+	end = pj_ms_at(p, pn->beat + pn->length);
+	if (bpm != pj_bpm_at(p, pn->beat)) cross = true;
+	for (k = 1; k < p->ntempo && !cross; k++) {
+		double tc = pj_ms_at(p, p->tempo_beat[k]);
+		if (tc > (double)n->time_ms + 0.5 && tc < end) cross = true;          /* (one at the note's own ms is not inside) */
+	}
+	for (k = 1; k < s0->bpm_n && !cross; k++) if (s0->bpm[k].time_ms > n->time_ms && s0->bpm[k].time_ms < end) cross = true;
+	if (cross) n->length = (float)((end - (double)n->time_ms) * (double)bpm / 60000.0);
 }
 
 typedef struct { const PjNote* n; u32 idx; } Ord;
@@ -565,7 +662,7 @@ static bool two_hand(const PjNote* n) { return !n->adlib && (n->type == PJ_CRITI
 
 static void check_notes(const Project* p, const Ord* ord, u32 n, const char* F, PjIssues* is)
 {
-	u32 i, k, adlibs = 0;
+	u32 i, adlibs = 0;
 	const PjNote *hold = NULL, *one_hand = NULL, *last = NULL;     /* the sustains in force; the one that ended last */
 	for (i = 0; i < n; i++) {
 		const PjNote* a = ord[i].n;
@@ -587,12 +684,6 @@ static void check_notes(const Project* p, const Ord* ord, u32 n, const char* F, 
 			if (a->type == PJ_HOLD || a->type == PJ_SLIDE_HOLD || a->type == PJ_SCRATCH) {
 				if (!one_hand || a->beat + a->length > one_hand->beat + one_hand->length) one_hand = a;
 			}
-			for (k = 1; k < p->ntempo; k++)
-				if (p->tempo_beat[k] > a->beat + 1e-6 && p->tempo_beat[k] < a->beat + a->length - 1e-6) {
-					pj_issue(is, PJ_WARN, F, a->beat, "%s crosses the tempo change at beat %g: the game counts its length at the tempo where it starts",
-					         type_name(a), p->tempo_beat[k]);
-					break;
-				}
 		}
 	}
 	if (n && !adlibs) pj_issue(is, PJ_NOTE, F, NAN, "no AD-LIB: the game awards FULL CHAIN only with at least one AD-LIB hit");
@@ -703,7 +794,7 @@ static DatKeyVec* vec_keys(u32 n)
  * channels (stage.c's evaluation: a run of loop-flagged keys repeats; visibility fades over
  * 250 ms into a changing key; ch1 translates, ch2 scales, ch3 rotates after the static ones). */
 static void make_object(const Project* p, const PjObject* o, u32 model, const double pos[3], float yaw, double beat,
-                        s32 loop_t0, double beat_ms, DatObject* d)
+                        s32 loop_t0, double beat_ms, u32 color, DatObject* d)
 {
 	u32 k;
 	memset(d, 0, sizeof *d);
@@ -716,10 +807,10 @@ static void make_object(const Project* p, const PjObject* o, u32 model, const do
 	d->f[6] = yaw;                                 /* about +Y (stage.c rotation_matrix: the first angle) */
 	d->f[7] = -o->rot[0];                          /* about X, negated */
 	d->f[8] = o->rot[2];                           /* about Z */
-	d->f[9] = (float)((o->color >> 24) & 0xffu) / 255.0f;
-	d->f[10] = (float)((o->color >> 16) & 0xffu) / 255.0f;
-	d->f[11] = (float)((o->color >> 8) & 0xffu) / 255.0f;
-	d->f[12] = (float)(o->color & 0xffu) / 255.0f;
+	d->f[9] = (float)((color >> 24) & 0xffu) / 255.0f;
+	d->f[10] = (float)((color >> 16) & 0xffu) / 255.0f;
+	d->f[11] = (float)((color >> 8) & 0xffu) / 255.0f;
+	d->f[12] = (float)(color & 0xffu) / 255.0f;
 	/* visibility: a window, faded in and out */
 	if (o->has_show || o->has_near) {
 		double a = o->has_show ? o->show[0] : beat - o->near_[0], b = o->has_show ? o->show[1] : beat + o->near_[1];
@@ -771,12 +862,12 @@ static void make_object(const Project* p, const PjObject* o, u32 model, const do
 	if (o->has_fade && (d->col = (DatKeyCol*)calloc(3, sizeof *d->col)) != NULL) {
 		d->ncol = 3;
 		d->col[0].time = 0;
-		d->col[0].rgba = o->color;
+		d->col[0].rgba = color;
 		d->col[1].time = ms_u(p, o->fade[0]);
-		d->col[1].rgba = o->color;
+		d->col[1].rgba = color;
 		d->col[1].interp = 1;
 		d->col[2].time = ms_u(p, o->fade[1]) > d->col[1].time ? ms_u(p, o->fade[1]) : d->col[1].time + 1;
-		d->col[2].rgba = o->color & 0xffffff00u;
+		d->col[2].rgba = color & 0xffffff00u;
 	}
 }
 
@@ -998,10 +1089,29 @@ static void add_fakes(const Project* p, const PjChart* ch, DatChart* c, const Re
 
 /* Section 9 from the project's objects (each repeat and mirror its own object) and the chart's fake notes,
  * table A the models used, table B the one empty name every shipped chart has; the budget checks. */
+/* a model's slot in table A, added when it is not there yet */
+static u32 model_slot(DatS9* s9, const char* name)
+{
+	u32 m, n = (u32)strlen(name);
+	for (m = 0; m < s9->nA && !(s9->A[m].n == n && !memcmp(s9->A[m].b, name, n)); m++) {}
+	if (m == s9->nA) set_bytes(&s9->A[s9->nA++], name);
+	return m;
+}
+
+/* two RRGGBBAA colours multiplied (a picture's colour by its object's) */
+static u32 rgba_mul(u32 a, u32 b)
+{
+	u32 r = 0, k;
+	for (k = 0; k < 32; k += 8) r |= ((((a >> k) & 255u) * ((b >> k) & 255u) + 127u) / 255u) << k;
+	return r;
+}
+
 static bool build_scene(const Project* p, const PjChart* ch, DatChart* c, const RenderCamKey* rk, const WchRail* wr, PjIssues* is)
 {
 	DatS9* s9 = &c->s9;
 	u32 i, k, total = 0, keys = 0, nfake = 0;
+	u32 nlayers = 0;
+	SbModel* pics = NULL;
 	double b0 = ceil(pj_beat_at(p, 0.0) - 1e-9), beat_ms = 60000.0 / (double)pj_bpm_at(p, b0);
 	s32 t0 = (s32)ms_u(p, b0);
 	const char* F = "stage.json";
@@ -1014,20 +1124,34 @@ static bool build_scene(const Project* p, const PjChart* ch, DatChart* c, const 
 	else s9->B[0].b = (u8*)calloc(1, 1);
 	for (i = 0; i < ch->n; i++) if (ch->notes[i].fake && !ch->notes[i].adlib) nfake += ch->notes[i].dual ? 3 : 2;
 	if (!p->nobjs && !nfake && !p->nscene) return true;
+	/* the pictures' colours: a model and an object each (sb_picture_from_file; none when it did not make -- the
+	 * models' build says why) */
+	pics = (SbModel*)calloc(p->nmodels ? p->nmodels : 1, sizeof *pics);
+	if (!pics) return false;
+	for (i = 0; i < p->nmodels; i++) {
+		char path[1400], why[200];
+		bool used = false;
+		if (!p->models[i].picture) continue;
+		for (k = 0; k < p->nobjs && !used; k++) used = p->objs[k].custom == (s32)i;
+		if (used && u_resolve(path, sizeof path, p->folder, p->models[i].file) && u_is_file(path)) sb_picture_from_file(path, &p->models[i], &pics[i], why, sizeof why);
+		nlayers += pics[i].nlayers;
+	}
 	for (i = 0; i < p->nobjs; i++) {
 		const PjObject* o = &p->objs[i];
-		u32 copies = 1;
+		u32 copies = 1, per = o->custom >= 0 && p->models[o->custom].picture ? pics[o->custom].nlayers : 1;
 		if (o->on_course && o->every > 0.0 && o->until > o->at) copies = (u32)floor((o->until - o->at) / o->every + 1e-9) + 1;
 		if (!o->on_course && o->scatter) copies = o->scatter;
-		total += copies * (o->mirror ? 2 : 1);
+		total += copies * (o->mirror ? 2 : 1) * per;
 	}
 	if (total > (p->ugcc_only ? 200000u : 20000u)) {
 		pj_issue(is, PJ_ERROR, F, NAN, "%u objects: far past %s (check \"every\" and \"until\")", total, p->ugcc_only ? "what UGCC draws smoothly" : "the games' 1,700");
+		for (i = 0; i < p->nmodels; i++) sb_model_free(&pics[i]);
+		free(pics);
 		return false;
 	}
-	s9->A = (DatBytes*)calloc(p->nobjs + p->nscene + SB_FAKE_MODELS, sizeof *s9->A);
+	s9->A = (DatBytes*)calloc(p->nobjs + p->nscene + SB_FAKE_MODELS + nlayers, sizeof *s9->A);
 	s9->obj = (DatObject*)calloc(total + nfake + p->nscene + 1, sizeof *s9->obj);
-	if (!s9->A || !s9->obj) return false;
+	if (!s9->A || !s9->obj) { for (i = 0; i < p->nmodels; i++) sb_model_free(&pics[i]); free(pics); return false; }
 	/* a game's own scene first (an import's: its parents are indices into it), its keys' beats made ms */
 	for (i = 0; i < p->nscene; i++) {
 		const PjSceneObj* so = &p->scene[i];
@@ -1053,6 +1177,12 @@ static bool build_scene(const Project* p, const PjChart* ch, DatChart* c, const 
 				d->vis[k].vis = (u8)so->k[0][k].v[0];
 			}
 		}
+		/* hidden in the editor: one key, never visible (the object stays: its children move with it) */
+		if (so->hidden) {
+			free(d->vis);
+			d->vis = (DatKeyVis*)calloc(1, sizeof *d->vis);
+			d->nvis = d->vis ? 1 : 0;
+		}
 		for (ch2 = 0; ch2 < 3; ch2++) {
 			const PjSceneKey* src = so->k[1 + ch2];
 			if (!so->nk[1 + ch2] || (d->vec[ch2] = vec_keys(so->nk[1 + ch2])) == NULL) continue;
@@ -1077,10 +1207,23 @@ static bool build_scene(const Project* p, const PjChart* ch, DatChart* c, const 
 	for (i = 0; i < p->nobjs; i++) {
 		const PjObject* o = &p->objs[i];
 		const char* mname = o->custom >= 0 ? p->models[o->custom].game_name : o->model;
-		u32 model;
+		u32 model[32], color[32], nm = 1, m;
 		double b;
-		for (model = 0; model < s9->nA && !(s9->A[model].n == strlen(mname) && !memcmp(s9->A[model].b, mname, s9->A[model].n)); model++) {}
-		if (model == s9->nA) set_bytes(&s9->A[s9->nA++], mname);
+		if (o->custom >= 0 && p->models[o->custom].picture) {
+			/* a picture: an object per colour, its colour that colour times the object's */
+			const SbModel* pc = &pics[o->custom];
+			nm = pc->nlayers;
+			for (m = 0; m < nm; m++) {
+				char ln[48];
+				snprintf(ln, sizeof ln, "%s_%u", mname, (unsigned)m + 1);
+				model[m] = model_slot(s9, ln);
+				color[m] = rgba_mul(pc->layer_rgba[m], o->color);
+			}
+		} else {
+			model[0] = model_slot(s9, mname);
+			color[0] = o->color;
+		}
+		if (!nm) continue;
 		for (b = o->at;; b += o->every) {
 			int side;
 			for (side = 0; side < (o->mirror ? 2 : 1); side++) {
@@ -1111,15 +1254,17 @@ static bool build_scene(const Project* p, const PjChart* ch, DatChart* c, const 
 							h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16;
 							q[a] = pos[a] + ((a == 1 ? 0.0 : -0.5) + (h & 0xffffu) / 65536.0) * o->spread[a];
 						}
-						make_object(p, o, model, q, yaw + (float)((h >> 16) % 360u), b, t0, beat_ms, &s9->obj[s9->nobj++]);
+						for (m = 0; m < nm; m++) make_object(p, o, model[m], q, yaw + (float)((h >> 16) % 360u), b, t0, beat_ms, color[m], &s9->obj[s9->nobj++]);
 					}
 					continue;
 				}
-				make_object(p, o, model, pos, yaw, b, t0, beat_ms, &s9->obj[s9->nobj++]);
+				for (m = 0; m < nm; m++) make_object(p, o, model[m], pos, yaw, b, t0, beat_ms, color[m], &s9->obj[s9->nobj++]);
 			}
 			if (!(o->on_course && o->every > 0.0) || b + o->every > o->until + 1e-9) break;
 		}
 	}
+	for (i = 0; i < p->nmodels; i++) sb_model_free(&pics[i]);
+	free(pics);
 	if (nfake) add_fakes(p, ch, c, rk, wr);
 	for (i = 0; i < s9->nobj; i++) {
 		keys += s9->obj[i].nvis + s9->obj[i].ncol;
@@ -1253,7 +1398,7 @@ bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, 
 	ord = (Ord*)malloc(ch->n * sizeof *ord);
 	nbeats = (double*)malloc(ch->n * sizeof *nbeats);
 	c->notes = (DatNote*)calloc(ch->n, sizeof *c->notes);
-	if (!ord || !nbeats || !c->notes) { free(ord); free(nbeats); pj_issue(is, PJ_ERROR, F, NAN, "out of memory"); return false; }
+	if (!ord || !nbeats || !c->notes || !game_tempo(p, ch, &c->s0)) { free(ord); free(nbeats); pj_issue(is, PJ_ERROR, F, NAN, "out of memory"); return false; }
 	for (i = 0; i < ch->n; i++) if (!ch->notes[i].fake) { ord[nord].n = &ch->notes[i]; ord[nord].idx = i; nord++; }      /* a fake note is scenery */
 	if (!nord) { free(ord); free(nbeats); pj_issue(is, PJ_ERROR, F, NAN, "no notes to play (fake notes are only scenery)"); return false; }
 	qsort(ord, nord, sizeof *ord, cmp_ord);
@@ -1268,6 +1413,7 @@ bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, 
 			continue;
 		}
 		make_note(p, pn, (u32)t, &c->notes[c->nnotes]);
+		game_length(p, &c->s0, pn, &c->notes[c->nnotes]);
 		c->notes[c->nnotes].chain = c->nnotes + 1;              /* the running number of chainable notes */
 		nbeats[c->nnotes] = pn->beat;
 		c->nnotes++;
@@ -1322,13 +1468,14 @@ bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, 
 		if (!slide_type(pn->type)) continue;
 		for (j = 0; j < c->nnotes; j++) if (c->notes[j].time_ms == (u32)ms_of(p, pn->beat)) { dn = &c->notes[j]; break; }
 		if (!dn) continue;                                      /* dropped above */
-		if (!sb_solve_arrow(rk, c->n4, wr, c->n2, dn->time_ms, pn->dir, dn->fA, &dn->fB, &dn->fC, &err))
+		if (!slide_arrow(rk, c->n4, wr, c->n2, pn->dir, pn->has_arrow, pn->arrow, pn->flyin, dn, &err))
 			pj_issue(is, PJ_WARN, F, pn->beat, "the camera looks along the course here: this slide's arrow has no clear direction");
 		if (pn->dual) {
 			DatNote* q = &blk->lane.notes[k];
 			*q = *dn;
 			q->chain = k + 1;
-			if (!sb_solve_arrow(rk, c->n4, wr, c->n2, q->time_ms, pn->dir2, q->fA, &q->fB, &q->fC, &err))
+			partner_values(pn, q);
+			if (!slide_arrow(rk, c->n4, wr, c->n2, pn->dir2, (pn->part_mask & PJ_PART_ARROW) != 0, pn->part_arrow, false, q, &err))
 				pj_issue(is, PJ_WARN, F, pn->beat, "the camera looks along the course here: this slide's second arrow has no clear direction");
 			if (fabsf(wrap180(pn->dir2 - pn->dir)) < 45.0f)
 				pj_issue(is, PJ_WARN, F, pn->beat, "a DUAL SLIDE's two arrows are within 45 degrees: the judge cannot tell the hands apart");
@@ -1358,28 +1505,11 @@ bool sb_build_chart(const Project* p, int diff, u32 music_ms, double from_beat, 
 	c->header = 52;
 	c->ver_ptr = 48;
 	c->version = 10705;
-	c->s0.p0 = c->s0.p1 = c->s0.p2 = (float)end_ms / 1000.0f;
-	c->s0.bpm = (DatBpm*)calloc(ch->ntempo_ms ? ch->ntempo_ms : p->ntempo ? p->ntempo : 1, sizeof *c->s0.bpm);
-	if (c->s0.bpm && ch->ntempo_ms) {
-		/* the chart's own records, as the game's chart had them */
-		for (i = 0; i < ch->ntempo_ms; i++) { c->s0.bpm[i].time_ms = ch->tempo_ms[2 * i]; c->s0.bpm[i].bpm = ch->tempo_ms[2 * i + 1]; }
-		c->s0.bpm_n = ch->ntempo_ms;
-	} else if (c->s0.bpm) {
-		/* the first tempo from the first beat at or after the music's start, so the
-		 * game's beat pulse (counted from a BPM record's time) falls on the beat */
-		double b0 = ceil(pj_beat_at(p, 0.0) - 1e-6);
-		for (i = 0; i < p->ntempo; i++) {
-			s64 t = i ? ms_of(p, p->tempo_beat[i]) : ms_of(p, b0);
-			if (t < 0) t = 0;
-			if (c->s0.bpm_n && (u32)t <= c->s0.bpm[c->s0.bpm_n - 1].time_ms) {
-				c->s0.bpm[c->s0.bpm_n - 1].bpm = p->tempo_bpm[i];
-				continue;
-			}
-			c->s0.bpm[c->s0.bpm_n].time_ms = (u32)t;
-			c->s0.bpm[c->s0.bpm_n].bpm = p->tempo_bpm[i];
-			c->s0.bpm_n++;
-		}
-	}
+	c->s0.p0 = c->s0.p1 = c->s0.p2 = (float)end_ms / 1000.0f;   /* (its BPM records: game_tempo, before the notes) */
+	/* an import's own ends: the song's, then the rail's and the course's (the stage's end fade, the way's last strip) */
+	if (ch->ends[0] > 0.0f) c->s0.p0 = c->s0.p1 = c->s0.p2 = ch->ends[0];
+	if (ch->ends[1] > 0.0f) c->s0.p1 = ch->ends[1];
+	if (ch->ends[2] > 0.0f) c->s0.p2 = ch->ends[2];
 	c->s0.nlists = 4;
 	chart_timing(c->s0.lists, ch, diff);
 	c->s0.nnames = 4;
@@ -1489,10 +1619,17 @@ static u64 fnv64(const u8* p, size_t n)
 
 static bool model_copy(const SbModel* a, SbModel* b)
 {
+	u32 k;
 	*b = *a;
+	b->layer = NULL;
 	b->bytes = (u8*)malloc(a->n ? a->n : 1);
 	if (!b->bytes) return false;
 	memcpy(b->bytes, a->bytes, a->n);
+	if (a->nlayers) {
+		b->layer = (SbModel*)calloc(a->nlayers, sizeof *b->layer);
+		if (!b->layer) { b->nlayers = 0; return false; }
+		for (k = 0; k < a->nlayers; k++) if (!model_copy(&a->layer[k], &b->layer[k])) return false;
+	}
 	return true;
 }
 
@@ -1539,8 +1676,89 @@ bool sb_model_from_file(const char* path, float scale, bool z_up, bool mirror, S
 
 void sb_model_free(SbModel* m)
 {
+	u32 k;
+	for (k = 0; k < m->nlayers && m->layer; k++) sb_model_free(&m->layer[k]);
+	free(m->layer);
 	free(m->bytes);
 	memset(m, 0, sizeof *m);
+}
+
+/* a few pictures made, kept by the file's bytes and the options */
+#define SB_PIC_CACHE 8
+static struct { u64 hash; size_t n; float scale; u32 colors, tris, pixels; bool one_side, used; SbModel m; } g_pics[SB_PIC_CACHE];
+static u32 g_pic_next;
+
+bool sb_picture_from_file(const char* path, const PjModel* pm, SbModel* out, char* why, size_t why_n)
+{
+	size_t n = 0;
+	u8* raw = u_read_all(path, &n, 64u << 20);
+	u8* img = NULL;
+	u32 w, h, i, k;
+	u64 hash;
+	const char* e;
+	PicOptions o;
+	PicResult r;
+	memset(out, 0, sizeof *out);
+	if (!raw) { snprintf(why, why_n, "the file does not read"); return false; }
+	hash = fnv64(raw, n);
+	for (i = 0; i < SB_PIC_CACHE; i++)
+		if (g_pics[i].used && g_pics[i].hash == hash && g_pics[i].n == n && g_pics[i].scale == pm->scale && g_pics[i].colors == pm->pic_colors &&
+		    g_pics[i].tris == pm->pic_triangles && g_pics[i].pixels == pm->pic_pixels && g_pics[i].one_side == pm->pic_one_side) {
+			free(raw);
+			return model_copy(&g_pics[i].m, out) || (snprintf(why, why_n, "out of memory"), false);
+		}
+	e = png_decode(raw, n, &img, &w, &h);
+	free(raw);
+	if (e) { snprintf(why, why_n, "%s", e); return false; }
+	o.colors = pm->pic_colors;
+	o.triangles = pm->pic_triangles;
+	o.pixels = pm->pic_pixels;
+	o.both_sides = !pm->pic_one_side;
+	o.width = 10.0f * pm->scale;                                 /* (the longer side: 10 units at scale 1) */
+	e = pic_make(img, w, h, &o, &r);
+	free(img);
+	if (e) { snprintf(why, why_n, "%s", e); return false; }
+	out->layer = (SbModel*)calloc(r.nlayers ? r.nlayers : 1, sizeof *out->layer);
+	if (!out->layer) { pic_free(&r); snprintf(why, why_n, "out of memory"); return false; }
+	out->nlayers = r.nlayers;
+	out->pic_w = r.w;
+	out->pic_h = r.h;
+	out->pic_triangles = r.triangles;
+	out->pic_fits = r.fits;
+	out->bytes = (u8*)malloc(1);                                /* (the picture itself is no model: its layers are) */
+	for (k = 0; k < r.nlayers; k++) {
+		const PicLayer* L = &r.layers[k];
+		SbModel* m = &out->layer[k];
+		TumoFile t;
+		u32 j;
+		out->layer_rgba[k] = L->rgba;
+		m->mn[0] = m->mn[1] = m->mn[2] = 1e30f;
+		m->mx[0] = m->mx[1] = m->mx[2] = -1e30f;
+		for (j = 0; j < L->nv; j++) {
+			int c;
+			for (c = 0; c < 3; c++) {
+				if (L->v[3 * j + c] < m->mn[c]) m->mn[c] = L->v[3 * j + c];
+				if (L->v[3 * j + c] > m->mx[c]) m->mx[c] = L->v[3 * j + c];
+			}
+		}
+		if (!tumo_from_mesh(L->v, L->nv, L->tri, L->ntri, NULL, 0, &t)) { pic_free(&r); sb_model_free(out); snprintf(why, why_n, "out of memory"); return false; }
+		tumo_stats(&t, &m->st);
+		m->bytes = tumo_write(&t, &m->n);
+		tumo_free(&t);
+		if (!m->bytes) { pic_free(&r); sb_model_free(out); snprintf(why, why_n, "out of memory"); return false; }
+	}
+	pic_free(&r);
+	i = g_pic_next++ % SB_PIC_CACHE;
+	if (g_pics[i].used) sb_model_free(&g_pics[i].m);
+	g_pics[i].used = model_copy(out, &g_pics[i].m);
+	g_pics[i].hash = hash;
+	g_pics[i].n = n;
+	g_pics[i].scale = pm->scale;
+	g_pics[i].colors = pm->pic_colors;
+	g_pics[i].tris = pm->pic_triangles;
+	g_pics[i].pixels = pm->pic_pixels;
+	g_pics[i].one_side = pm->pic_one_side;
+	return true;
 }
 
 void sb_model_check(const SbModel* m, const char* name, bool ugcc_only, PjIssues* is)
@@ -1580,6 +1798,18 @@ bool sb_build_models(const Project* p, SbModel* out, PjIssues* is)
 		if (!u_resolve(path, sizeof path, p->folder, m->file) || !u_is_file(path)) {
 			pj_issue(is, PJ_ERROR, "stage.json", NAN, "the model \"%s\": \"%s\" is not in the project folder", m->name, m->file);
 			ok = false;
+			continue;
+		}
+		if (m->picture) {
+			/* a picture: a model per colour, each checked as a model and counted in the song's new model bytes */
+			if (!sb_picture_from_file(path, m, &out[i], why, sizeof why)) {
+				pj_issue(is, PJ_ERROR, "stage.json", NAN, "the picture \"%s\" (%s): %s", m->name, m->file, why);
+				ok = false;
+				continue;
+			}
+			for (k = 0; k < out[i].nlayers; k++) { sb_model_check(&out[i].layer[k], m->name, p->ugcc_only, is); total += out[i].layer[k].n; }
+			if (!out[i].pic_fits)
+				pj_issue(is, PJ_WARN, "stage.json", NAN, "the picture \"%s\" takes %u triangles even at its smallest, over the %u it may have", m->name, out[i].pic_triangles, m->pic_triangles);
 			continue;
 		}
 		if (!sb_model_from_file(path, m->scale, m->z_up, m->mirror, &out[i], why, sizeof why)) {
@@ -1652,6 +1882,35 @@ static void ini_value(const char* s, char* out, size_t n)
 	out[k] = '\0';
 }
 
+/* The game's models a built chart names (its section 9 name table), less the author's own (and a picture's colours,
+ * <name>_<n>) and the fake notes': added to *list (each once) */
+static void game_models_used(const Project* p, const DatChart* c, char (**list)[256], u32* n)
+{
+	u32 i, k, m;
+	for (i = 0; i < c->s9.nA; i++) {
+		char name[256];
+		bool own = false;
+		if (!c->s9.A[i].n || c->s9.A[i].n >= sizeof name) continue;
+		memcpy(name, c->s9.A[i].b, c->s9.A[i].n);
+		name[c->s9.A[i].n] = '\0';
+		for (m = 0; m < p->nmodels && !own; m++) {
+			size_t gl = strlen(p->models[m].game_name);
+			if (!strcmp(p->models[m].game_name, name)) own = true;
+			else if (p->models[m].picture && !strncmp(name, p->models[m].game_name, gl) && name[gl] == '_' && name[gl + 1] >= '1' && name[gl + 1] <= '9') own = true;
+		}
+		for (m = 0; m < SB_FAKE_MODELS && !own; m++) if (!strcmp(sb_fake_names[m], name)) own = true;
+		if (own) continue;
+		for (k = 0; k < *n && strcmp((*list)[k], name); k++) {}
+		if (k < *n) continue;
+		{
+			char (*grown)[256] = (char (*)[256])realloc(*list, (*n + 1) * sizeof **list);
+			if (!grown) return;
+			*list = grown;
+			snprintf((*list)[(*n)++], 256, "%s", name);
+		}
+	}
+}
+
 bool sb_write_song(const Project* p, const char* songs_dir, const SbOptions* opt, char* out, size_t out_n, PjIssues* is)
 {
 	static const SbOptions k_defaults = { false, false, -1, NAN };
@@ -1664,6 +1923,8 @@ bool sb_write_song(const Project* p, const char* songs_dir, const SbOptions* opt
 	bool ok = true;
 	Txt ini = { 0 };
 	SbModel* models = NULL;
+	char (*gm)[256] = NULL;                                   /* the game's models the charts name (opt->models_from) */
+	u32 ngm = 0;
 	if (!opt) opt = &k_defaults;
 	memset(files, 0, sizeof files);
 	if (out && out_n) out[0] = '\0';
@@ -1714,6 +1975,7 @@ bool sb_write_song(const Project* p, const char* songs_dir, const SbOptions* opt
 			if (own_loaded) q = &own;
 		}
 		if (sb_build_chart(q, (int)d, music_ms, opt->from_beat, &c, &s, is)) {
+			if (opt->models_from) game_models_used(p, &c, &gm, &ngm);
 			if (!opt->check_only) {
 				files[d][0] = dat_chart_write(&c, &sizes[d][0]);
 				files[d][1] = dat_sidecar_write(&s, &sizes[d][1]);
@@ -1728,6 +1990,7 @@ bool sb_write_song(const Project* p, const char* songs_dir, const SbOptions* opt
 	if (!models || !sb_build_models(p, models, is)) ok = false;
 	if (is && is->errors != errors0) ok = false;
 	if (opt->check_only) {
+		free(gm);
 		for (d = 0; d < PJ_DIFFS; d++) { free(files[d][0]); free(files[d][1]); }
 		for (d = 0; models && d < p->nmodels; d++) sb_model_free(&models[d]);
 		free(models);
@@ -1762,11 +2025,17 @@ bool sb_write_song(const Project* p, const char* songs_dir, const SbOptions* opt
 	/* the author's own models, where the stage loader looks first (<song>/model/) */
 	for (d = 0; ok && models && d < p->nmodels; d++) {
 		char rel[64];
+		u32 L;
 		if (!models[d].bytes) continue;
-		snprintf(rel, sizeof rel, "model/%s.tumo", p->models[d].game_name);
-		if (!u_join(path, sizeof path, dir, "model") || !u_mkdirs(path) || !u_join(path, sizeof path, dir, rel) || !u_write_all(path, models[d].bytes, models[d].n)) {
-			pj_issue(is, PJ_ERROR, "", NAN, "cannot write %s", path);
-			ok = false;
+		/* a picture: its colours, <name>_1 ... (the picture itself is no model) */
+		for (L = 0; L < (models[d].nlayers ? models[d].nlayers : 1) && ok; L++) {
+			const SbModel* m = models[d].nlayers ? &models[d].layer[L] : &models[d];
+			if (models[d].nlayers) snprintf(rel, sizeof rel, "model/%s_%u.tumo", p->models[d].game_name, (unsigned)L + 1);
+			else snprintf(rel, sizeof rel, "model/%s.tumo", p->models[d].game_name);
+			if (!u_join(path, sizeof path, dir, "model") || !u_mkdirs(path) || !u_join(path, sizeof path, dir, rel) || !u_write_all(path, m->bytes, m->n)) {
+				pj_issue(is, PJ_ERROR, "", NAN, "cannot write %s", path);
+				ok = false;
+			}
 		}
 	}
 	for (d = 0; models && d < p->nmodels; d++) sb_model_free(&models[d]);
@@ -1785,6 +2054,23 @@ bool sb_write_song(const Project* p, const char* songs_dir, const SbOptions* opt
 			sb_model_free(&fk[d]);
 		}
 	}
+	/* the game's models the stage uses, copied in beside the author's (the author accepted that they are the game's
+	 * files, theirs to share or not): the song then shows them without that game's data */
+	if (ok && opt->models_from && ngm) {
+		u32 copied = 0, missing = 0;
+		for (d = 0; d < ngm && ok; d++) {
+			char rel[300];
+			snprintf(rel, sizeof rel, "model/%s.tumo", gm[d]);
+			if (!gamedir_find(opt->models_from, rel, src, sizeof src)) { missing++; continue; }
+			if (!u_join(path, sizeof path, dir, "model") || !u_mkdirs(path) || !u_join(path, sizeof path, dir, rel) || !copy_file(src, path)) {
+				pj_issue(is, PJ_ERROR, "", NAN, "cannot copy the game's model %s to %s", gm[d], path);
+				ok = false;
+			} else copied++;
+		}
+		if (copied) pj_issue(is, PJ_NOTE, "stage.json", NAN, "%u of the game's models copied into the song: they are the game's files", (unsigned)copied);
+		if (missing) pj_issue(is, PJ_WARN, "stage.json", NAN, "%u models the stage names are not in the game's files: left out", (unsigned)missing);
+	}
+	free(gm);
 
 	if (ok) {
 		/* the music and jacket: copied in beside the charts, or (link_media, the editor's

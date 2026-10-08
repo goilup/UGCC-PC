@@ -244,12 +244,58 @@ bool gz_is_gzip(const u8* data, size_t size)
 
 static u32 le32(const u8* p) { return p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24); }
 
+/* The deflate blocks from s->in_pos to the last one (s->err set on a bad one); in_pos ends on the byte after them. */
+static void inflate_blocks(Inf* s)
+{
+	int last;
+	do {
+		int type, r;
+		last = need_bits(s, 1);
+		type = need_bits(s, 2);
+		if (s->err) break;
+		r = type == 0 ? stored(s) : type == 1 ? fixed(s) : type == 2 ? dynamic(s) : (s->err = "bad block type", -1);
+		if (r < 0) break;
+	} while (!last);
+}
+
+const char* gz_unzlib(const u8* data, size_t size, u8** out, size_t* out_size, size_t max_out)
+{
+	Inf s;
+	u32 a = 1, b = 0;
+	size_t i;
+	*out = NULL;
+	*out_size = 0;
+	if (size < 6) return "zlib: truncated";
+	if ((data[0] & 15) != 8 || ((u32)data[0] * 256 + data[1]) % 31) return "zlib: not deflate";
+	if (data[1] & 32) return "zlib: a preset dictionary";
+	memset(&s, 0, sizeof s);
+	s.in = data;
+	s.in_len = size;
+	s.in_pos = 2;
+	s.out_max = max_out;
+	inflate_blocks(&s);
+	if (!s.err) {
+		/* the Adler-32 of the data, big-endian after it */
+		for (i = 0; i < s.out_len; i++) { a = (a + s.out[i]) % 65521u; b = (b + a) % 65521u; }
+		if (s.in_pos + 4 > s.in_len) s.err = "zlib: the checksum is missing";
+		else if ((((u32)s.in[s.in_pos] << 24) | ((u32)s.in[s.in_pos + 1] << 16) | ((u32)s.in[s.in_pos + 2] << 8) | s.in[s.in_pos + 3]) != ((b << 16) | a))
+			s.err = "zlib: checksum mismatch";
+	}
+	if (s.err) {
+		free(s.out);
+		return s.err;
+	}
+	if (!s.out) s.out = (u8*)malloc(1);
+	*out = s.out;
+	*out_size = s.out_len;
+	return NULL;
+}
+
 const char* gz_gunzip(const u8* data, size_t size, u8** out, size_t* out_size, size_t max_out)
 {
 	Inf s;
 	size_t pos = 10;
 	u8 flg;
-	int last;
 	*out = NULL;
 	*out_size = 0;
 	if (size < 18 || !gz_is_gzip(data, size)) return "not gzip";
@@ -277,14 +323,7 @@ const char* gz_gunzip(const u8* data, size_t size, u8** out, size_t* out_size, s
 			if (s.out) s.out_cap = hint;
 		}
 	}
-	do {
-		int type, r;
-		last = need_bits(&s, 1);
-		type = need_bits(&s, 2);
-		if (s.err) break;
-		r = type == 0 ? stored(&s) : type == 1 ? fixed(&s) : type == 2 ? dynamic(&s) : (s.err = "bad block type", -1);
-		if (r < 0) break;
-	} while (!last);
+	inflate_blocks(&s);
 	if (!s.err) {
 		if (s.in_pos + 8 > s.in_len) s.err = "gzip trailer missing";
 		else if (le32(s.in + s.in_pos) != crc32_of(s.out, s.out_len)) s.err = "gzip CRC mismatch";

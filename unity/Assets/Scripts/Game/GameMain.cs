@@ -19,12 +19,14 @@
 //   -exportskin <name>    write the built-in look out as the skin <name>, log its folder, then quit
 //   -effects <game|skin|none> [-fxskin <id>]   the hit effects (and the game's effect skin) for the run
 //   -item <id> [-itemtoggles <mask>]   the play item (boot/item.dat id) and Wai Wai Party's on / off ones
+//   -zoom <-10..10>       the camera zoom for the run
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
 using UnityEngine.InputSystem.LowLevel;
 using Ugcc.Core;
 using CoreCamera = Ugcc.Core.Camera;
@@ -167,6 +169,7 @@ namespace Ugcc
 				else if (a == "-exportskin") atExportSkin = next;
 				else if (a == "-effects") st.hitEffects = next == "skin" ? 1 : next == "none" ? 2 : 0;
 				else if (a == "-fxskin") int.TryParse(next, out st.fxSkin);
+				else if (a == "-zoom") int.TryParse(next, out st.cameraZoom);
 				else if (a == "-item") int.TryParse(next, out st.item);
 				else if (a == "-itemtoggles") int.TryParse(next, out st.itemToggles);
 				else if (a == "-shotat") {
@@ -413,8 +416,8 @@ namespace Ugcc
 				mode.Open(game, rec, st, song, slot, style, diff, ChartName);
 				SetState(State.Mode);
 			};
-			select.Options = () => { optionsOpen = true; FillOptions(); };
-			select.Back = () => SetState(State.Title);
+			select.Options = () => { MenuSounds.Play(MenuSounds.Se.Open); optionsOpen = true; FillOptions(); };
+			select.Back = () => { MenuSounds.Play(MenuSounds.Se.Cancel); SetState(State.Title); };
 			mode.Back = GoSelect;
 			mode.Options = select.Options;
 			mode.Start = slot => {
@@ -422,6 +425,7 @@ namespace Ugcc
 				diff = slot & 3;
 				pendingSong = game.Songs[sel];
 				pendingSlot = slot;
+				MenuSounds.Play(MenuSounds.Se.Groove);
 				SetState(State.Groove);
 			};
 			quitMenu = new MenuList { Title = "QUIT UGCC-PC?", Hint = "[Enter|South] Confirm   [Esc|East] Back" };
@@ -492,7 +496,7 @@ namespace Ugcc
 			pauseMenu = new MenuList { Title = "PAUSE", Hint = "[Enter|South] Confirm   [Esc|East] Resume" };
 			pauseMenu.Items.Add(MenuRow.Act("Resume", () => { if (play != null) play.Resume(); }));
 			pauseMenu.Items.Add(MenuRow.Act("Retry", Retry));
-			pauseMenu.Items.Add(MenuRow.Act("Options", () => { optionsOpen = true; FillOptions(); }));
+			pauseMenu.Items.Add(MenuRow.Act("Options", () => { MenuSounds.Play(MenuSounds.Se.Open); optionsOpen = true; FillOptions(); }));
 			pauseMenu.Items.Add(MenuRow.Act(editorPlay ? "Back to the editor" : "Back to song select", () => StopPlay(false)));
 		}
 
@@ -549,6 +553,7 @@ namespace Ugcc
 				m.Items.Add(MenuRow.Choice("Master volume", () => Pct(st.masterVolume), d => { st.masterVolume = Step(st.masterVolume, d); ApplyVolume(); }));
 				m.Items.Add(MenuRow.Choice("Music volume", () => Pct(st.musicVolume), d => { st.musicVolume = Step(st.musicVolume, d); ApplyVolume(); }));
 				m.Items.Add(MenuRow.Choice("Hit sound volume", () => Pct(st.hitVolume), d => { st.hitVolume = Step(st.hitVolume, d); ApplyVolume(); }));
+				m.Items.Add(MenuRow.Choice("Menu sound volume", () => Pct(st.menuVolume), d => { st.menuVolume = Step(st.menuVolume, d); MenuSounds.Volume = st.menuVolume; }));
 				m.Items.Add(MenuRow.Choice("Hit sounds", HitSoundsLabel, StepHitSounds));
 				m.Items.Add(MenuRow.Act("Make a sound pack from the built-in sounds", () => {
 					string name = "My sounds";
@@ -612,7 +617,10 @@ namespace Ugcc
 					st.fxSkin = ((st.fxSkin + d) % n + n) % n;
 				}));
 				m.Items.Add(MenuRow.Toggle("FAST / SLOW", () => st.showFastSlow, v => st.showFastSlow = v));
-				m.Items.Add(MenuRow.Toggle("Timing info (F3)", () => st.showTimingInfo, v => st.showTimingInfo = v));
+				m.Items.Add(MenuRow.Toggle("Timing info (F4)", () => st.showTimingInfo, v => st.showTimingInfo = v));
+				m.Items.Add(MenuRow.Choice("Camera zoom", () => ZoomName(st.cameraZoom), d => st.cameraZoom = Mathf.Clamp(st.cameraZoom + d, -ZoomSteps, ZoomSteps)));
+				m.Items.Add(new MenuRow { Label = "Zoom out key", Value = () => KeysName(st.zoomOutKeys), Activate = () => ListenZoomKey(-1) });
+				m.Items.Add(new MenuRow { Label = "Zoom in key", Value = () => KeysName(st.zoomInKeys), Activate = () => ListenZoomKey(1) });
 				break;
 			case 2:
 				break;
@@ -641,6 +649,91 @@ namespace Ugcc
 		{
 			optionsOpen = false;
 			options.Overlay = null;
+			zoomListen = 0;
+			SaveSettings();
+		}
+
+		// ---- the camera zoom -----------------------------------------------------------------
+		//
+		// The play's camera narrowed or widened by the player, -10 .. +10 steps of 6 %: at -10 the
+		// view is 1.79 times as wide and tall, so a 16:9 window (Free) sees the arcade's whole 9:16
+		// height.  Its keys (F2 / F3 by default) work during a play; the options set it and the keys.
+
+		const int ZoomSteps = 10;
+		int zoomListen;                      // -1 / +1: waiting for the zoom out / in key
+		float zoomShownAt = -10f;
+
+		static float ZoomScale(int z) { return Mathf.Pow(1.06f, -Mathf.Clamp(z, -ZoomSteps, ZoomSteps)); }
+
+		static string ZoomName(int z) { return z == 0 ? "0 (the game's)" : (z > 0 ? "+" : "") + z; }
+
+		static string[] KeyPaths(string keys)
+		{
+			return string.IsNullOrEmpty(keys) ? new string[0] : keys.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+		}
+
+		static string KeysName(string keys)
+		{
+			string[] p = KeyPaths(keys);
+			if (p.Length == 0) return "None";
+			int fam = Controls.PadFamily(Gamepad.current);
+			return string.Join("  ", Array.ConvertAll(p, x => Controls.Name(x.Trim(), fam)));
+		}
+
+		/// <summary>Whether one of `keys` ("<Keyboard>/f2,<Gamepad>/leftStickPress") went down this frame.</summary>
+		static bool KeysPressed(string keys, Keyboard kb, Gamepad pad)
+		{
+			foreach (string raw in KeyPaths(keys)) {
+				string p = raw.Trim();
+				int slash = p.IndexOf('/');
+				if (slash < 0) continue;
+				string dev = p.Substring(0, slash), c = p.Substring(slash + 1);
+				InputDevice d = dev == "<Keyboard>" ? (InputDevice)kb : dev == "<Gamepad>" ? (InputDevice)pad : null;
+				if (d == null) continue;
+				ButtonControl b = d.TryGetChildControl<ButtonControl>(c);
+				if (b != null && b.wasPressedThisFrame) return true;
+			}
+			return false;
+		}
+
+		void ListenZoomKey(int which)
+		{
+			zoomListen = which;
+			zoomListenSince = Time.unscaledTime;
+			options.Overlay = "Press a key or button to zoom " + (which < 0 ? "out" : "in") + ".\n\nEsc: Cancel    Delete: No key";
+		}
+
+		float zoomListenSince;
+
+		/// <summary>The options waiting for a zoom key: the next key or pad button pressed (not Esc / Menu).</summary>
+		void ZoomKeyListen(Keyboard kb, Gamepad pad)
+		{
+			if (Time.unscaledTime - zoomListenSince < 0.2f) return;      // not the press that began it
+			string got = null;
+			bool none = false;
+			if (kb != null) {
+				if (kb.escapeKey.wasPressedThisFrame) { zoomListen = 0; options.Overlay = null; MenuSounds.Play(MenuSounds.Se.Cancel); return; }
+				if (kb.deleteKey.wasPressedThisFrame) none = true;
+				else
+					foreach (KeyControl key in kb.allKeys)
+						if (key != null && key.wasPressedThisFrame) { got = "<Keyboard>/" + key.name; break; }
+			}
+			if (got == null && !none && pad != null) {
+				if (pad.startButton.wasPressedThisFrame) { zoomListen = 0; options.Overlay = null; MenuSounds.Play(MenuSounds.Se.Cancel); return; }
+				foreach (InputControl c in pad.allControls) {
+					ButtonControl b = c as ButtonControl;
+					if (b == null || !b.wasPressedThisFrame || b.synthetic) continue;
+					string rel = c.path.Length > pad.path.Length + 1 ? c.path.Substring(pad.path.Length + 1) : c.name;
+					if (rel.StartsWith("leftStick/") || rel.StartsWith("rightStick/")) continue;
+					got = "<Gamepad>/" + rel;
+					break;
+				}
+			}
+			if (got == null && !none) return;
+			if (zoomListen < 0) st.zoomOutKeys = got ?? ""; else st.zoomInKeys = got ?? "";
+			zoomListen = 0;
+			options.Overlay = null;
+			MenuSounds.Play(MenuSounds.Se.Decide);
 			SaveSettings();
 		}
 
@@ -664,7 +757,9 @@ namespace Ugcc
 			Gamepad pad = Gamepad.current;
 			Prompts.Track();                                              // the hints' icons follow the device in use
 			if (kb != null && kb.f1Key.wasPressedThisFrame) CycleAspect();
-			if (kb != null && kb.f3Key.wasPressedThisFrame) { st.showTimingInfo = !st.showTimingInfo; SaveSettings(); }
+			if (kb != null && kb.f4Key.wasPressedThisFrame) { st.showTimingInfo = !st.showTimingInfo; SaveSettings(); }
+			MenuSounds.Use(game);
+			MenuSounds.Volume = st.menuVolume;
 
 			Jackets.Pump(4f);
 			preview.Slot = Mathf.Clamp(st.lastDifficulty, 0, 3);
@@ -673,6 +768,8 @@ namespace Ugcc
 			preview.Update(autotest ? 0f : st.musicVolume * 0.85f);
 			if (nameEdit) {
 				NameKeys(kb);
+			} else if (zoomListen != 0) {
+				ZoomKeyListen(kb, pad);
 			} else if (optionsOpen) {
 				if (options.Input(kb, pad) == MenuResult.Back) CloseOptions();
 				if (play != null) play.Update();                         // paused: the clock holds
@@ -711,6 +808,14 @@ namespace Ugcc
 				} else if ((kb != null && kb.escapeKey.wasPressedThisFrame) || (pad != null && pad.startButton.wasPressedThisFrame)) {
 					play.Pause();
 					pauseMenu.Sel = 0;
+					MenuSounds.Play(MenuSounds.Se.Open);
+				} else {
+					int z = (KeysPressed(st.zoomInKeys, kb, pad) ? 1 : 0) - (KeysPressed(st.zoomOutKeys, kb, pad) ? 1 : 0);
+					if (z != 0) {
+						st.cameraZoom = Mathf.Clamp(st.cameraZoom + z, -ZoomSteps, ZoomSteps);
+						zoomShownAt = Time.unscaledTime;
+						SaveSettings();
+					}
 				}
 				if (play != null) {
 					play.Update();
@@ -740,8 +845,8 @@ namespace Ugcc
 					    (pad != null && (pad.startButton.wasPressedThisFrame || pad.buttonSouth.wasPressedThisFrame));
 					if (kb != null && kb.eKey.wasPressedThisFrame) OpenEditor();
 					else if (titleEditor) OpenEditor();
-					else if (start) { if (game != null && game.Songs.Length > 0) GoSelect(); else SetState(State.Folder); }
-					else if ((kb != null && kb.escapeKey.wasPressedThisFrame) || (pad != null && pad.buttonEast.wasPressedThisFrame)) { quitOpen = true; quitMenu.Sel = 1; }
+					else if (start) { MenuSounds.Play(MenuSounds.Se.Title); if (game != null && game.Songs.Length > 0) GoSelect(); else SetState(State.Folder); }
+					else if ((kb != null && kb.escapeKey.wasPressedThisFrame) || (pad != null && pad.buttonEast.wasPressedThisFrame)) { MenuSounds.Play(MenuSounds.Se.Open); quitOpen = true; quitMenu.Sel = 1; }
 				}
 				titleClicked = false;
 				titleEditor = false;
@@ -762,7 +867,7 @@ namespace Ugcc
 					env = stage.Env(play.NowMs);
 					if (stageR != null) stageR.Draw(play.NowMs, env, FxView(env, view), view);
 				}
-				field.Build(play, play.NowMs, cc, view, th, viewportPx.height, stage != null, env);
+				field.Build(play, play.NowMs, cc, view, th, viewportPx.width, viewportPx.height, stage != null, env);
 			}
 		}
 
@@ -784,6 +889,10 @@ namespace Ugcc
 			Rect vp;
 			float tw, th;
 			ViewFraming.Frame(mode, w, h, cc.FovyDeg, out vp, out tw, out th);
+			// the player's zoom: the field of view narrowed (in) or widened (out), the same all through the song
+			float zs = ZoomScale(st.cameraZoom);
+			tw *= zs;
+			th *= zs;
 			Matrix4x4 proj = ViewFraming.Projection(cc, tw, th);
 			// MIRROR: the picture mirrored left to right; REVERSE: turned upside down (clip x / xy negated, Wai Wai Party 0x842a8)
 			if (play != null && (play.Mods.Mirror || play.Mods.Reverse))
@@ -911,6 +1020,8 @@ namespace Ugcc
 					throw;
 				}
 				if (fxArt != null) field.Effects = new HitEffects(play, PlayLayer, fxArt, fxSource);
+				// the FEVER / TRANCE shell, shown with the hit effects (in the game's pictures when they are)
+				if (st.hitEffects != 2) field.Fever = new FeverEffect(game, PlayLayer, st.hitEffects == 0 && game.HasData);
 				stageNote = "";
 				if (st.showStage) {
 					stage = Stage.Load(game, play.Chart);
@@ -926,7 +1037,7 @@ namespace Ugcc
 				SetState(State.Play);
 			} catch (Exception e) {
 				playError = e.Message;
-				if (field.Effects != null) { field.Effects.Dispose(); field.Effects = null; }
+				if (field.Effects != null) { field.Effects.Dispose(); field.Effects = null; } if (field.Fever != null) { field.Fever.Dispose(); field.Fever = null; }
 				if (play != null) { play.Dispose(); play = null; }
 			}
 		}
@@ -965,7 +1076,7 @@ namespace Ugcc
 				Result r = play.Result;
 				if (stageR != null) { stageR.Dispose(); stageR = null; }
 				if (stage != null) { stage.Dispose(); stage = null; }
-				if (field.Effects != null) { field.Effects.Dispose(); field.Effects = null; }
+				if (field.Effects != null) { field.Effects.Dispose(); field.Effects = null; } if (field.Fever != null) { field.Fever.Dispose(); field.Fever = null; }
 				play.Dispose();
 				play = null;
 				if (startCard != null) { Destroy(startCard); startCard = null; }
@@ -993,7 +1104,7 @@ namespace Ugcc
 			}
 			if (stageR != null) { stageR.Dispose(); stageR = null; }
 			if (stage != null) { stage.Dispose(); stage = null; }
-			if (field.Effects != null) { field.Effects.Dispose(); field.Effects = null; }
+			if (field.Effects != null) { field.Effects.Dispose(); field.Effects = null; } if (field.Fever != null) { field.Fever.Dispose(); field.Fever = null; }
 			play.Dispose();
 			play = null;
 			if (startCard != null) { Destroy(startCard); startCard = null; }
@@ -1232,6 +1343,18 @@ namespace Ugcc
 			return (wwp ? DiffNamesWwp : DiffNames)[slot & 3] + (wwp && (slot >> 2) != 0 ? " (ACTIVE)" : "");
 		}
 
+		/// <summary>The arcade's background colour (system.cfg BGColor = (255, 248, 250)), which the play fades in from and out to.</summary>
+		static readonly Color BgColor = new Color(1f, 248f / 255f, 250f / 255f);
+
+		/// <summary>How much of the background colour lies over the play (game.decrypted.exe 0x648d10, drawn over everything):
+		/// all of it on the play's first frame, gone a quarter second in (the arcade's song start; here the lead-in's, which
+		/// the arcade has not got); none until a quarter second before the rail's end, all of it from there.</summary>
+		static float PlayFade(PlaySession p)
+		{
+			float into = (float)(p.NowSeconds - p.StartSeconds), left = p.Chart.Info.RailEndMs / 1000f - (float)p.NowSeconds;
+			return Mathf.Clamp01(Mathf.Max(1f - into / 0.25f, 1f - Mathf.Max(0f, left) / 0.25f));
+		}
+
 		void PlayGUI(float s)
 		{
 			if (play == null) return;
@@ -1244,6 +1367,15 @@ namespace Ugcc
 				                    Screen.height - (viewportPx.y + (c.y / c.w * 0.5f + 0.5f) * viewportPx.height));
 			Hud.Play(play, vp, rider, rec.playerName, lastSong.Title, lastSong.Artist, ChartName(lastSlot) + (play.Autoplay ? "  AUTO" : ""),
 			         Color.Lerp(Ui.DiffColor(lastSlot), Color.white, 0.35f), st, startCard);
+			float fade = PlayFade(play);
+			if (fade > 0f) Ui.Fill(vp, new Color(BgColor.r, BgColor.g, BgColor.b, fade));
+			float zt = Time.unscaledTime - zoomShownAt;
+			if (zt < 1.6f) {
+				float za = Mathf.Clamp01((1.6f - zt) / 0.4f);
+				Rect zr = new Rect(vp.center.x - 170 * s, vp.y + 24 * s, 340 * s, 44 * s);
+				Ui.Fill(zr, new Color(0f, 0f, 0f, 0.55f * za));
+				Ui.Fit(zr, "Camera zoom " + ZoomName(st.cameraZoom), 26 * s, new Color(1f, 1f, 1f, za), TextAnchor.MiddleCenter);
+			}
 
 			if (st.showTimingInfo) {
 				PlayState ps = play.State;
@@ -1267,6 +1399,8 @@ namespace Ugcc
 				AudioSettings.GetConfiguration().dspBufferSize, SongClock.DeviceLatency() * 1000.0));
 			if (game == null) { Log("no game: " + folderError); AutotestEnd(); return; }
 			Log(game.HasData ? game.KindName + " at " + game.Root + ": " + game.Songs.Length + " songs" : "no game data: " + game.Songs.Length + " songs of UGCC's and the player's");
+			MenuSounds.Use(game);
+			Log("menu sounds: " + MenuSounds.Label + "; camera zoom " + ZoomName(st.cameraZoom) + string.Format(" (x{0:F3} the field of view)", ZoomScale(st.cameraZoom)));
 			int idx = 0;
 			for (int i = 0; i < game.Songs.Length; i++) if (game.Songs[i].Short == atSong) idx = i;
 			sel = idx;
@@ -1352,6 +1486,7 @@ namespace Ugcc
 					Log("items: " + PlayItems.Name(play.Mods.Slot) + (play.Mods.Toggles != 0 ? " + toggles 0x" + play.Mods.Toggles.ToString("x") : "") +
 					    (play.Mods.Slot != 0 ? (play.ItemIcon != null ? " (icon found)" : " (no icon)") : ""));
 					Log("hit effects: " + (field.Effects != null ? string.Format("{0} (effect skin {1} {2}; pictures made in {3:F0} ms)", field.Effects.Source, lastSong.Info.FxSkin, game.FxSkinName(lastSong.Info.FxSkin), fxBuildMs) : "none"));
+					Log("fever shell: " + (field.Fever != null ? FeverEffect.PointCount + " streaks" : "none"));
 					double len = atSeconds > 0 ? Math.Min(atSeconds, play.Chart.Info.EndMs / 1000.0) : play.Chart.Info.EndMs / 1000.0;
 					atMarks.Clear();
 					atMarks.Add(Math.Min(8.0, len * 0.3));
@@ -1373,7 +1508,7 @@ namespace Ugcc
 				if (!double.IsNaN(play.Hundred.Born) && play.Hundred.Result >= 200 && play.NowSeconds - play.Hundred.Born > 0.12 && !atShot.Contains("hundred")) { atShot.Add("hundred"); Shot("09_hundred.png"); }
 				if (!double.IsNaN(play.Done.Born) && play.NowSeconds - play.Done.Born > 0.8 && !atShot.Contains("done")) { atShot.Add("done"); Shot("85_end.png"); }
 				for (int k = 0; k < atShotAt.Count; k++)
-					if (play.NowSeconds >= atShotAt[k] && !atShot.Contains("at" + k)) { atShot.Add("at" + k); Shot(string.Format("30_at_{0:000.00}s.png", atShotAt[k])); Log(string.Format("  shot at {0:F3} s: screen effect kind {1}, particles {2}, hit effect sprites {3}; last judgement {4} at {5:F3} s", play.NowSeconds, stageR != null ? stageR.FxKind : 0, stageR != null ? stageR.ParticlesDrawn : 0, field.Effects != null ? field.Effects.Drawn : 0, play.Judge.Result, play.Judge.Born)); break; }
+					if (play.NowSeconds >= atShotAt[k] && !atShot.Contains("at" + k)) { atShot.Add("at" + k); Shot(string.Format("30_at_{0:000.00}s.png", atShotAt[k])); Log(string.Format("  shot at {0:F3} s: screen effect kind {1}, particles {2}, hit effect sprites {3}, fever streaks {6}; last judgement {4} at {5:F3} s", play.NowSeconds, stageR != null ? stageR.FxKind : 0, stageR != null ? stageR.ParticlesDrawn : 0, field.Effects != null ? field.Effects.Drawn : 0, play.Judge.Result, play.Judge.Born, field.Fever != null ? field.Fever.Drawn : 0)); break; }
 				// -mash: a virtual pad pressing a side every 120 ms (left, right in turn), each press held 40 ms
 				if (atMash && !play.Paused) {
 					if (mashPad == null) { mashPad = InputSystem.AddDevice<Gamepad>("UGCC mash pad"); mashNext = real + 0.5; }
@@ -1456,7 +1591,7 @@ namespace Ugcc
 					bgCam.targetTexture = rt;
 					playCam.targetTexture = rt;
 					float th = SetupCamera(playCam, cc, view, mode, w, h);
-					field.Build(play, play.NowMs, cc, view, th, viewportPx.height, stage != null, stage != null ? stage.Env(play.NowMs) : default(StageEnv));
+					field.Build(play, play.NowMs, cc, view, th, viewportPx.width, viewportPx.height, stage != null, stage != null ? stage.Env(play.NowMs) : default(StageEnv));
 					bgCam.Render();
 					playCam.Render();
 					RenderTexture.active = rt;
@@ -1472,7 +1607,7 @@ namespace Ugcc
 				}
 			}
 			float th0 = SetupCamera(playCam, cc, view, st.aspect, Screen.width, Screen.height);
-			field.Build(play, play.NowMs, cc, view, th0, viewportPx.height, stage != null, stage != null ? stage.Env(play.NowMs) : default(StageEnv));
+			field.Build(play, play.NowMs, cc, view, th0, viewportPx.width, viewportPx.height, stage != null, stage != null ? stage.Env(play.NowMs) : default(StageEnv));
 		}
 
 		/// <summary>A clip as a 16-bit WAV (the autotest's look at the synthesized hit track).</summary>

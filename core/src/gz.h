@@ -18,6 +18,9 @@ bool gz_is_gzip(const u8* data, size_t size);
  * then NULL). */
 const char* gz_gunzip(const u8* data, size_t size, u8** out, size_t* out_size, size_t max_out);
 
+/* The same for a zlib stream (RFC 1950: a PNG's image data): its header and Adler-32 checked. */
+const char* gz_unzlib(const u8* data, size_t size, u8** out, size_t* out_size, size_t max_out);
+
 /* Compress data into one gzip member (fixed-code deflate over an LZ77 search) in a new malloc block.
  * Returns NULL on success, else a short static reason (*out is then NULL). */
 const char* gz_gzip(const u8* data, size_t size, u8** out, size_t* out_size);

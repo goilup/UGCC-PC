@@ -6,12 +6,13 @@
 // in NoteArt's art with their approach rings and slide chevrons, a hit SLIDE's
 // head flying off, and the rider; the hit effects (HitEffects) are drawn
 // with it when a play has them.  One dynamic mesh in world space (the
-// engine's coordinates, unchanged) with two submeshes: premultiplied-alpha
-// sprites, then additive light.  Sizes are the arcade's, measured on its
+// engine's coordinates, unchanged) with three submeshes: the arcade's lines
+// (the way and the guide lines, added, under everything else), premultiplied-
+// alpha sprites, then additive light.  Sizes are the arcade's, measured on its
 // recording at the games' 0.025 units a texel (docs/hit-effects.md 5): a HIT
 // or SLIDE ~0.6 units across, a CRITICAL ~0.82, the approach ring 0.61 in
-// radius, a hold band ~0.3 wide; the way a thin line of constant width on
-// screen.
+// radius, a hold band ~0.3 wide; the way and the guide lines one pixel of the
+// arcade's 720 x 1280 frame, smoothed (its antialiased D3D lines).
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -23,7 +24,7 @@ namespace Ugcc
 	public sealed class PlayfieldRenderer : IDisposable
 	{
 		public const int BehindMs = 600, AheadMs = 3200;
-		const float RailHalfPx = 1.6f, RailGlowHalfPx = 5f;      // pixels at a 1080-px-tall view
+		const byte GuideAlpha = 0xb0;                     // a guide line's alpha (0x64c3c9)
 		// a HOLD's band (0.25 + 0.1 q) wide, a DUAL HOLD's two 0.3 wide at +-0.35 (the games at S = 1, note-looks.md)
 		const float BandHalf = 0.15f, DualBandHalf = 0.15f, DualBandOff = 0.35f;
 		// the rider: the arcade's is ~0.3 across (15 px at 52 px a unit); its glow
@@ -55,11 +56,11 @@ namespace Ugcc
 
 		readonly GameObject go;
 		readonly Mesh mesh;
-		readonly Material matAlpha, matAdd;
+		readonly Material matLine, matAlpha, matAdd;
 		readonly List<Vector3> pos = new List<Vector3>(8192);
 		readonly List<Color32> col = new List<Color32>(8192);
 		readonly List<Vector2> uv = new List<Vector2>(8192);
-		readonly List<int> triA = new List<int>(16384), triB = new List<int>(4096);
+		readonly List<int> triL = new List<int>(8192), triA = new List<int>(16384), triB = new List<int>(4096);
 		readonly List<Vector3> strip = new List<Vector3>(512);
 		readonly List<byte> stripAlpha = new List<byte>(512);
 		MarkState[] marks = new MarkState[512];
@@ -72,11 +73,15 @@ namespace Ugcc
 
 		/// <summary>The play's hit effects (null: none), built with the field every frame.</summary>
 		public HitEffects Effects;
+		/// <summary>The FEVER / TRANCE shell (null: none), built with the field every frame.</summary>
+		public FeverEffect Fever;
 
 		Vector3 eye, right, up;
 		Matrix4x4 view;
-		float worldPerPixel, pixelScale, orthoDist;
+		float worldPerPixel, pixelScale, orthoDist, framePx;
 		bool perspective;
+		float fogDensity;                                  // the way's fog (the stage's): 0 none
+		Color fogColor;
 
 		public PlayfieldRenderer(int layer)
 		{
@@ -87,13 +92,18 @@ namespace Ugcc
 			go.AddComponent<MeshFilter>().sharedMesh = mesh;
 			MeshRenderer mr = go.AddComponent<MeshRenderer>();
 			Shader sh = Resources.Load<Shader>("UgccSprite");
+			// the lines first, under the hit effects (2998, 2999) and the marks: the arcade draws its ways, then the marks
+			// with their guide lines, added (0x64e5c3), with no depth (0x64da60)
+			matLine = new Material(sh) { mainTexture = NoteArt.Atlas, renderQueue = 2997 };
+			matLine.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
+			matLine.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.One);
 			matAlpha = new Material(sh) { mainTexture = NoteArt.Atlas, renderQueue = 3000 };
 			matAlpha.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
 			matAlpha.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
 			matAdd = new Material(sh) { mainTexture = NoteArt.Atlas, renderQueue = 3001 };
 			matAdd.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
 			matAdd.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.One);
-			mr.sharedMaterials = new[] { matAlpha, matAdd };
+			mr.sharedMaterials = new[] { matLine, matAlpha, matAdd };
 			mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 			mr.receiveShadows = false;
 			mr.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
@@ -199,15 +209,18 @@ namespace Ugcc
 		// ---- the frame ------------------------------------------------------------------------------
 
 		/// <summary>Rebuild the mesh for song time `nowMs` seen from `cam`; tanH and the
-		/// viewport height give the size of a pixel (the way is drawn in pixels).</summary>
-		/// `env` (haveEnv): the stage's way window, colours and beat pulse; without one the way is
+		/// viewport give the size of a pixel (the lines are drawn in pixels).</summary>
+		/// `env` (haveEnv): the stage's way window, colours, fog and beat pulse; without one the way is
 		/// drawn over a fixed window in cyan and white.
-		public void Build(PlaySession s, int nowMs, CoreCamera cam, Matrix4x4 viewMatrix, float tanH, float viewHeightPx, bool haveEnv, StageEnv env)
+		public void Build(PlaySession s, int nowMs, CoreCamera cam, Matrix4x4 viewMatrix, float tanH, float viewWidthPx, float viewHeightPx, bool haveEnv, StageEnv env)
 		{
-			pos.Clear(); col.Clear(); uv.Clear(); triA.Clear(); triB.Clear();
+			pos.Clear(); col.Clear(); uv.Clear(); triL.Clear(); triA.Clear(); triB.Clear();
 			view = viewMatrix;
 			worldPerPixel = 2f * tanH / Mathf.Max(1f, viewHeightPx);
 			pixelScale = viewHeightPx / 1080f;
+			framePx = Mathf.Max(1f, Mathf.Min(viewWidthPx, viewHeightPx) / 720f);      // one pixel of the arcade's frame
+			fogDensity = haveEnv && env.FogOn != 0 ? env.FogDensity : 0f;
+			fogColor = haveEnv ? new Color(env.FogR, env.FogG, env.FogB, 1f) : Color.black;
 			perspective = cam.Persp >= 0.5f;
 			eye = new Vector3(cam.EyeX, cam.EyeY, cam.EyeZ);
 			orthoDist = Vector3.Distance(eye, new Vector3(cam.TargetX, cam.TargetY, cam.TargetZ));
@@ -220,17 +233,20 @@ namespace Ugcc
 			// the way: white behind the rider, cyan ahead (none under NO WAY / NOTHING)
 			if (md.NoWay) {
 			} else if (haveEnv) {
-				// the game's way (wwp3ds marks.md 1): its own window in beats, its two colours, and an
-				// alpha that pulses on the beat, strongest at the rider and fading to the far ends
-				Color32 behind = new Color32((byte)(env.BehindR * 255), (byte)(env.BehindG * 255), (byte)(env.BehindB * 255), (byte)(env.BehindA * 255));
-				Color32 ahead = new Color32((byte)(env.AheadR * 255), (byte)(env.AheadG * 255), (byte)(env.AheadB * 255), (byte)(env.AheadA * 255));
-				Way(s, env.WayBehindFrom, nowMs, behind, env.AlphaBehindFar, env.AlphaNow, false);
-				Way(s, nowMs, env.WayAheadTo, ahead, env.AlphaNow, env.AlphaAheadFar, true);
+				// the game's way (wwp3ds marks.md 1; game.decrypted.exe 0x64e131..0x64edaa): its own window in beats,
+				// its two colours (their alpha bytes unused), and an alpha that pulses on the beat, strongest at the
+				// rider and fading to the far ends -- a line strip, added, in the stage's fog
+				Color32 behind = new Color32((byte)(env.BehindR * 255), (byte)(env.BehindG * 255), (byte)(env.BehindB * 255), 255);
+				Color32 ahead = new Color32((byte)(env.AheadR * 255), (byte)(env.AheadG * 255), (byte)(env.AheadB * 255), 255);
+				Way(s, env.WayBehindFrom, nowMs, behind, env.AlphaBehindFar, env.AlphaNow);
+				Way(s, nowMs, env.WayAheadTo, ahead, env.AlphaNow, env.AlphaAheadFar);
 				t1 = Math.Max(t1, env.WayAheadTo);
 			} else {
 				RailSegment(s, t0, nowMs, CRailBehind, false, t1);
 				RailSegment(s, nowMs, t1, CRailAhead, true, t1);
 			}
+			// the beat pulse: 1 on the beat, 0 half-way (the guide lines' brightness, 0x64f0b1)
+			float pulse = haveEnv ? env.Pulse : Mathf.Abs(2f * Mathf.Repeat(s.Chart.BeatAt(nowMs), 1f) - 1f);
 
 			// the marks in view (and a little behind: a late one; and every run not yet over, however long ago it began)
 			int first = s.FirstLiveIndex(nowMs - 1500), last = s.NoteIndexAfter(nowMs + 16000);
@@ -299,6 +315,7 @@ namespace Ugcc
 				if (nowMs < n.AppearMs) continue;                          // not on screen yet (its approach length)
 				Vector3 p = HeadAt(n, nowMs);                              // on the rail, or flying in onto it
 				Color32 c = MarkColor(n);
+				if (n.Guide != 0) GuideLine(n, p, c, pulse);
 				float r = MarkRadius(n.Type);
 				int dt = n.TimeMs - nowMs;
 				byte fade = Fade(n, nowMs);
@@ -320,6 +337,7 @@ namespace Ugcc
 
 			// the hit effects: the chart's own, under the marks (their own mesh)
 			if (Effects != null) Effects.Build(s, nowMs, right, up);
+			if (Fever != null) Fever.Build(s, cam, view);
 
 			// the rider
 			Vector3 av = s.RailAt(nowMs);
@@ -328,12 +346,13 @@ namespace Ugcc
 			Quad(av, AvatarR, Art.Avatar, Theme.Rider, 0f, false);
 
 			mesh.Clear();
-			mesh.subMeshCount = 2;
+			mesh.subMeshCount = 3;
 			mesh.SetVertices(pos);
 			mesh.SetColors(col);
 			mesh.SetUVs(0, uv);
-			mesh.SetTriangles(triA, 0, false);
-			mesh.SetTriangles(triB, 1, false);
+			mesh.SetTriangles(triL, 0, false);
+			mesh.SetTriangles(triA, 1, false);
+			mesh.SetTriangles(triB, 2, false);
 			mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1.0e6f);
 		}
 
@@ -531,8 +550,9 @@ namespace Ugcc
 
 		// ---- the way and the bands ------------------------------------------------------------------
 
-		/// <summary>A strip of the way from a to b, its alpha going from alphaA to alphaB by time.</summary>
-		void Way(PlaySession s, int a, int b, Color32 c, float alphaA, float alphaB, bool glow)
+		/// <summary>A strip of the way from a to b, its alpha going from alphaA to alphaB by time: the arcade's
+		/// line strip through the rail points, added and fogged (0x647710).</summary>
+		void Way(PlaySession s, int a, int b, Color32 c, float alphaA, float alphaB)
 		{
 			if (b <= a) return;
 			strip.Clear();
@@ -546,10 +566,11 @@ namespace Ugcc
 			}
 			strip.Add(s.RailAt(b));
 			stripAlpha.Add((byte)(255 * Mathf.Clamp01(alphaB)));
-			if (glow) AddStrip(RailGlowHalfPx, new Color32(c.r, c.g, c.b, 60), true, 0f, true);
-			AddStrip(RailHalfPx, c, true, 0f, false);
+			Hairline(c, true);
 		}
 
+		/// <summary>The way where the chart has no stage: the skin's colours over a fixed window, drawn as the
+		/// game's way is.</summary>
 		void RailSegment(PlaySession s, int a, int b, Color32 c, bool ahead, int t1)
 		{
 			if (b <= a) return;
@@ -564,8 +585,64 @@ namespace Ugcc
 			}
 			strip.Add(s.RailAt(b));
 			stripAlpha.Add(ahead ? (byte)0 : (byte)255);
-			if (ahead) AddStrip(RailGlowHalfPx, new Color32(c.r, c.g, c.b, 60), true, 0f, true);
-			AddStrip(RailHalfPx, c, true, 0f, false);
+			Hairline(c, false);
+		}
+
+		/// <summary>A mark's guide line (flag_26; game.decrypted.exe 0x64c332, a SLIDE's 0x64c93b; its ends from
+		/// 0x5e8f40): from the arrow's head -- hitLen of the way out on a mark that bounces -- to the rail point,
+		/// or to the head of a bouncing mark; in the mark's colour at its value x (0.3 + 0.35 x the beat pulse),
+		/// alpha 0xb0, added, unfogged, for as long as the mark waits.</summary>
+		void GuideLine(Note n, Vector3 head, Color32 c, float pulse)
+		{
+			Vector3 rail = new Vector3(n.X, n.Y, n.Z);
+			Vector3 far = rail + new Vector3(n.ArrowX, n.ArrowY, n.ArrowZ) * n.GuideReach;
+			if ((far - rail).sqrMagnitude < 1e-8f) return;
+			float k = 0.3f + 0.35f * pulse;
+			strip.Clear();
+			stripAlpha.Clear();
+			strip.Add(far); stripAlpha.Add(GuideAlpha);
+			strip.Add(n.Bounces ? head : rail); stripAlpha.Add(GuideAlpha);
+			Hairline(new Color32((byte)(c.r * k), (byte)(c.g * k), (byte)(c.b * k), 255), false);
+		}
+
+		/// <summary>The arcade's antialiased one-pixel line through `strip` (alphas `stripAlpha`), added: three
+		/// vertices across each point, one frame pixel either side of it, the alpha full on the line and none at
+		/// the sides -- a line one frame pixel wide in all, smoothed over the pixels it crosses.  `fogged`: the
+		/// colour goes towards the stage's fog with the view depth as the stage's does (exp2), before it is added.</summary>
+		void Hairline(Color32 color, bool fogged)
+		{
+			int n = strip.Count;
+			if (n < 2) return;
+			Vector2 white = NoteArt.Uv(Art.Line).center;
+			int baseIndex = pos.Count;
+			for (int i = 0; i < n; i++) {
+				Vector3 p = strip[i];
+				Vector3 t = strip[Math.Min(i + 1, n - 1)] - strip[Math.Max(i - 1, 0)];
+				Vector3 side = Vector3.Cross(t, eye - p);
+				float len = side.magnitude;
+				Vector3 dir = len > 1e-6f ? side / len : right;
+				float viewDepth = -view.MultiplyPoint3x4(p).z;
+				float depth = perspective ? Mathf.Max(1f, viewDepth) : orthoDist;
+				float hw = framePx * depth * worldPerPixel;
+				Color32 k = color;
+				if (fogged && fogDensity > 0f) {
+					float d = fogDensity * Mathf.Max(viewDepth, 0f), f = 1f - Mathf.Exp(-d * d);
+					k = Color32.Lerp(k, (Color32)fogColor, f);
+				}
+				k.a = stripAlpha[i];
+				Color32 edge = k;
+				edge.a = 0;
+				pos.Add(p - dir * hw); col.Add(edge); uv.Add(white);
+				pos.Add(p); col.Add(k); uv.Add(white);
+				pos.Add(p + dir * hw); col.Add(edge); uv.Add(white);
+				if (i > 0) {
+					int a = baseIndex + 3 * (i - 1), b = a + 3;
+					triL.Add(a); triL.Add(a + 1); triL.Add(b);
+					triL.Add(a + 1); triL.Add(b + 1); triL.Add(b);
+					triL.Add(a + 1); triL.Add(a + 2); triL.Add(b + 1);
+					triL.Add(a + 2); triL.Add(b + 2); triL.Add(b + 1);
+				}
+			}
 		}
 
 		void Band(PlaySession s, int a, int b, Color32 c, byte alpha, float half, float offset)
@@ -687,6 +764,7 @@ namespace Ugcc
 		{
 			UnityEngine.Object.Destroy(go);
 			UnityEngine.Object.Destroy(mesh);
+			UnityEngine.Object.Destroy(matLine);
 			UnityEngine.Object.Destroy(matAlpha);
 			UnityEngine.Object.Destroy(matAdd);
 		}

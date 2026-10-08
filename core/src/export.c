@@ -233,6 +233,8 @@ bool ex_export(const Project* p, const GameDir* g, const ExOptions* o, ExResult*
 	DatSidecar sides[PJ_DIFFS];
 	MediaAudio a;
 	const char* e;
+	char (*copy)[64] = NULL;                                  /* the models copied in from o->models_from */
+	u32 ncopy = 0;
 
 	memset(r, 0, sizeof *r);
 	memset(charts, 0, sizeof charts);
@@ -293,12 +295,26 @@ bool ex_export(const Project* p, const GameDir* g, const ExOptions* o, ExResult*
 				u32 m;
 				memcpy(name, charts[d].s9.A[i].b, nl);
 				name[nl] = '\0';
-				for (m = 0; m < p->nmodels && strcmp(p->models[m].game_name, name); m++) {}
+				for (m = 0; m < p->nmodels; m++) {
+					size_t gl = strlen(p->models[m].game_name);
+					if (!strcmp(p->models[m].game_name, name)) break;
+					/* a picture's colours: <its game name>_<n> */
+					if (p->models[m].picture && !strncmp(name, p->models[m].game_name, gl) && name[gl] == '_' && name[gl + 1] >= '1' && name[gl + 1] <= '9') break;
+				}
 				if (m < p->nmodels) continue;                   /* the stage's own: written below */
 				for (m = 0; m < SB_FAKE_MODELS && strcmp(sb_fake_names[m], name); m++) {}
 				if (m < SB_FAKE_MODELS) continue;               /* the fake notes': written below */
 				snprintf(mrel, sizeof mrel, "model/%s.tumo", name);
 				if (!gamedir_find(g, mrel, mpath, sizeof mpath)) {
+					/* the author's game's own model (they accepted it is that game's file): copied in below */
+					if (o->models_from && gamedir_find(o->models_from, mrel, mpath, sizeof mpath)) {
+						for (m = 0; m < ncopy && strcmp(copy[m], name); m++) {}
+						if (m == ncopy) {
+							char (*grown)[64] = (char (*)[64])realloc(copy, (ncopy + 1) * sizeof *copy);
+							if (grown) { copy = grown; snprintf(copy[ncopy++], 64, "%s", name); }
+						}
+						continue;
+					}
 					pj_issue(is, PJ_ERROR, "stage.json", NAN, "the model \"%s\" is not in this game's files", name);
 					ok = false;
 				} else if (wwp) {
@@ -349,9 +365,13 @@ bool ex_export(const Project* p, const GameDir* g, const ExOptions* o, ExResult*
 		SbModel* ms = (SbModel*)calloc(p->nmodels, sizeof *ms);
 		if (!ms || !sb_build_models(p, ms, is)) ok = false;
 		for (k = 0; ms && k < p->nmodels; k++) {
-			if (ok && ms[k].bytes) {
-				snprintf(rel, sizeof rel, "model/%s.tumo", p->models[k].game_name);
-				if (!o->check_only && !write_rel(r->root, rel, ms[k].bytes, ms[k].n)) { pj_issue(is, PJ_ERROR, "", NAN, "cannot write %s/%s", r->root, rel); ok = false; }
+			u32 L;
+			/* a picture: its colours, <name>_1 ... (the picture itself is no model) */
+			for (L = 0; ok && ms[k].bytes && L < (ms[k].nlayers ? ms[k].nlayers : 1); L++) {
+				const SbModel* mm = ms[k].nlayers ? &ms[k].layer[L] : &ms[k];
+				if (ms[k].nlayers) snprintf(rel, sizeof rel, "model/%s_%u.tumo", p->models[k].game_name, (unsigned)L + 1);
+				else snprintf(rel, sizeof rel, "model/%s.tumo", p->models[k].game_name);
+				if (!o->check_only && !write_rel(r->root, rel, mm->bytes, mm->n)) { pj_issue(is, PJ_ERROR, "", NAN, "cannot write %s/%s", r->root, rel); ok = false; }
 				else add_file(r, rel, EX_MODEL, -1, -1, !o->check_only);
 			}
 			sb_model_free(&ms[k]);
@@ -371,6 +391,24 @@ bool ex_export(const Project* p, const GameDir* g, const ExOptions* o, ExResult*
 			sb_model_free(&fk[k]);
 		}
 	}
+
+	/* the models this game has not got, copied in from the author's game (o->models_from) */
+	for (k = 0; ok && k < ncopy; k++) {
+		size_t mn = 0;
+		u8* mb;
+		snprintf(rel, sizeof rel, "model/%s.tumo", copy[k]);
+		if (!gamedir_find(o->models_from, rel, src, sizeof src) || (mb = u_read_all(src, &mn, 64u << 20)) == NULL) {
+			pj_issue(is, PJ_ERROR, "stage.json", NAN, "cannot read the model \"%s\" from the game's files", copy[k]);
+			ok = false;
+			break;
+		}
+		if (!o->check_only && !write_rel(r->root, rel, mb, mn)) { pj_issue(is, PJ_ERROR, "", NAN, "cannot write %s/%s", r->root, rel); ok = false; }
+		else add_file(r, rel, EX_MODEL, -1, -1, !o->check_only);
+		free(mb);
+	}
+	if (ok && ncopy) pj_issue(is, PJ_NOTE, "stage.json", NAN, "%u models this game has not got copied in from the game data: they are that game's files", (unsigned)ncopy);
+	free(copy);
+	copy = NULL;
 
 	/* the music: Nintendo Opus (Wai Wai Party), a 44.1 kHz WAV (the arcade) */
 	if (ok) {

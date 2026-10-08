@@ -1,10 +1,13 @@
 // Particles.cs -- the stage's spawner track (chart section 5): the sparkles,
 // dots and stars that drift through a stage.  The rules are the game's
-// (Wai Wai Party 2.12's emitter 0x4a890 and draw 0x4b1d0, read from the code;
-// docs/screen-effects.md):
-//   * a record spawns from its time on, every f3 beats, until the next record;
-//     mode 1 at a random point of the 720 x 1280 frame, mode 2 on a centred
-//     grid of pitch d, mode 3 at six points on a circle of radius d; 64 slots;
+// (Wai Wai Party 2.12's emitter 0x4a890 and draw 0x4b1d0, and the arcade's
+// 0x5ef870 / 0x5f01f0, read from the code; docs/screen-effects.md):
+//   * a record spawns from its time on, until the next record, on the games'
+//     60 Hz frames: on each frame whose time crosses a multiple of f3 beats
+//     from the record's (so at most once a frame; f3 = 0: once, on its first
+//     frame); mode 1 at a random point of the 720 x 1280 frame, mode 2 on a
+//     centred grid of pitch d, mode 3 at six points on a circle of radius d;
+//     64 slots;
 //   * a particle lives f4 beats; its point is unprojected, with the chart's
 //     camera at the middle of its life (a fov-75 perspective, no distance
 //     multiplier), onto the plane of the camera's target, and it moves along
@@ -31,7 +34,6 @@ namespace Ugcc
 	{
 		const int Slots = 64;
 		const float FrameW = 720f, FrameH = 1280f, TexelWorld = 0.025f, FrameMs = 1000f / 60f;
-		const float Brightness = 0.92f;             // the stage target's dimming (StageRenderer)
 
 		struct Spawn
 		{
@@ -86,7 +88,14 @@ namespace Ugcc
 
 		static Texture2D LoadSheet(Game game)
 		{
-			string[] names = { "skin/common/common_big.png", "skin/common/common_big.bntx", "skin/common/common.png", "skin/common/common.bntx" };
+			return LoadSheet(game, "common") ?? OwnSheet();          // no game's sheet (no game data): UGCC's
+		}
+
+		/// <summary>One of the game's sheets of skin/common (`stem`: common or common2), its big one first; null when
+		/// the game has neither.</summary>
+		internal static Texture2D LoadSheet(Game game, string stem)
+		{
+			string[] names = { "skin/common/" + stem + "_big.png", "skin/common/" + stem + "_big.bntx", "skin/common/" + stem + ".png", "skin/common/" + stem + ".bntx" };
 			foreach (string n in names) {
 				string path = game.Find(n);
 				if (string.IsNullOrEmpty(path)) continue;
@@ -103,7 +112,7 @@ namespace Ugcc
 					Debug.LogWarning("particles: " + path + ": " + e.Message);
 				}
 			}
-			return OwnSheet();                                     // no game's sheet (no game data): UGCC's
+			return null;
 		}
 
 		/// <summary>UGCC's own sprites where the game's sheet has its lists (the same places, so the same
@@ -171,14 +180,19 @@ namespace Ugcc
 			longest = 0f;
 			for (int r = 0; r < rec.Length; r++) {
 				Spawner s = rec[r];
-				if (s.Mode < 1 || s.Mode > 3 || !(s.EveryBeats > 0f) || !(s.LifeBeats > 0f)) continue;
+				if (s.Mode < 1 || s.Mode > 3 || !(s.LifeBeats > 0f)) continue;
 				float end = r + 1 < rec.Length ? rec[r + 1].TimeMs : play.Chart.Info.EndMs + 1000f;
-				float period = s.EveryBeats * BeatMsAt(s.TimeMs);
-				if (period < 1f) period = 1f;
-				for (int k = 0; ; k++) {
-					float t = s.TimeMs + k * period;
-					if (t >= end || k > 200000) break;
-					float life = s.LifeBeats * BeatMsAt(t);
+				// the record's first frame on the games' clock (now = (int)(frames x 16.667))
+				int n = Mathf.Max(0, (int)(s.TimeMs / FrameMs) - 1);
+				while ((int)(n * FrameMs) < s.TimeMs) n++;
+				for (int k = 0; ; k++, n++) {
+					int t = (int)(n * FrameMs);
+					if (t >= end || k > 2000000) break;
+					// a spawn on the frame that crosses a multiple of f3 beats (0x5ef870); f3 = 0: on the first frame only
+					float mspb = BeatMsAt(t), period = s.EveryBeats * mspb, e = t - s.TimeMs;
+					if (period > 0f) { if (Math.Floor(e / period) == Math.Floor((e - FrameMs) / period)) continue; }
+					else if (k > 0) break;
+					float life = s.LifeBeats * mspb;
 					longest = Mathf.Max(longest, life);
 					foreach (Vector2 pt in Points(s, r, k)) {
 						int slot = -1;
@@ -238,7 +252,7 @@ namespace Ugcc
 				Vector3 c = s.Anchor + s.Vel * (tMs - (s.T + s.Life * 0.5f));
 				int f = (int)(age / FrameMs), te = res == 4 ? f : f % 8, frame = Mathf.Min(te / 2, 3);
 				float a = s.Rgba.a * (left < mspb ? left / mspb : age <= mspb ? age / mspb : 1f);
-				Color k = new Color(s.Rgba.r * Brightness, s.Rgba.g * Brightness, s.Rgba.b * Brightness, a);
+				Color k = new Color(s.Rgba.r, s.Rgba.g, s.Rgba.b, a);
 				float u0 = RectX[res][frame] / 512f, u1 = (RectX[res][frame] + RectW[res]) / 512f;
 				float vTop = 1f - RectY[res] / 512f, vBot = 1f - (RectY[res] + RectH[res]) / 512f;
 				int b = pos.Count;
