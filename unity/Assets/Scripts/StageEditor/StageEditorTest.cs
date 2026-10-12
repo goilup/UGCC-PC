@@ -19,6 +19,9 @@ namespace Ugcc
 	{
 		Action<string> tLog, tShot;
 		Action tDone;
+
+		/// <summary>A slide's arrow on screen (the bound angle, else the chart's).</summary>
+		static float SlideOnScreen(Note n) { return float.IsNaN(n.ThetaDeg) ? n.DirDeg : n.ThetaDeg; }
 		int tStep;
 		double tAt;
 		string tDir, tMusic;
@@ -577,13 +580,18 @@ namespace Ugcc
 				TestPlace(ToolAdlib, 31);
 				EdNote dual = TestPlace(EdType.Slide, 32, 270f);
 				SetDirection(90f, true);                                  // Shift+D: its second arrow
+				dual.FlyIn = true;                                        // a slide flies in along its arrow
 				TestPlace(EdType.SlideHold, 34, 90f, 2);
 				TestPlace(EdType.Beat, 37, 0, 2);
 				TestPlace(EdType.DualHold, 40, 0, 1.5);
 				for (int k = 0; k < 8; k++) TestPlace(EdType.Hit, 42 + k * 0.5);
 				EdNote fly = TestPlace(EdType.Hit, 47);
 				fly.FlyIn = true;
-				TestPlace(EdType.Critical, 48);
+				EdNote crit = TestPlace(EdType.Critical, 48);
+				crit.Appear = 4;                                          // on screen 4 beats before its time
+				EdNote multi = TestPlace(EdType.Multi, 49);
+				multi.Hits = 3;                                           // the inspector's Hits / Spacing
+				multi.Spacing = 0.5f;
 				tLog(string.Format("painted {0} notes; the dual slide's arrows {1} and {2}", Notes.Count, dual.Dir, dual.Dir2));
 				sel.Clear();
 				cursorBeat = 18;
@@ -593,7 +601,8 @@ namespace Ugcc
 			}
 			case 4:
 				if (needBuild || report == null) { tAt += 0.2; break; }
-				tShot("e03_chart.png");
+				// the chart with the MULTI chosen: its Hits / Spacing and the Appears field in the inspector
+				if (!tShotDone) { sel.Clear(); sel.Add(Notes.Find(q => q.Type == EdType.Multi)); tShot("e03_chart.png"); tShotDone = true; tAt += 0.3; break; }
 				tLog(string.Format("built: ok {0}, {1} errors, {2} warnings, preview chart {3}", report.Ok, report.Errors, report.Warnings, pvChart != null ? pvChart.Info.NoteCount + " notes" : "none"));
 				foreach (Ugcc.Core.BuildIssue x in report.Issues) tLog("  check: " + x.Severity + " " + x.File + (x.HasBeat ? " beat " + x.Beat : "") + ": " + x.Text);
 				if (pvChart != null) {
@@ -602,6 +611,20 @@ namespace Ugcc
 					Note fn = Array.Find(pvChart.Notes(), x => Math.Abs(x.TimeMs - at) <= 1);
 					tLog(string.Format("the fly-in at beat 47: {0}", fn.FliesIn ? string.Format("from ({0:0.#}, {1:0.#}, {2:0.#}) off the rail, gliding in {3}..{4} ms (its time {5})",
 					                   fn.FlyX, fn.FlyY, fn.FlyZ, fn.FlyFromMs, fn.FlyToMs, fn.TimeMs) : "NOT FLYING"));
+					// the CRITICAL at 48 on screen 4 beats ahead; the MULTI at 49: 3 hits half a beat apart
+					int at48 = (int)Math.Round(p.MsAt(48)), at49 = (int)Math.Round(p.MsAt(49));
+					Note cn = Array.Find(pvChart.Notes(), x => Math.Abs(x.TimeMs - at48) <= 1);
+					tLog(string.Format("the critical at 48 appears {0} ms before its time (want {1})", cn.TimeMs - cn.AppearMs, at48 - (int)Math.Round(p.MsAt(44))));
+					Note[] mn = Array.FindAll(pvChart.Notes(), x => x.TimeMs >= at49 - 1 && x.TimeMs <= (int)Math.Round(p.MsAt(50.5)) + 1);
+					tLog(string.Format("the multi at 49: {0} marks at {1} ms (want 3, at beats 49, 49.5, 50: {2}, {3}, {4})", mn.Length,
+					                   string.Join(", ", Array.ConvertAll(mn, x => x.TimeMs.ToString())), at49, (int)Math.Round(p.MsAt(49.5)), (int)Math.Round(p.MsAt(50))));
+					// the fly-in DUAL SLIDE at beat 32: both arrows fly in, each still pointing its own way on screen
+					int at2 = (int)Math.Round(p.MsAt(32));
+					Note sn = Array.Find(pvChart.Notes(), x => Math.Abs(x.TimeMs - at2) <= 1);
+					tLog(string.Format("the fly-in dual slide at beat 32: {0}, arrows {1:0.#} and {2:0.#} (opposite, as painted){3}",
+					                   sn.FliesIn ? string.Format("from ({0:0.#}, {1:0.#}, {2:0.#}), gliding in {3}..{4} ms", sn.FlyX, sn.FlyY, sn.FlyZ, sn.FlyFromMs, sn.FlyToMs) : "NOT FLYING",
+					                   SlideOnScreen(sn), sn.Dual >= 0 ? SlideOnScreen(pvChart.Duals()[sn.Dual]) : float.NaN,
+					                   sn.Dual >= 0 && !pvChart.Duals()[sn.Dual].FliesIn ? " -- ITS SECOND ARROW IS NOT FLYING" : ""));
 				}
 				sel.Clear();
 				sel.Add(Notes.Find(x => Math.Abs(x.Beat - 32) < 1e-6));

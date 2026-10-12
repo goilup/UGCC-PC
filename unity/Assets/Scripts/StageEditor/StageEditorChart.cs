@@ -691,9 +691,11 @@ namespace Ugcc
 		static readonly string[] FlyFrom = { "Right", "Left", "Above", "Below", "Ahead", "Behind" };
 		static readonly double[] FlyYaw = { 90, -90, 0, 0, 0, 180 }, FlyElev = { 0, 0, 90, -90, 0, 0 };
 
-		/// <summary>A fly-in note's settings (the core's defaults when the file just says true); the next y.</summary>
+		/// <summary>A fly-in note's settings (the core's defaults when the file just says true); the next y.
+		/// A slide flies in along its own arrow: no yaw or height, the distance is how far out it starts.</summary>
 		float FlyInPanel(EdNote n, float x, float y, float w, float rh)
 		{
+			bool slide = EdType.IsSlide(n.Type);
 			JObj fo = n.FlyIn as JObj;
 			Func<string, double, double> get = (k, d) => fo != null ? fo.Num(k, d) : d;
 			double v, yaw = get("yaw", 90), elev = get("elev", 0);
@@ -701,13 +703,17 @@ namespace Ugcc
 			if (Number(new Rect(x + 100 * u, y, 200 * u, rh), "fdist", get("dist", 20), 1, 0.5, 500, "0.#", out v)) SetFly(n, "dist", v);
 			Label(new Rect(x + 320 * u, y, 110 * u, rh), "Lands", true);
 			if (Number(new Rect(x + 430 * u, y, 200 * u, rh), "flands", get("lands", 1), 0.25, 0, 32, "0.##", out v)) SetFly(n, "lands", v);
-			Ui.Fit(new Rect(x + 650 * u, y, w - 650 * u, rh), "From: distance (units)   Lands: beats before the note", 15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+			if (!slide) Ui.Fit(new Rect(x + 650 * u, y, w - 650 * u, rh), "From: distance (units)   Lands: beats before the note", 15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
 			y += rh + 8 * u;
-			Label(new Rect(x, y, 100 * u, rh), "Yaw", true);
-			if (Number(new Rect(x + 100 * u, y, 200 * u, rh), "fyaw", yaw, 15, -360, 360, "0.#", out v)) SetFly(n, "yaw", v);
-			Label(new Rect(x + 320 * u, y, 110 * u, rh), "Height", true);
-			if (Number(new Rect(x + 430 * u, y, 200 * u, rh), "felev", elev, 15, -90, 90, "0.#", out v)) SetFly(n, "elev", v);
-			Ui.Fit(new Rect(x + 650 * u, y, w - 650 * u, rh), "Angles in degrees, in world space", 15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+			if (slide) {
+				Ui.Fit(new Rect(x, y, 630 * u, rh), "From: distance. Lands: beats before the note. It flies in along its arrow.", 15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+			} else {
+				Label(new Rect(x, y, 100 * u, rh), "Yaw", true);
+				if (Number(new Rect(x + 100 * u, y, 200 * u, rh), "fyaw", yaw, 15, -360, 360, "0.#", out v)) SetFly(n, "yaw", v);
+				Label(new Rect(x + 320 * u, y, 110 * u, rh), "Height", true);
+				if (Number(new Rect(x + 430 * u, y, 200 * u, rh), "felev", elev, 15, -90, 90, "0.#", out v)) SetFly(n, "elev", v);
+				Ui.Fit(new Rect(x + 650 * u, y, w - 650 * u, rh), "Angles in degrees, in world space", 15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+			}
 			y += rh + 8 * u;
 			// the bounce (GC4MAX's BOUND notes): hops along the way in, from a point that far out (the games' hitLen)
 			double at = double.IsNaN(n.BounceAt) ? 1.4 : n.BounceAt, a = at > 1 ? 2 - at : at;
@@ -715,9 +721,11 @@ namespace Ugcc
 			if (Number(new Rect(x + 100 * u, y, 200 * u, rh), "fbounces", n.Bounces, 1, 0, 16, "0", out v)) { Changing(); n.Bounces = (int)Math.Round(v); Changed(); }
 			Label(new Rect(x + 320 * u, y, 110 * u, rh), "Bounce at", true);
 			if (Number(new Rect(x + 430 * u, y, 200 * u, rh), "fbat", a, 0.1, 0, 1, "0.##", out v)) { Changing(); n.BounceAt = v; Changed(); }
-			Ui.Fit(new Rect(x + 650 * u, y, w - 650 * u, rh), n.Bounces == 0 ? "Bounces: hops on its way in (0: it flies straight in)" : "Bounce at: 0 on the note, 1 where it flies in from",
-			       15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
+			if (!slide)
+				Ui.Fit(new Rect(x + 650 * u, y, w - 650 * u, rh), n.Bounces == 0 ? "Bounces: hops on its way in (0: it flies straight in)" : "Bounce at: 0 on the note, 1 where it flies in from",
+				       15 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
 			y += rh + 8 * u;
+			if (slide) return y + 4 * u;
 			float bw = Mathf.Min(110 * u, (w - 5 * 6 * u) / 6);
 			for (int i = 0; i < FlyFrom.Length; i++) {
 				bool on = Math.Abs(yaw - FlyYaw[i]) < 0.01 && Math.Abs(elev - FlyElev[i]) < 0.01;
@@ -760,6 +768,20 @@ namespace Ugcc
 				if (n.PlaysSustained) {
 					Label(new Rect(x + 350 * u, y, 100 * u, rh), "Length", true);
 					if (Number(new Rect(x + 450 * u, y, 230 * u, rh), "nlen", n.Length, 1.0 / Snap, 1.0 / 96, 1000, "0.###", out v)) { Changing(); n.Length = v; Changed(); }
+				} else if (n.Type == EdType.Multi && !n.Adlib) {
+					// a MULTI: how many hits, how far apart (beats)
+					Label(new Rect(x + 350 * u, y, 70 * u, rh), "Hits", true);
+					if (Number(new Rect(x + 420 * u, y, 160 * u, rh), "nhits", n.Hits, 1, 1, 64, "0", out v)) { Changing(); n.Hits = (int)Math.Round(v); Changed(); }
+					Label(new Rect(x + 600 * u, y, 110 * u, rh), "Spacing", true);
+					if (Number(new Rect(x + 710 * u, y, 180 * u, rh), "nspace", n.Spacing, 1.0 / Snap, 1.0 / 96, 16, "0.###", out v)) { Changing(); n.Spacing = (float)v; Changed(); }
+				}
+				// how long it is on screen before its time (beats; the way's length unless set; 0: only at its time)
+				double way = p.Stage != null ? p.Stage.WayBeats : 8;
+				Label(new Rect(x + w - 340 * u, y, 110 * u, rh), "Appears", true);
+				if (Number(new Rect(x + w - 230 * u, y, 230 * u, rh), "nappear", double.IsNaN(n.Appear) ? way : n.Appear, 1, 0, 96, "0.##", out v)) {
+					Changing();
+					n.Appear = Math.Abs(v - way) < 1e-9 ? double.NaN : v;               // the way's length again: back to the default
+					Changed();
 				}
 				y += rh + 12 * u;
 				// the type
@@ -775,20 +797,35 @@ namespace Ugcc
 					bx += bw + 6 * u;
 				}
 				y += 48 * u;
-				if (Button(new Rect(x, y, 170 * u, 38 * u), "AD-LIB", n.Adlib)) { Changing(); n.Adlib = !n.Adlib; Changed(); }
-				if (!EdType.IsSlide(n.Type) && Button(new Rect(x + 180 * u, y, 170 * u, 38 * u), "Fly in", n.FlyIn != null)) { Changing(); n.FlyIn = n.FlyIn == null ? (object)true : null; Changed(); }
-				if (n.Type == EdType.Slide && Button(new Rect(x + 180 * u, y, 170 * u, 38 * u), "Dual", n.Dual)) { Changing(); n.Dual = !n.Dual; if (n.Dual && Math.Abs(n.Dir2 - n.Dir) < 1) n.Dir2 = (n.Dir + 180f) % 360f; Changed(); }
-				if (Button(new Rect(x + 360 * u, y, 170 * u, 38 * u), "FAKE", n.Fake)) { Changing(); n.Fake = !n.Fake; Changed(); }
+				// AD-LIB, Fly in, FAKE (and a SLIDE's Dual), narrower when the panel is
+				float tw = Mathf.Min(170 * u, (w - 150 * u - 4 * 10 * u) / 4), ts = tw + 10 * u;
+				if (Button(new Rect(x, y, tw, 38 * u), "AD-LIB", n.Adlib)) { Changing(); n.Adlib = !n.Adlib; Changed(); }
+				if (Button(new Rect(x + ts, y, tw, 38 * u), "Fly in", n.FlyIn != null)) { Changing(); n.FlyIn = n.FlyIn == null ? (object)true : null; Changed(); }
+				if (Button(new Rect(x + 2 * ts, y, tw, 38 * u), "FAKE", n.Fake)) { Changing(); n.Fake = !n.Fake; Changed(); }
+				if (n.Type == EdType.Slide && Button(new Rect(x + 3 * ts, y, tw, 38 * u), "Dual", n.Dual)) { Changing(); n.Dual = !n.Dual; if (n.Dual && Math.Abs(n.Dir2 - n.Dir) < 1) n.Dir2 = (n.Dir + 180f) % 360f; Changed(); }
 				if (Button(new Rect(x + w - 150 * u, y, 150 * u, 38 * u), "Delete")) { Changing(); Notes.Remove(n); sel.Clear(); Changed(); return; }
 				y += 52 * u;
 				y = NoteColorRow(x, y, w, one);
-				if (n.FlyIn != null && !EdType.IsSlide(n.Type)) y = FlyInPanel(n, x, y, w, rh);
+				bool wheels = false;
+				if (n.FlyIn != null) {
+					float top = y;
+					y = FlyInPanel(n, x, y, w, rh);
+					// a fly-in slide: its arrow wheels beside the fly-in's settings (no room under them)
+					if (n.PlaysSlide) {
+						float ww = w - 660 * u, wr = Mathf.Min(60 * u, (y - top - 36 * u) / 2.2f, ww / (n.Dual ? 5.4f : 2.6f));
+						if (wr > 26 * u) {
+							Wheel(new Vector2(x + 660 * u + wr * 1.3f, top + wr * 1.2f), wr, n.Dir, false);
+							if (n.Dual) Wheel(new Vector2(x + 660 * u + wr * 4f, top + wr * 1.2f), wr, n.Dir2, true);
+						}
+						wheels = true;
+					}
+				}
 				if (n.Adlib && (n.Sustained || EdType.IsSlide(n.Type))) {
 					// the games play every AD-LIB as a tap: its length and arrow are kept for when it is not one
 					Ui.Fit(new Rect(x, y, w, 30 * u), "An AD-LIB plays as a tap. Its " + (n.Sustained ? "length" : "arrow") + " is kept, for when it is not an AD-LIB.", 17 * u, Theme.PanelLabel, TextAnchor.MiddleLeft);
 					y += 38 * u;
 				}
-				if (n.PlaysSlide) {
+				if (n.PlaysSlide && !wheels) {
 					float wr = Mathf.Min(70 * u, (r.yMax - y - 200 * u) / 2.4f);
 					if (wr > 30 * u) {
 						Wheel(new Vector2(x + wr * 1.3f, y + wr * 1.3f), wr, n.Dir, false);

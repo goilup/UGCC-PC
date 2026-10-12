@@ -2,6 +2,24 @@
 
 The versions given out, newest first ([docs/releasing.md](docs/releasing.md)).
 
+## 0.1.4 -- 2026-10-12
+
+A bug-fix build: what the stage editor could not edit on a note.
+
+* Fixed: the stage editor had no **Fly in** for a SLIDE or SLIDE HOLD: the
+  button and its settings only showed for the other notes, so a slide's
+  fly-in (an imported song's, or a new one) could not be turned on, off or
+  changed. A slide now has Fly in too, with its distance, when it lands and
+  its bounces. It flies in along its own arrow, so it has no yaw or height,
+  and its arrow wheels sit beside the settings.
+* Fixed: a **MULTI**'s number of hits and their spacing could not be
+  changed in the stage editor (every MULTI stayed 2 hits, 0.75
+  beats apart). They are on its Beat row now: *Hits* and *Spacing*.
+* Stage editor: **Appears** on every note: how many beats it is on screen
+  before its time (the way's length unless changed; 0 only at its time, as
+  GC4MAX's "ghost" notes). Imported songs kept it already; now it can be
+  seen and changed.
+
 ## 0.1.3 -- 2026-10-08
 
 The import fixes, closer-to-the-arcade stages, BOUND notes, camera zoom and menu sounds.

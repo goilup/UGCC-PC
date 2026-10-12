@@ -114,7 +114,7 @@ game as scenery that looks like the note -- the note's shape and colour where
 it would be, facing the camera, with its approach ring -- until its beat.
 The 3D preview shows them.
 
-**Fly-in notes**: *Fly in* on a selected note (any but a slide) makes it fly
+**Fly-in notes**: *Fly in* on a selected note makes it fly
 onto the course, as the games' HIT-2 targets do: it appears **From** that many
 units off the rail, glides in as it approaches, and **Lands** that many beats
 before its time; **Yaw** and **Height** (degrees, in the world: the course's
@@ -122,7 +122,15 @@ turns turn them on screen) say where from, or RIGHT, LEFT, ABOVE, BELOW,
 AHEAD, BEHIND. The playtest shows it (the official charts' fly-ins too).
 **Bounces** makes it bounce in (GC4 MAX's BOUND notes): it waits **Bounce at**
 that far out (0 on the note, 1 where it flies in from), then hops that many
-times along the way in and lands on the note at its time.
+times along the way in and lands on the note at its time. A SLIDE or SLIDE
+HOLD flies in along its own arrow, so it has no Yaw or Height; its arrow
+wheels sit beside its fly-in settings.
+
+**Appears** (any note): how many beats it is on screen before its time --
+the way's length unless changed (setting it back to that is the default
+again); 0 shows it only at its time, as GC4 MAX's "ghost" notes. A fly-in
+sets off as it appears. **Hits** and **Spacing** (a MULTI): how many times it
+is hit and how many beats apart.
 
 **Hit track** (no note selected, below the chart's numbers): the arcade's
 `SHOT.wav` for this chart -- every note's sound in one track that plays with
